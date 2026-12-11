@@ -1,0 +1,160 @@
+@import "tailwindcss";
+
+/*
+ * Japanese Minimalism Design Tokens (Light & Sumi Dark)
+ * Strictly NO pure #000000, NO pure #FFFFFF, NO gradients, NO glow, NO glassmorphism, NO shadow-lg.
+ * Zero external CDN fonts — uses locally installed serif/sans CJK stacks for 100% offline PWA reliability.
+ */
+:root {
+  color-scheme: light;
+  --bg-paper: #FAF9F6;
+  --bg-linen: #F2F0EB;
+  --ink-primary: #2B2B2B;
+  --ink-secondary: #706E6A;
+  --ink-deep-canvas: #232220;
+  --accent-moss: #4A5D4E;
+  --accent-moss-text: #4A5D4E;
+  --accent-terracotta: #8C4A3B;
+  --accent-terracotta-text: #8C4A3B;
+  --accent-on-solid: #FAF9F6;
+  --border-hairline: #E5E2DC;
+  --backdrop-scrim: rgba(43, 43, 43, 0.4);
+  --backdrop-scrim-soft: rgba(43, 43, 43, 0.35);
+
+  --font-serif: "Noto Serif TC", "Shippori Mincho", "Songti TC", "Hiragino Mincho ProN", "PMingLiU", Georgia, serif;
+  --font-sans: "Noto Sans TC", "Inter", "PingFang TC", "Hiragino Sans", "Microsoft JhengHei", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-paper: #1C1B19;
+  --bg-linen: #252421;
+  --ink-primary: #ECE9E2;
+  --ink-secondary: #A39F97;
+  --ink-deep-canvas: #141312;
+  --accent-moss: #506955;
+  --accent-moss-text: #84A68B;
+  --accent-terracotta: #9E5544;
+  --accent-terracotta-text: #D68876;
+  --accent-on-solid: #FAF9F6;
+  --border-hairline: #34322E;
+  --backdrop-scrim: rgba(12, 11, 10, 0.68);
+  --backdrop-scrim-soft: rgba(12, 11, 10, 0.58);
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-paper);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    font-weight: 400;
+    line-height: 1.8;
+    min-height: 100dvh;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-editorial {
+    font-family: var(--font-serif);
+    font-weight: 500;
+    letter-spacing: 0.06em;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
+  /* Minimalist hairline range slider — zero glow, zero shadow */
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+    height: 32px;
+  }
+
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 1px;
+    background-color: var(--border-hairline);
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 2px;
+    background-color: var(--ink-primary);
+    border: 1px solid var(--bg-paper);
+    margin-top: -6.5px;
+    transition: opacity 0.2s ease-out, background-color 0.2s ease-out;
+  }
+
+  input[type="range"]:focus-visible::-webkit-slider-thumb {
+    background-color: var(--accent-moss);
+  }
+
+  input[type="range"]::-moz-range-track {
+    height: 1px;
+    background-color: var(--border-hairline);
+  }
+
+  input[type="range"]::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 2px;
+    background-color: var(--ink-primary);
+    border: 1px solid var(--bg-paper);
+  }
+}
+
+/* Subtle Japanese-minimalist transitions only (opacity / hairline 0.3s ease-out) */
+.fade-in-subtle {
+  animation: fadeInSubtle 0.3s ease-out both;
+}
+
+@keyframes fadeInSubtle {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.safe-top {
+  padding-top: var(--safe-top);
+}
+
+.safe-bottom {
+  padding-bottom: var(--safe-bottom);
+}
+
+.safe-x {
+  padding-left: max(16px, var(--safe-left));
+  padding-right: max(16px, var(--safe-right));
+}
+
+.touch-target {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
