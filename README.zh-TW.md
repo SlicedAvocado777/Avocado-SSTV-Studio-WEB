@@ -4,28 +4,48 @@
 
 **線上體驗（PWA）**：https://slicedavocado777.github.io/Avocado-SSTV-Studio-WEB/
 
-純前端、可離線安裝使用的 **慢掃描電視（SSTV, Slow-Scan Television）** 編碼與即時解碼 Progressive Web App（PWA），完整支援桌面端與行動裝置（iOS Safari、Android Chrome 與主流桌面瀏覽器）。
+純前端、可離線安裝使用的 **慢掃描電視（SSTV）** 與 **天氣傳真（WEFAX / HF Radiofax，支援黑白與彩色）** 編碼與即時解碼 Progressive Web App（PWA），完整支援桌面端與行動裝置（iOS Safari、Android Chrome 與主流桌面瀏覽器）。
 
 採用零 DOM／React 相依的純 TypeScript DSP 核心、低延遲 `AudioWorklet` 麥克風擷取與 Web Worker 非同步運算管線——無需任何後端伺服器與外部 CDN，安裝後即可 100% 離線運作。
+
+---
+
+## 介面截圖
+
+### 桌面端解碼器（即時自動 VIS 同步＋Cubehelix 頻譜瀑布圖）
+![桌面端解碼器](./docs/screenshots/zh-tw-desktop-decoder.png)
+
+### 桌面端編碼器（多圖層編排畫布＋LoHalo 所見即所得銳化預覽）
+![桌面端編碼器](./docs/screenshots/zh-tw-desktop-composer.png)
+
+### 行動端 PWA（自適應暗色模式）
+<p align="center">
+  <img src="./docs/screenshots/zh-tw-mobile-decoder.png" alt="行動端解碼器（暗色模式）" width="340" />
+</p>
 
 ---
 
 ## 主要特色
 
 - **完整支援 28 種 SSTV 模式**：涵蓋 Robot B&W、Robot Color、Martin、Scottie、PD 與 Wraase SC2 全系列之發射（TX）與接收（RX）。
+- **完整支援 WEFAX / HF Radiofax（黑白與彩色）**：
+  - 支援 **IOC 576**（`1809 px`）、**IOC 576 彩色**、**IOC 288**（`905 px`）與 **IOC 288 彩色**，涵蓋 **60 / 90 / 120 / 240 LPM**（相容 HamFax / Fldigi 逐行循序 R→G→B 彩色傳真規格）。
+  - 支援自動 APT 音偵測（`300 Hz` IOC 576、`675 Hz` IOC 288、`200 Hz` 彩色 Start、`450 Hz` Stop）、自動正反極性 Phasing 鎖定，並以緊湊 `Int16Array` 保存原始解調頻率（支援最長 2400 列長圖接收）。
+  - 內建「**點選畫布對齊左邊界**」、「**單一斷層下半段偏移救援**」、「**RGB 行偏移（`0 / +1 / +2`）**」與基於影像邊緣自相關的「**一鍵自動 Slant 校正**」，高解析度拖曳時採用 `<canvas>` 直繪＋2× 快速預覽 LOD 並於放開／存檔前自動無損收斂。
+  - 提供 `1809 px` 基準半解耦 WEFAX 編排畫布，支援自訂輸出行數（Canvas Size 不拉伸圖層）、高對比氣象圖增強、黑白反相，以及 60 秒無縫分段長音檔播音。
 - **純 TypeScript DSP 核心（`src/dsp/`）**：
   - 複數基頻（I/Q）FM 解調與 Kaiser／Hann 窗 FIR 濾波器。
-  - 自動 VIS 碼偵測與偶同位驗證，同時支援指定模式之 Free-run 即時監看。
-  - 飛輪水平同步（Flywheel Sync）與動態 Slant 傾斜估計，有效對抗時鐘漂移與訊號衰落。
-  - 保留原始解調頻率資料，解碼後可進行無損重繪與即時 **Slant（ppm）**、**水平相位（ms）** 微調。
-  - 內建高品質縮圖演算法（**LoHalo**、**Lanczos3**、**Mitchell**、**Area**）與純亮度銳化（Unsharp Mask），提供所見即所得（WYSIWYG）TX 輸出預覽。
+  - 自動 VIS 碼偵測與偶同位驗證，同時支援指定模式之 Free-run 即時監看與無損手動擷取救援。
+  - 飛輪水平同步（Flywheel Sync）、弱訊號保護與強干擾自動重鎖，有效對抗時鐘漂移與訊號衰落。
+  - 保留原始解調頻率資料，解碼後可進行無損重繪與即時 **Slant（ppm）**、**水平相位（ms）**、**垂直捲動對齊（Vertical Roll）** 微調。
+  - 內建高品質縮圖演算法（**LoHalo**、**Lanczos3**、**Mitchell**、**Area**）與純亮度銳化（Unsharp Mask），提供 100% 所見即所得（WYSIWYG）TX 輸出預覽。
 - **跨平台音訊引擎（`src/audio/`）**：
-  - 以 `AudioWorklet` 進行低延遲收音，自動停用回音消除（EC）、降噪（NS）與自動增益（AGC）。
+  - 以 `AudioWorklet` 進行低延遲收音，自動停用回音消除（EC）、降噪（NS）與自動增益（AGC），並具備滑動區間音訊瞬斷偵測。
   - 動態適配硬體取樣率（44.1 kHz、48 kHz 或任意作業系統取樣率）。
-  - 以 Web Worker 處理 SSTV 音訊合成與離線 WAV 檔案解碼，避免阻塞介面。
+  - 以 Web Worker 處理 SSTV / WEFAX 音訊合成、即時解碼與高速離線 WAV 檔案解碼，避免阻塞介面。
   - 針對 iOS Safari 鎖屏／背景中斷提供 `AudioContext` 自動重建恢復機制，並整合 Screen Wake Lock 防止編解碼過程休眠。
 - **多圖層圖片編排器（`src/ui/composer/`）**：
-  - 基於 Konva 的 720px 邏輯畫布，支援磁吸對齊參考線、多圖層圖片與文字疊加、行動端雙指縮放平移，以及內建 NTSC 彩條測試圖。
+  - 基於 Konva 的解析度解耦邏輯畫布，支援磁吸對齊參考線、多圖層圖片與文字疊加、行動端雙指縮放平移，以及內建 NTSC 彩條測試圖。
   - 支援即時揚聲器播音、匯出標準 WAV 音檔，以及純軟體內部 Loopback 自測。
 - **跨裝置自適應工作區與介面**：
   - **桌面端**：提供「解碼」（預設）、「編碼」、「同時」三種模式；同時模式下自動標記本機發射聲學監聽畫面（TX Monitor），不污染已解碼相簿佇列。
@@ -35,16 +55,27 @@
 
 ---
 
-## 支援的 SSTV 模式（共 28 種）
+## 支援模式一覽
+
+### SSTV（共 28 種）
 
 | 系列 | 模式 | 解析度 | 色彩編碼 |
 | --- | --- | --- | --- |
-| **Robot B&W** | Robot 8, 12, 24, 36 B/W | 160x120 / 320x240 | 灰階 |
-| **Robot Color** | Robot 12, 24, 36, 72 Color | 160x120 / 320x240 | YUV 4:2:0 / 4:2:2 |
-| **Martin** | Martin M1, M2, M3, M4 | 320x256 / 320x128 | G-B-R |
-| **Scottie** | Scottie S1, S2, S3, S4, DX | 320x256 / 320x128 | G-B-R |
-| **PD** | PD50, PD90, PD120, PD160, PD180, PD240, PD290 | 320x256 至 800x616 | 雙行 YCrCb |
-| **Wraase SC2** | SC2-30, SC2-60, SC2-120, SC2-180 | 320x128 / 320x256 | R-G-B |
+| **Robot B&W** | Robot 8, 12, 24, 36 B&W | 160×120 / 320×240 | 灰階 |
+| **Robot Color** | Robot 12, 24, 36, 72 Color | 160×120 / 320×240 | YUV 4:2:0 / 4:2:2 |
+| **Martin** | Martin M1, M2, M3, M4 | 320×256 / 320×128 | G-B-R |
+| **Scottie** | Scottie S1, S2, S3, S4, DX | 320×256 / 320×128 | G-B-R |
+| **PD** | PD50, PD90, PD120, PD160, PD180, PD240, PD290 | 320×256 至 800×616 | 雙行 YCrCb |
+| **Wraase SC2** | SC2-30, SC2-60, SC2-120, SC2-180 | 320×128 / 320×256 | R-G-B |
+
+### WEFAX / HF Radiofax（共 4 種）
+
+| 模式 | 寬度 | 高度（列數） | 掃描速度（LPM） | 色彩與 APT 前導規格 |
+| --- | --- | --- | --- | --- |
+| **IOC 576** | 1809 px | 可變（上限 2400） | 60, 90, 120, 240 | 灰階（`300 Hz` Start / `450 Hz` Stop） |
+| **IOC 576 彩色** | 1809 px | 可變（上限 2400） | 60, 90, 120, 240 | 逐行循序 R-G-B（TX `300 Hz`；RX 相容 `300/200 Hz`） |
+| **IOC 288** | 905 px | 可變（上限 2400） | 60, 90, 120, 240 | 灰階（`675 Hz` Start / `450 Hz` Stop） |
+| **IOC 288 彩色** | 905 px | 可變（上限 2400） | 60, 90, 120, 240 | 逐行循序 R-G-B（TX `675 Hz`；RX 相容 `675/200 Hz`） |
 
 ---
 
@@ -53,13 +84,14 @@
 ```text
 src/
 ├── dsp/       # 純 TypeScript DSP 核心（零 DOM／React 相依）
-│              # FM 解調、VIS 與同步追蹤、編碼器、縮圖、銳化與 WAV 讀寫
+│   └── wefax/ # 獨立 WEFAX 編碼器、APT／Phasing／彩色解碼器、Auto Slant 與重繪引擎
 ├── audio/     # AudioWorklet 收音、Web Worker 排程、Wake Lock 與跨裝置音訊策略
 ├── i18n/      # 強型別 8 國語言目錄與 Provider
 ├── theme/     # 系統跟隨／手動淺深色主題 Provider
 ├── hooks/     # React 工作區與音訊會話管理 Hook
-└── ui/        # 編排畫布（Composer）、解碼工作區、Cubehelix 頻譜瀑布圖與擷取佇列
-tests/         # Vitest 單元測試、迴路測試、抗漂移抗噪測試與外部黃金 WAV 交叉驗證
+└── ui/        # 編排畫布（Composer）、解碼工作區、Cubehelix 頻譜瀑布圖與校正彈窗
+tests/         # Vitest 單元測試、迴路測試、抗漂移抗噪、WEFAX 與外部黃金 WAV 交叉驗證
+docs/          # 說明文件資源與介面截圖
 public/        # PWA 圖示與 favicon
 ```
 
@@ -91,7 +123,7 @@ npm run preview
 # 同時驗證獨立 DSP 核心（tsconfig.dsp.json）與完整前端型別
 npm run typecheck
 
-# 執行完整 Vitest 測試套件（含外部黃金 WAV 交叉驗證、迴路、同步強韌性與縮圖測試）
+# 執行完整 Vitest 測試套件（含外部黃金 WAV 交叉驗證、迴路、同步強韌性、WEFAX 與縮圖測試）
 npm test
 ```
 
@@ -118,12 +150,14 @@ npx vite preview --host <區網IP> --port 4173
 
 ## 致謝與演算法參考
 
-本專案之 SSTV 時序規格、DSP 演算法架構與外部黃金測試音檔驗證，參考自以下開源專案與技術文件：
+本專案之 SSTV／WEFAX 時序規格、DSP 演算法架構與外部黃金測試音檔驗證，參考自以下開源專案與技術標準：
 
 - **N7CXI (Dayton Paper, 2000)** — *Proposal for SSTV Mode Specifications*
+- **WMO-No. 386** — *Manual on the Global Telecommunication System（氣象無線電傳真 / WEFAX 標準）*
 - **[robot36](https://github.com/xdsopl/robot36)** by Ahmet Inan（0BSD）— 複數基頻 FM 解調、FIR 濾波器設計與即時掃描線同步概念
 - **[slowrx](https://github.com/windytan/slowrx)** by Oona Räisänen / OH2EIQ（ISC）— 飛輪同步與 Slant 斜率估算概念
 - **[pySSTV](https://github.com/dnet/pySSTV)** by Andras Veres-Szentkiralyi（MIT）— 模式時序核對與獨立第三方黃金 WAV 測試基準（`tests/fixtures/`）
+- **[Fldigi](https://sourceforge.net/projects/fldigi/)** 與 **[HamFax](https://sourceforge.net/projects/hamfax/)** — WEFAX APT／Phasing 流程與逐行循序 R-G-B 彩色傳真規格參考
 
 本儲存庫內所有 DSP 與前端程式碼皆以 TypeScript 從零獨立實作。
 

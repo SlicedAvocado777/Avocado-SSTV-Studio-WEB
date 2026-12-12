@@ -4,28 +4,48 @@
 
 **Live Demo (PWA)**: https://slicedavocado777.github.io/Avocado-SSTV-Studio-WEB/
 
-An offline-capable, pure client-side Progressive Web App (PWA) for **Slow-Scan Television (SSTV)** encoding and real-time decoding across desktop and mobile browsers (iOS Safari, Android Chrome, and desktop Chromium/Firefox/Safari).
+An offline-capable, pure client-side Progressive Web App (PWA) for **Slow-Scan Television (SSTV)** and **WEFAX (HF Radiofax, Monochrome & Color)** encoding and real-time decoding across desktop and mobile browsers (iOS Safari, Android Chrome, and desktop Chromium/Firefox/Safari).
 
 Built with a zero-dependency TypeScript DSP core, `AudioWorklet` microphone capture, and Web Worker audio processing — no backend server, no external CDN requests, and full offline functionality once installed.
+
+---
+
+## Screenshots
+
+### Desktop Decoder (Real-Time Auto VIS + Cubehelix Waterfall)
+![Desktop Decoder](./docs/screenshots/en-desktop-decoder.png)
+
+### Desktop Composer (Multi-Layer Canvas + LoHalo WYSIWYG Sharpen Preview)
+![Desktop Composer](./docs/screenshots/en-desktop-composer.png)
+
+### Mobile PWA (Responsive Sumi Dark Mode)
+<p align="center">
+  <img src="./docs/screenshots/en-mobile-decoder.png" alt="Mobile Decoder (Dark Mode)" width="340" />
+</p>
 
 ---
 
 ## Key Features
 
 - **28 SSTV Modes**: Full transmit (TX) and receive (RX) support across Robot B&W, Robot Color, Martin, Scottie, PD, and Wraase SC2 families.
+- **WEFAX / HF Radiofax (Monochrome & Color)**:
+  - Supports **IOC 576** (`1809 px`), **IOC 576 Color**, **IOC 288** (`905 px`), and **IOC 288 Color** at **60 / 90 / 120 / 240 LPM** (HamFax / Fldigi-compatible line-sequential R→G→B color transmission).
+  - Automatic APT tone detection (`300 Hz` IOC 576, `675 Hz` IOC 288, `200 Hz` Color Start, `450 Hz` Stop), auto-polarity Phasing lock, and compact `Int16Array` raw frequency storage for long charts up to 2400 lines.
+  - Interactive **Tap-to-Align Left Edge**, **Single-Tear Split Phase Rescue**, **RGB Line Order (`0 / +1 / +2`)** recovery, and image-based **One-Click Auto Slant** with 2× interactive preview LOD and lossless 1:1 export.
+  - Semi-decoupled `1809 px` WEFAX Composer artboard with customizable output line height, high-contrast weather chart enhancement, B/W inversion, and gapless 60-second segmented TX playback.
 - **Pure TypeScript DSP Engine (`src/dsp/`)**:
   - Complex baseband (I/Q) FM demodulation with Kaiser/Hann-windowed FIR filtering.
-  - Automatic VIS code detection with even-parity validation, plus free-run manual mode monitoring.
-  - Flywheel horizontal sync tracking and dynamic slant estimation to handle clock drift and signal fading.
-  - Lossless post-decode redraw from raw demodulated frequencies with real-time **Slant (ppm)** and **Horizontal Phase (ms)** fine-tuning.
+  - Automatic VIS code detection with even-parity validation, plus free-run manual mode monitoring with lossless Manual Capture rescue.
+  - Flywheel horizontal sync tracking, weak-signal lock hardening, interference re-lock, and dynamic slant estimation.
+  - Lossless post-decode redraw from raw demodulated frequencies with real-time **Slant (ppm)**, **Horizontal Phase (ms)**, and **Vertical Roll (circular row shift)** fine-tuning.
   - High-quality downscaling (**LoHalo**, **Lanczos3**, **Mitchell**, **Area**) and luminance-only unsharp-mask sharpening with 100% WYSIWYG TX preview.
 - **Cross-Platform Audio Pipeline (`src/audio/`)**:
-  - `AudioWorklet`-based low-latency microphone capture with echo cancellation, noise suppression, and AGC disabled.
+  - `AudioWorklet`-based low-latency microphone capture with echo cancellation, noise suppression, and AGC disabled, plus sliding-interval audio dropout detection.
   - Dynamic runtime sample rate adaptation (44.1 kHz, 48 kHz, or any OS hardware rate).
-  - Web Worker isolation for SSTV encoding and offline WAV decoding.
+  - Web Worker isolation for SSTV/WEFAX encoding, real-time decoding, and fast offline WAV decoding.
   - iOS Safari lock-screen / background interruption recovery (`AudioContext` recreation) and Screen Wake Lock support.
 - **Multi-Layer Image Composer (`src/ui/composer/`)**:
-  - Konva-based 720px logical canvas with magnetic snap guides, multi-layer images/text, two-finger pinch-zoom & pan on mobile, and built-in NTSC color bar test pattern generator.
+  - Konva-based logical canvas with magnetic snap guides, multi-layer images/text, two-finger pinch-zoom & pan on mobile, and built-in NTSC color bar test pattern generator.
   - Direct speaker playback, WAV file export, and pure-software internal Loopback test.
 - **Adaptive Workspace & Visuals**:
   - **Desktop**: Three modes — Decode (default), Encode, and Simultaneous (with acoustic TX monitor tagging so self-transmitted frames never pollute your capture gallery).
@@ -35,16 +55,27 @@ Built with a zero-dependency TypeScript DSP core, `AudioWorklet` microphone capt
 
 ---
 
-## Supported SSTV Modes (28)
+## Supported Modes
+
+### SSTV (28 Modes)
 
 | Family | Modes | Resolution | Color Encoding |
 | --- | --- | --- | --- |
-| **Robot B&W** | Robot 8, 12, 24, 36 B/W | 160x120 / 320x240 | Grayscale |
-| **Robot Color** | Robot 12, 24, 36, 72 Color | 160x120 / 320x240 | YUV 4:2:0 / 4:2:2 |
-| **Martin** | Martin M1, M2, M3, M4 | 320x256 / 320x128 | G-B-R |
-| **Scottie** | Scottie S1, S2, S3, S4, DX | 320x256 / 320x128 | G-B-R |
-| **PD** | PD50, PD90, PD120, PD160, PD180, PD240, PD290 | 320x256 up to 800x616 | Dual-line YCrCb |
-| **Wraase SC2** | SC2-30, SC2-60, SC2-120, SC2-180 | 320x128 / 320x256 | R-G-B |
+| **Robot B&W** | Robot 8, 12, 24, 36 B&W | 160×120 / 320×240 | Grayscale |
+| **Robot Color** | Robot 12, 24, 36, 72 Color | 160×120 / 320×240 | YUV 4:2:0 / 4:2:2 |
+| **Martin** | Martin M1, M2, M3, M4 | 320×256 / 320×128 | G-B-R |
+| **Scottie** | Scottie S1, S2, S3, S4, DX | 320×256 / 320×128 | G-B-R |
+| **PD** | PD50, PD90, PD120, PD160, PD180, PD240, PD290 | 320×256 up to 800×616 | Dual-line YCrCb |
+| **Wraase SC2** | SC2-30, SC2-60, SC2-120, SC2-180 | 320×128 / 320×256 | R-G-B |
+
+### WEFAX / HF Radiofax (4 Modes)
+
+| Mode | Width | Height (Lines) | Speeds (LPM) | Color / APT Start |
+| --- | --- | --- | --- | --- |
+| **IOC 576** | 1809 px | Variable (up to 2400) | 60, 90, 120, 240 | Grayscale (`300 Hz` Start / `450 Hz` Stop) |
+| **IOC 576 Color** | 1809 px | Variable (up to 2400) | 60, 90, 120, 240 | Line-sequential R-G-B (`300 Hz` TX; `300/200 Hz` RX) |
+| **IOC 288** | 905 px | Variable (up to 2400) | 60, 90, 120, 240 | Grayscale (`675 Hz` Start / `450 Hz` Stop) |
+| **IOC 288 Color** | 905 px | Variable (up to 2400) | 60, 90, 120, 240 | Line-sequential R-G-B (`675 Hz` TX; `675/200 Hz` RX) |
 
 ---
 
@@ -53,13 +84,14 @@ Built with a zero-dependency TypeScript DSP core, `AudioWorklet` microphone capt
 ```text
 src/
 ├── dsp/       # Pure TypeScript DSP core (zero DOM/React dependencies)
-│              # FM demodulator, VIS & sync tracker, encoder, resampler, sharpener, WAV I/O
+│   └── wefax/ # Independent WEFAX encoder, APT/Phasing/Color decoder, Auto Slant & redraw
 ├── audio/     # AudioWorklet capture, Web Worker orchestration, Wake Lock & session policy
 ├── i18n/      # Type-safe 8-language catalog and provider
 ├── theme/     # System-aware Light/Dark theme provider
 ├── hooks/     # React session & responsive workspace hooks
-└── ui/        # Composer canvas, Decoder view, Cubehelix waterfall & capture queue
-tests/         # Vitest unit, loopback, sync resilience, and external golden WAV tests
+└── ui/        # Composer canvas, Decoder view, Cubehelix waterfall & capture rescue modal
+tests/         # Vitest unit, loopback, sync resilience, WEFAX, and external golden WAV tests
+docs/          # Documentation assets & screenshots
 public/        # PWA icons and favicon
 ```
 
@@ -91,7 +123,7 @@ npm run preview
 # Type-check both standalone DSP (tsconfig.dsp.json) and full app
 npm run typecheck
 
-# Run full Vitest suite (golden WAV cross-validation, loopback, sync resilience, resampling)
+# Run full Vitest suite (golden WAV cross-validation, loopback, sync resilience, WEFAX, resampling)
 npm test
 ```
 
@@ -121,9 +153,11 @@ Then open `https://<YOUR_LAN_IP>:4173/` on your phone and accept the temporary s
 DSP timing specifications, demodulation architecture, and cross-validation test vectors were developed with reference to the following open-source projects and standards:
 
 - **N7CXI (Dayton Paper, 2000)** — *Proposal for SSTV Mode Specifications*
+- **WMO-No. 386** — *Manual on the Global Telecommunication System (Radiofacsimile / WEFAX standard)*
 - **[robot36](https://github.com/xdsopl/robot36)** by Ahmet Inan (0BSD) — Complex baseband FM demodulation, FIR filter design, and live scanline sync concepts
 - **[slowrx](https://github.com/windytan/slowrx)** by Oona Räisänen / OH2EIQ (ISC) — Flywheel sync and slant estimation concepts
 - **[pySSTV](https://github.com/dnet/pySSTV)** by Andras Veres-Szentkiralyi (MIT) — Mode timing cross-checks and independent golden WAV test fixtures (`tests/fixtures/`)
+- **[Fldigi](https://sourceforge.net/projects/fldigi/)** & **[HamFax](https://sourceforge.net/projects/hamfax/)** — WEFAX APT/Phasing workflow and line-sequential R-G-B color radiofax conventions
 
 All DSP and frontend code in this repository is written from scratch in TypeScript.
 
