@@ -259,6 +259,13 @@ export function DecoderWorkspace({
   };
 
   const handleCancelDecode = () => {
+    if (isWefax) {
+      engine.cancelDecodeWefaxRx();
+      wefaxCanvasRef.current?.resetCanvas(getWefaxWidth(wefaxIoc));
+      setWefaxTapAlignActive(false);
+      onToast(t.decoder.toastDecodeCancelled);
+      return;
+    }
     engine.cancelDecodeRx();
     onToast(t.decoder.toastDecodeCancelled);
   };
@@ -1639,7 +1646,9 @@ export function DecoderWorkspace({
             )}
           </button>
 
-          {!isWefax && rxStatus.state === 'receiving' && (
+          {((!isWefax && rxStatus.state === 'receiving') ||
+            (isWefax &&
+              (wefaxStatus.state === 'phasing' || wefaxStatus.state === 'receiving'))) && (
             <button
               type="button"
               onClick={handleCancelDecode}

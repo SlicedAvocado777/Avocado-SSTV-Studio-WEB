@@ -1621,7 +1621,8 @@ export function ComposerWorkspace({
             keepAspectRatio={keepAspectRatio}
             txScanLine={txProgress.isPlaying ? txProgress.currentLine : null}
             txTotalLines={txProgress.isPlaying ? txProgress.totalLines : outputSize.height}
-            scrollableTall={isWefax}
+            isMobile={isMobile}
+            isCompact={isCompactSide}
             onSelect={setSelectedId}
             onUpdateLayer={updateLayer}
           />

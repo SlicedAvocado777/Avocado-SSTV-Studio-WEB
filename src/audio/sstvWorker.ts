@@ -160,6 +160,9 @@ export type WorkerRequest =
       readonly type: 'wefaxStopAndCapture';
     }
   | {
+      readonly type: 'wefaxCancelDecode';
+    }
+  | {
       readonly type: 'wefaxAdjustLivePhase';
       readonly deltaMs: number;
     }
@@ -1066,6 +1069,15 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
           } finally {
             activeManualCaptureFlag = false;
           }
+          postMsg({ type: 'wefaxStatus', status: wefaxDecoder.getStatus() });
+        }
+        break;
+      }
+
+      case 'wefaxCancelDecode': {
+        wefaxPendingRows = [];
+        if (wefaxDecoder) {
+          wefaxDecoder.cancelCurrentFrame();
           postMsg({ type: 'wefaxStatus', status: wefaxDecoder.getStatus() });
         }
         break;

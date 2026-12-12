@@ -465,6 +465,10 @@ export class SstvWorkerClient {
     this.post({ type: 'wefaxStopAndCapture' });
   }
 
+  cancelDecodeWefax(): void {
+    this.post({ type: 'wefaxCancelDecode' });
+  }
+
   adjustLiveWefaxPhase(deltaMs: number): void {
     this.post({ type: 'wefaxAdjustLivePhase', deltaMs });
   }

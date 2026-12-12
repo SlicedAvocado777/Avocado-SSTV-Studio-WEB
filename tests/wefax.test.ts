@@ -1159,4 +1159,69 @@ describe('WEFAX (HF Radiofax) Pure-TS DSP Core', () => {
     expect(rescuedMae).toBeLessThan(rawMae);
     expect(rescuedMae).toBeLessThanOrEqual(6);
   });
+
+  it('cancels an active WEFAX reception (manual or auto-APT) cleanly back to idle and detects the next APT Start immediately', () => {
+    const sampleRate = 48000;
+    const ioc: WefaxIoc = 288;
+    const lpm: WefaxLpm = 120;
+    const width = getWefaxWidth(ioc);
+    const height = 14;
+    const ref = generateWefaxChart(width, height);
+
+    const tx = encodeWefax(ref, {
+      sampleRate,
+      ioc,
+      lpm,
+      timingPreset: 'fast',
+    });
+
+    const completed: Array<{ height: number; aptStart: boolean; aptStop: boolean }> = [];
+    const decoder = new WefaxDecoder({
+      sampleRate,
+      ioc,
+      lpm,
+      autoApt: true,
+      callbacks: {
+        onFrameComplete: (f) => {
+          completed.push({
+            height: f.height,
+            aptStart: f.aptStartDetected,
+            aptStop: f.aptStopDetected,
+          });
+        },
+      },
+    });
+
+    // 1. Manual Force Start -> feed partial audio -> Cancel Decode must NOT emit a frame and must return to idle
+    decoder.forceStart({ ioc, lpm });
+    expect(decoder.getStatus().state).toBe('receiving');
+    decoder.processSamples(tx.samples.subarray(0, sampleRate * 4));
+    expect(decoder.getStatus().currentLine).toBeGreaterThan(0);
+
+    decoder.cancelCurrentFrame();
+    expect(decoder.getStatus().state).toBe('idle');
+    expect(decoder.getStatus().currentLine).toBe(0);
+    expect(completed.length).toBe(0);
+
+    // 2. Auto-APT triggers Phasing/Receiving -> Cancel mid-reception -> still 0 completed frames & idle
+    const partialAutoLen = Math.floor(tx.samples.length * 0.6);
+    for (let i = 0; i < partialAutoLen; i += 4096) {
+      decoder.processSamples(tx.samples.subarray(i, Math.min(partialAutoLen, i + 4096)));
+    }
+    expect(['phasing', 'receiving']).toContain(decoder.getStatus().state);
+
+    decoder.cancelCurrentFrame();
+    expect(decoder.getStatus().state).toBe('idle');
+    expect(decoder.getStatus().currentLine).toBe(0);
+    expect(completed.length).toBe(0);
+
+    // 3. Immediately feed a fresh full WEFAX transmission -> must auto-detect APT Start, Phasing, Image, and Stop cleanly!
+    for (let i = 0; i < tx.samples.length; i += 4096) {
+      decoder.processSamples(tx.samples.subarray(i, Math.min(tx.samples.length, i + 4096)));
+    }
+    expect(completed.length).toBe(1);
+    expect(completed[0].aptStart).toBe(true);
+    expect(completed[0].aptStop).toBe(true);
+    expect(Math.abs(completed[0].height - height)).toBeLessThanOrEqual(1);
+  });
 });

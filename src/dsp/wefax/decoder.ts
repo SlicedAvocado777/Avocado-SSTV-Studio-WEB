@@ -862,6 +862,39 @@ export class WefaxDecoder {
   }
 
   /**
+   * Cancels the current in-progress WEFAX reception (whether auto-APT Phasing/Receiving
+   * or manually force-started) WITHOUT emitting a completed frame and WITHOUT stopping
+   * the streaming demodulator, returning immediately to `idle` waiting for the next APT Start.
+   */
+  cancelCurrentFrame(): void {
+    this.aptDetector.reset();
+    this.state = 'idle';
+    this.aptStartDetected = false;
+    this.aptStopDetected = false;
+    this.activeAptToneHz = null;
+    this.start200Score = 0;
+    this.start300Score = 0;
+    this.start675Score = 0;
+    this.latchedStartTone = null;
+    this.startEndMisses = 0;
+    this.stop450Score = 0;
+    this.stopConsecutiveMisses = 0;
+    this.stopFirstDemodAbs = -1;
+    this.resetPhasingState();
+    this.slantPpm = 0;
+    this.rawStoreBuf = new Int16Array(0);
+    this.rawStoreLen = 0;
+    this.rawStoreAbsStart = 0;
+    this.anchorStoreSample = 0;
+    this.grayscaleBuf = new Uint8Array(0);
+    this.grayscaleCapRows = 0;
+    this.rgbBuf = new Uint8Array(0);
+    this.rgbCapRows = 0;
+    this.currentLine = 0;
+    this.emitStatus();
+  }
+
+  /**
    * Captures all rows decoded so far (even before APT Stop arrives) and emits `WefaxDecodedFrame`.
    */
   stopAndCapture(): WefaxDecodedFrame | null {

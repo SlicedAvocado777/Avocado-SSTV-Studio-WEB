@@ -32,8 +32,8 @@ interface ComposerStageProps {
   readonly keepAspectRatio: boolean;
   readonly txScanLine: number | null;
   readonly txTotalLines?: number;
-  readonly scrollableTall?: boolean;
-  readonly maxHeightCss?: string;
+  readonly isMobile?: boolean;
+  readonly isCompact?: boolean;
   readonly onSelect: (id: string | null) => void;
   readonly onUpdateLayer: (
     id: string,
@@ -82,7 +82,8 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
       keepAspectRatio,
       txScanLine,
       txTotalLines,
-      scrollableTall = false,
+      isMobile = false,
+      isCompact = false,
       onSelect,
       onUpdateLayer,
     },
@@ -99,14 +100,28 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
     const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
     const [imageVersion, setImageVersion] = useState(0);
     const [containerWidth, setContainerWidth] = useState(480);
+    const [viewportHeight, setViewportHeight] = useState(
+      typeof window !== 'undefined' ? window.innerHeight : 900,
+    );
 
     const logical = logicalSize ?? getLogicalArtboardSize(mode);
     const outW = outputSize?.width ?? mode.width;
     const outH = outputSize?.height ?? mode.height;
-    const displayAspect = logical.width / Math.max(1, logical.height);
-    const maxDisplayW = Math.min(containerWidth, 640);
-    const displayW = Math.max(220, Math.floor(maxDisplayW));
-    const displayH = Math.max(120, Math.round(displayW / displayAspect));
+    // Uniform fit-to-frame scaling constrained by both container width and viewport height:
+    // keeps even tall 1809x2400 WEFAX charts 100% visible with zero inner scrollbars that
+    // conflict with mobile touch dragging / pinch-zoom gestures.
+    const maxDisplayW = Math.max(180, Math.min(containerWidth - 16, 640));
+    const maxDisplayH = isMobile
+      ? Math.max(240, Math.min(460, Math.round(viewportHeight * 0.54)))
+      : isCompact
+        ? Math.max(260, Math.min(460, Math.round(viewportHeight * 0.52)))
+        : Math.max(320, Math.min(600, Math.round(viewportHeight * 0.64)));
+    const fitScale = Math.min(
+      maxDisplayW / Math.max(1, logical.width),
+      maxDisplayH / Math.max(1, logical.height),
+    );
+    const displayW = Math.max(120, Math.round(logical.width * fitScale));
+    const displayH = Math.max(48, Math.round(logical.height * fitScale));
     const scaleXToStage = displayW / logical.width;
     const scaleYToStage = displayH / logical.height;
 
@@ -138,10 +153,17 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
         const w = el.clientWidth;
         if (w > 0) setContainerWidth(w);
       };
+      const onResize = () => {
+        setViewportHeight(window.innerHeight);
+      };
       update();
       const ro = new ResizeObserver(update);
       ro.observe(el);
-      return () => ro.disconnect();
+      window.addEventListener('resize', onResize);
+      return () => {
+        ro.disconnect();
+        window.removeEventListener('resize', onResize);
+      };
     }, []);
 
     // Preload HTMLImageElement instances
@@ -710,17 +732,9 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
 
     return (
       <div ref={wrapperRef} className="w-full">
-        <div
-          className={
-            scrollableTall
-              ? 'max-h-[58dvh] overflow-y-auto border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)]'
-              : ''
-          }
-        >
+        <div className="flex w-full justify-center border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)] p-2">
           <div
-            className={`relative mx-auto overflow-hidden bg-[var(--ink-deep-canvas)] ${
-              scrollableTall ? '' : 'border border-[var(--border-hairline)]'
-            }`}
+            className="relative overflow-hidden border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)]"
             style={{
               width: displayW,
               height: displayH,

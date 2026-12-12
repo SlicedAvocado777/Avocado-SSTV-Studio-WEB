@@ -519,6 +519,10 @@ export class SstvAudioEngine {
     this.worker.stopAndCaptureWefax();
   }
 
+  cancelDecodeWefaxRx(): void {
+    this.worker.cancelDecodeWefax();
+  }
+
   adjustLiveWefaxPhase(deltaMs: number): void {
     this.worker.adjustLiveWefaxPhase(deltaMs);
   }

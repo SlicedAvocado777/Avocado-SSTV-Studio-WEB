@@ -174,11 +174,11 @@ export function SharpenPreviewPanel({
         )}
       </div>
 
-      {/* Actual-resolution TX preview (smooth display — never pixelated!) */}
-      <div className="relative max-h-[300px] overflow-y-auto border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)]">
+      {/* Actual-resolution TX preview (fit-to-frame, zero inner scrollbars) */}
+      <div className="relative flex justify-center border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)] p-1.5">
         <canvas
           ref={canvasRef}
-          className="block w-full"
+          className="block max-h-[300px] max-w-full h-auto w-auto object-contain"
           style={{
             aspectRatio: `${outAspect}`,
             filter: !isWefax && grayscalePreview ? 'grayscale(100%)' : undefined,
