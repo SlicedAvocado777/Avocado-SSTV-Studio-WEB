@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Crosshair,
   FileAudio,
   Mic,
   MicOff,
@@ -19,23 +20,59 @@ import {
 import type {
   AudioInputDeviceInfo,
   AudioLifecycleState,
+  RadioProtocol,
   ScanLinePatch,
   SpectrumFrame,
   SstvAudioEngine,
+  WefaxScanLinePatch,
   WorkspaceMode,
 } from '../../audio';
-import type { DecoderStatus } from '../../dsp';
+import {
+  WEFAX_MODE_PRESETS,
+  WEFAX_SUPPORTED_LPMS,
+  getWefaxModeId,
+  getWefaxWidth,
+  parseWefaxModeId,
+  wefaxPixelXToPhaseMs,
+} from '../../dsp';
+import type {
+  DecoderStatus,
+  ImageBuffer,
+  WefaxColorLineShift,
+  WefaxDecoderStatus,
+  WefaxIoc,
+  WefaxLpm,
+  WefaxModeId,
+  WefaxSplitPhase,
+} from '../../dsp';
 import { groupModesByFamily } from '../composer/types';
+import {
+  buildWefaxDisplayMode,
+  imageBufferToThumbnailUrl,
+} from '../../hooks/useSstvSession';
 import type { CapturedGalleryItem } from '../../hooks/useSstvSession';
 import { formatMessage, useI18n } from '../../i18n';
+import { CoalescedRedrawScheduler } from './redrawScheduler';
 import { SpectrumWaterfall } from './SpectrumWaterfall';
+import { WefaxLiveCanvas } from './WefaxLiveCanvas';
+import type { WefaxLiveCanvasHandle } from './WefaxLiveCanvas';
 
 interface DecoderWorkspaceProps {
   readonly engine: SstvAudioEngine;
+  readonly protocol: RadioProtocol;
+  readonly onChangeProtocol: (protocol: RadioProtocol) => void;
   readonly isMobile: boolean;
   readonly workspaceMode: WorkspaceMode;
   readonly audioState: AudioLifecycleState;
   readonly rxStatus: DecoderStatus;
+  readonly wefaxStatus: WefaxDecoderStatus;
+  readonly wefaxIoc: WefaxIoc;
+  readonly wefaxColor: boolean;
+  readonly onChangeWefaxMode: (ioc: WefaxIoc, color: boolean) => void;
+  readonly wefaxLpm: WefaxLpm;
+  readonly onChangeWefaxLpm: (lpm: WefaxLpm) => void;
+  readonly wefaxAutoApt: boolean;
+  readonly onChangeWefaxAutoApt: (enabled: boolean) => void;
   readonly activeRxDimensions: { width: number; height: number };
   readonly autoVis: boolean;
   readonly onChangeAutoVis: (enabled: boolean) => void;
@@ -57,21 +94,45 @@ interface DecoderWorkspaceProps {
     slantPpm: number,
     phaseMs: number,
     verticalShiftRows: number,
+    splitPhase?: WefaxSplitPhase | null,
+    colorLineShift?: WefaxColorLineShift,
   ) => void;
   readonly onDiscardGalleryItem: (frameId: string) => void;
   readonly onManualCapture: (canvas: HTMLCanvasElement | null) => void;
   readonly subscribeSpectrum: (listener: (frame: SpectrumFrame) => void) => () => void;
   readonly subscribeScanPatch: (listener: (patch: ScanLinePatch) => void) => () => void;
   readonly subscribeLiveCanvasReset: (listener: (w: number, h: number) => void) => () => void;
+  readonly subscribeWefaxScanPatch: (listener: (patch: WefaxScanLinePatch) => void) => () => void;
+  readonly subscribeWefaxCanvasReset: (listener: (width: number) => void) => () => void;
   readonly onToast: (msg: string) => void;
+}
+
+interface InlineRedrawParams {
+  readonly frameId: string;
+  readonly isWefax: boolean;
+  readonly slantPpm: number;
+  readonly phaseMs: number;
+  readonly verticalShiftRows: number;
+  readonly splitPhase: WefaxSplitPhase | null;
+  readonly colorLineShift: WefaxColorLineShift;
 }
 
 export function DecoderWorkspace({
   engine,
+  protocol,
+  onChangeProtocol,
   isMobile,
   workspaceMode,
   audioState,
   rxStatus,
+  wefaxStatus,
+  wefaxIoc,
+  wefaxColor,
+  onChangeWefaxMode,
+  wefaxLpm,
+  onChangeWefaxLpm,
+  wefaxAutoApt,
+  onChangeWefaxAutoApt,
   activeRxDimensions,
   autoVis,
   onChangeAutoVis,
@@ -93,9 +154,12 @@ export function DecoderWorkspace({
   subscribeSpectrum,
   subscribeScanPatch,
   subscribeLiveCanvasReset,
+  subscribeWefaxScanPatch,
+  subscribeWefaxCanvasReset,
   onToast,
 }: DecoderWorkspaceProps) {
   const { t } = useI18n();
+  const isWefax = protocol === 'wefax';
   const modeGroups = useMemo(() => groupModesByFamily(t.modeFamilies), [t.modeFamilies]);
   const [fallbackModeId, setFallbackModeId] = useState('robot36');
   const [fileDecodeSpeed, setFileDecodeSpeed] = useState<'fast' | '1x'>('fast');
@@ -104,8 +168,14 @@ export function DecoderWorkspace({
   const [galleryOpen, setGalleryOpen] = useState(true);
   const [inlineRescueOpen, setInlineRescueOpen] = useState(false);
   const [inlineRedrawing, setInlineRedrawing] = useState(false);
+  const [inlineSlant, setInlineSlant] = useState(0);
+  const [inlinePhase, setInlinePhase] = useState(0);
+  const [inlineVerticalShift, setInlineVerticalShift] = useState(0);
+  const [wefaxAutoScroll, setWefaxAutoScroll] = useState(true);
+  const [wefaxTapAlignActive, setWefaxTapAlignActive] = useState(false);
 
   const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const wefaxCanvasRef = useRef<WefaxLiveCanvasHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Sync Free-run fallback mode into AudioEngine whenever dropdown changes
@@ -180,6 +250,11 @@ export function DecoderWorkspace({
 
   const handleForceStart = () => {
     engine.ensureAudioContextSync();
+    if (isWefax) {
+      wefaxCanvasRef.current?.resetCanvas(getWefaxWidth(wefaxIoc));
+      engine.forceStartWefaxRx(wefaxIoc, wefaxLpm, wefaxColor);
+      return;
+    }
     engine.forceStartRx(fallbackModeId);
   };
 
@@ -190,6 +265,12 @@ export function DecoderWorkspace({
 
   const handleResetDecoder = () => {
     engine.stopRealtimeStream();
+    if (isWefax) {
+      engine.resetWefaxRx();
+      wefaxCanvasRef.current?.resetCanvas(getWefaxWidth(wefaxIoc));
+      setWefaxTapAlignActive(false);
+      return;
+    }
     engine.resetRx();
     const canvas = liveCanvasRef.current;
     if (canvas) {
@@ -201,6 +282,59 @@ export function DecoderWorkspace({
     }
   };
 
+  const handleWefaxTapPixelX = async (pixelX: number, imageWidth: number) => {
+    if (wefaxStatus.state === 'receiving' && wefaxStatus.currentLine > 0) {
+      const deltaMs = wefaxPixelXToPhaseMs(pixelX, imageWidth, wefaxStatus.lpm, 0);
+      engine.adjustLiveWefaxPhase(deltaMs);
+      setWefaxTapAlignActive(false);
+      onToast(
+        formatMessage(t.wefax.toastLeftEdgeAligned, {
+          phase: `${deltaMs > 0 ? '+' : ''}${deltaMs.toFixed(1)}`,
+        }),
+      );
+      return;
+    }
+    const latestWefax = gallery[0]?.protocol === 'wefax' ? gallery[0] : null;
+    if (latestWefax && latestWefax.wefaxMeta) {
+      const nextPhase = Number(
+        wefaxPixelXToPhaseMs(
+          pixelX,
+          imageWidth,
+          latestWefax.wefaxMeta.lpm,
+          latestWefax.phaseMs,
+        ).toFixed(1),
+      );
+      setWefaxTapAlignActive(false);
+      inlineSchedulerRef.current?.reset();
+      try {
+        const redrawn = await engine.redrawWefaxFrame(latestWefax.frameId, {
+          slantPpm: latestWefax.slantPpm,
+          phaseMs: nextPhase,
+          splitPhase: latestWefax.splitPhase ?? null,
+          colorLineShift: latestWefax.colorLineShift ?? 0,
+        });
+        setInlinePhase(nextPhase);
+        onUpdateGalleryItem(
+          latestWefax.frameId,
+          redrawn,
+          latestWefax.slantPpm,
+          nextPhase,
+          0,
+          latestWefax.splitPhase ?? null,
+          latestWefax.colorLineShift ?? 0,
+        );
+        wefaxCanvasRef.current?.paintImage(redrawn);
+        onToast(
+          formatMessage(t.wefax.toastLeftEdgeAligned, {
+            phase: `${nextPhase > 0 ? '+' : ''}${nextPhase.toFixed(1)}`,
+          }),
+        );
+      } catch {
+        onToast(t.decoder.toastNotInRedrawCache);
+      }
+    }
+  };
+
   const handleAudioFile = async (file: File) => {
     if (fileDecodeSpeed === '1x' && fileMonitorAudio) {
       engine.ensureAudioContextSync();
@@ -208,6 +342,67 @@ export function DecoderWorkspace({
     try {
       const arrayBuf = await file.arrayBuffer();
       const { samples, sampleRate } = await engine.decodeAudioFileToPcm(arrayBuf, file.name);
+
+      if (isWefax) {
+        if (fileDecodeSpeed === 'fast') {
+          setOfflineProgress(0.01);
+          const frame = await engine.decodeWefaxFileFast(samples, sampleRate, {
+            ioc: wefaxIoc,
+            lpm: wefaxLpm,
+            color: wefaxColor,
+            autoApt: wefaxAutoApt,
+            forceManual: !wefaxAutoApt,
+            onProgress: (p) => setOfflineProgress(p),
+          });
+          setOfflineProgress(null);
+          if (!frame) {
+            onToast(t.wefax.toastNoWefaxSignal);
+            return;
+          }
+          wefaxCanvasRef.current?.paintImage(frame.image);
+          const item: CapturedGalleryItem = {
+            frameId: frame.frameId,
+            protocol: 'wefax',
+            mode: buildWefaxDisplayMode(frame.ioc, frame.lpm, frame.image.height, frame.color),
+            wefaxMeta: {
+              ioc: frame.ioc,
+              lpm: frame.lpm,
+              color: frame.color,
+              aptStartDetected: frame.aptStartDetected,
+              aptStopDetected: frame.aptStopDetected,
+              phasingLocked: frame.phasingLocked,
+              phasingInverted: frame.phasingInverted,
+            },
+            image: frame.image,
+            previewUrl: imageBufferToThumbnailUrl(frame.image),
+            timestamp: Date.now(),
+            syncQuality: frame.phasingLocked ? 1 : 0,
+            slantPpm: frame.slantPpm,
+            phaseMs: frame.phaseMs,
+            verticalShiftRows: 0,
+            colorLineShift: 0,
+            frequencyOffsetHz: 0,
+            visDetected: frame.aptStartDetected,
+            visParityOk: frame.aptStartDetected ? true : null,
+            isTxMonitor: false,
+          };
+          onOpenGalleryItem(item);
+        } else {
+          wefaxCanvasRef.current?.resetCanvas(getWefaxWidth(wefaxIoc));
+          engine.startWefaxRealtimeStreamDecode(samples, sampleRate, {
+            ioc: wefaxIoc,
+            lpm: wefaxLpm,
+            color: wefaxColor,
+            autoApt: wefaxAutoApt,
+            forceManual: !wefaxAutoApt,
+            monitorAudio: fileMonitorAudio,
+            isSoftwareLoopback: false,
+          });
+          onToast(formatMessage(t.decoder.toastSimStarted, { name: file.name }));
+        }
+        return;
+      }
+
       const forcedMode = autoVis ? undefined : fallbackModeId;
 
       if (fileDecodeSpeed === 'fast') {
@@ -241,26 +436,12 @@ export function DecoderWorkspace({
           }
         }
 
-        const previewCanvas = document.createElement('canvas');
-        previewCanvas.width = frame.image.width;
-        previewCanvas.height = frame.image.height;
-        const pctx = previewCanvas.getContext('2d');
-        if (pctx) {
-          pctx.putImageData(
-            new ImageData(
-              new Uint8ClampedArray(frame.image.data),
-              frame.image.width,
-              frame.image.height,
-            ),
-            0,
-            0,
-          );
-        }
         const item: CapturedGalleryItem = {
           frameId: frame.frameId,
+          protocol: 'sstv',
           mode: frame.mode,
           image: frame.image,
-          previewUrl: previewCanvas.toDataURL('image/png'),
+          previewUrl: imageBufferToThumbnailUrl(frame.image),
           timestamp: Date.now(),
           syncQuality: frame.syncQuality,
           slantPpm: frame.slantPpm,
@@ -321,9 +502,15 @@ export function DecoderWorkspace({
   const isDesktopTwoCol = !isMobile && workspaceMode === 'decode';
   const isSimultaneous = !isMobile && workspaceMode === 'simultaneous';
   const latestCaptured = gallery[0] ?? null;
-  const canInlineRescue = Boolean(latestCaptured && !latestCaptured.frameId.startsWith('manual-'));
+  const canInlineRescue = Boolean(
+    latestCaptured &&
+      !latestCaptured.frameId.startsWith('manual-') &&
+      latestCaptured.protocol === protocol,
+  );
   const inlinePhaseLimitMs = latestCaptured
-    ? Math.max(250, Math.ceil(latestCaptured.mode.frameMs * 0.55))
+    ? latestCaptured.protocol === 'wefax'
+      ? Math.ceil(latestCaptured.mode.frameMs * 0.5)
+      : Math.max(250, Math.ceil(latestCaptured.mode.frameMs * 0.55))
     : 250;
   const inlineVerticalRollHalf = latestCaptured
     ? Math.floor(latestCaptured.image.height / 2)
@@ -336,11 +523,17 @@ export function DecoderWorkspace({
     return mod > half ? mod - height : mod;
   };
 
-  const paintImageToLiveCanvas = (img: CapturedGalleryItem['image']) => {
+  const paintImageToLiveCanvas = (img: CapturedGalleryItem['image'], asWefax = isWefax) => {
+    if (asWefax) {
+      wefaxCanvasRef.current?.paintImage(img);
+      return;
+    }
     const canvas = liveCanvasRef.current;
-    if (!canvas) return;
-    canvas.width = img.width;
-    canvas.height = img.height;
+    if (!canvas || img.width <= 0 || img.height <= 0) return;
+    if (canvas.width !== img.width || canvas.height !== img.height) {
+      canvas.width = img.width;
+      canvas.height = img.height;
+    }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.putImageData(
@@ -350,42 +543,171 @@ export function DecoderWorkspace({
     );
   };
 
-  const applyInlineRedraw = async (
+  const inlineCallbacksRef = useRef({
+    engine,
+    onUpdateGalleryItem,
+    onToast,
+    notInCacheMsg: t.decoder.toastNotInRedrawCache,
+    paintImageToLiveCanvas,
+  });
+  inlineCallbacksRef.current = {
+    engine,
+    onUpdateGalleryItem,
+    onToast,
+    notInCacheMsg: t.decoder.toastNotInRedrawCache,
+    paintImageToLiveCanvas,
+  };
+
+  const activeInlineFrameIdRef = useRef<string | null>(latestCaptured?.frameId ?? null);
+  const inlineSchedulerRef = useRef<CoalescedRedrawScheduler<
+    InlineRedrawParams,
+    ImageBuffer
+  > | null>(null);
+  if (!inlineSchedulerRef.current) {
+    inlineSchedulerRef.current = new CoalescedRedrawScheduler<InlineRedrawParams, ImageBuffer>({
+      settleDelayMs: 80,
+      runJob: (params, isPreview) => {
+        if (params.isWefax) {
+          return inlineCallbacksRef.current.engine.redrawWefaxFrame(params.frameId, {
+            slantPpm: params.slantPpm,
+            phaseMs: params.phaseMs,
+            splitPhase: params.splitPhase,
+            colorLineShift: params.colorLineShift,
+            previewScale: isPreview ? 2 : 1,
+          });
+        }
+        return inlineCallbacksRef.current.engine.redrawFrame(params.frameId, {
+          slantPpm: params.slantPpm,
+          phaseMs: params.phaseMs,
+          verticalShiftRows: params.verticalShiftRows,
+        });
+      },
+      onPreviewResult: (result, params) => {
+        if (params.frameId !== activeInlineFrameIdRef.current) return;
+        inlineCallbacksRef.current.paintImageToLiveCanvas(result, params.isWefax);
+      },
+      onFullResult: (result, params) => {
+        if (params.frameId !== activeInlineFrameIdRef.current) return;
+        inlineCallbacksRef.current.paintImageToLiveCanvas(result, params.isWefax);
+        inlineCallbacksRef.current.onUpdateGalleryItem(
+          params.frameId,
+          result,
+          params.slantPpm,
+          params.phaseMs,
+          params.isWefax ? 0 : params.verticalShiftRows,
+          params.isWefax ? params.splitPhase : null,
+          params.isWefax ? params.colorLineShift : undefined,
+        );
+      },
+      onError: () => {
+        inlineCallbacksRef.current.onToast(inlineCallbacksRef.current.notInCacheMsg);
+      },
+    });
+  }
+
+  useEffect(() => {
+    return () => {
+      inlineSchedulerRef.current?.dispose();
+      inlineSchedulerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!latestCaptured) {
+      activeInlineFrameIdRef.current = null;
+      inlineSchedulerRef.current?.reset();
+      return;
+    }
+    const frameChanged = activeInlineFrameIdRef.current !== latestCaptured.frameId;
+    if (frameChanged) {
+      activeInlineFrameIdRef.current = latestCaptured.frameId;
+      inlineSchedulerRef.current?.reset();
+    }
+    if (frameChanged || inlineSchedulerRef.current?.isIdle()) {
+      setInlineSlant(Math.round(latestCaptured.slantPpm));
+      setInlinePhase(Number(latestCaptured.phaseMs.toFixed(1)));
+      setInlineVerticalShift(Math.round(latestCaptured.verticalShiftRows));
+    }
+  }, [
+    latestCaptured,
+    latestCaptured?.frameId,
+    latestCaptured?.slantPpm,
+    latestCaptured?.phaseMs,
+    latestCaptured?.verticalShiftRows,
+  ]);
+
+  const scheduleInlineRedraw = (
     nextSlant: number,
     nextPhase: number,
     nextVerticalShift: number,
+    interactive = false,
   ) => {
     if (!latestCaptured || !canInlineRescue) return;
-    setInlineRedrawing(true);
-    try {
-      const redrawn = await engine.redrawFrame(latestCaptured.frameId, {
+    setInlineSlant(nextSlant);
+    setInlinePhase(nextPhase);
+    setInlineVerticalShift(nextVerticalShift);
+    const isLargeWefax =
+      latestCaptured.protocol === 'wefax' &&
+      latestCaptured.image.width * latestCaptured.image.height >= 750_000;
+    inlineSchedulerRef.current?.schedule(
+      {
+        frameId: latestCaptured.frameId,
+        isWefax: latestCaptured.protocol === 'wefax',
         slantPpm: nextSlant,
         phaseMs: nextPhase,
         verticalShiftRows: nextVerticalShift,
-      });
-      onUpdateGalleryItem(
-        latestCaptured.frameId,
-        redrawn,
-        nextSlant,
-        nextPhase,
-        nextVerticalShift,
-      );
-      paintImageToLiveCanvas(redrawn);
-    } catch {
-      onToast(t.decoder.toastNotInRedrawCache);
-    } finally {
-      setInlineRedrawing(false);
-    }
+        splitPhase: latestCaptured.splitPhase ?? null,
+        colorLineShift: latestCaptured.colorLineShift ?? 0,
+      },
+      { interactivePreview: interactive && isLargeWefax },
+    );
+  };
+
+  const handleInlineSliderRelease = () => {
+    void inlineSchedulerRef.current?.flushFullRes();
   };
 
   const handleInlineAutoSlant = async () => {
     if (!latestCaptured || !canInlineRescue) return;
+    inlineSchedulerRef.current?.reset();
     setInlineRedrawing(true);
     try {
-      const keepVerticalShift = Math.round(latestCaptured.verticalShiftRows);
+      if (latestCaptured.protocol === 'wefax') {
+        const keepShift = latestCaptured.colorLineShift ?? 0;
+        const res = await engine.autoSlantWefaxFrame(
+          latestCaptured.frameId,
+          inlinePhase,
+          latestCaptured.splitPhase ?? null,
+          keepShift,
+        );
+        const roundedSlant = Math.round(res.slantPpm);
+        setInlineSlant(roundedSlant);
+        onUpdateGalleryItem(
+          latestCaptured.frameId,
+          res.image,
+          roundedSlant,
+          inlinePhase,
+          0,
+          latestCaptured.splitPhase ?? null,
+          keepShift,
+        );
+        paintImageToLiveCanvas(res.image, true);
+        onToast(
+          res.applied
+            ? formatMessage(t.wefax.toastAutoSlantDone, {
+                slant: roundedSlant > 0 ? `+${roundedSlant}` : `${roundedSlant}`,
+              })
+            : t.wefax.toastAutoSlantNoChange,
+        );
+        return;
+      }
+
+      const keepVerticalShift = inlineVerticalShift;
       const res = await engine.autoSlantFrame(latestCaptured.frameId, keepVerticalShift);
       const roundedSlant = Math.round(res.slantPpm);
       const roundedPhase = Number(res.phaseMs.toFixed(1));
+      setInlineSlant(roundedSlant);
+      setInlinePhase(roundedPhase);
       onUpdateGalleryItem(
         latestCaptured.frameId,
         res.image,
@@ -393,7 +715,7 @@ export function DecoderWorkspace({
         roundedPhase,
         keepVerticalShift,
       );
-      paintImageToLiveCanvas(res.image);
+      paintImageToLiveCanvas(res.image, false);
       onToast(
         formatMessage(t.decoder.toastAutoSlantDone, {
           slant: roundedSlant,
@@ -413,8 +735,60 @@ export function DecoderWorkspace({
       : 4 / 3;
   const maxCanvasHeight = isDesktopTwoCol ? '54dvh' : isSimultaneous ? '36dvh' : '50dvh';
 
-  const renderLiveCanvasBlock = () => (
-    <div className="space-y-1.5">
+  const wefaxStateText =
+    wefaxStatus.state === 'phasing'
+      ? t.wefax.statePhasing
+      : wefaxStatus.state === 'receiving'
+        ? t.wefax.stateReceiving
+        : wefaxStatus.state === 'complete' && wefaxStatus.stopDetected
+          ? t.wefax.stateStopDetected
+          : t.wefax.stateIdleApt;
+
+  const wefaxDotColor =
+    wefaxStatus.state === 'receiving'
+      ? 'var(--accent-moss)'
+      : wefaxStatus.state === 'phasing'
+        ? 'var(--accent-terracotta)'
+        : 'var(--border-hairline)';
+
+  const renderLiveCanvasBlock = () =>
+    isWefax ? (
+      <WefaxLiveCanvas
+        ref={wefaxCanvasRef}
+        width={wefaxStatus.width || getWefaxWidth(wefaxIoc)}
+        currentLine={wefaxStatus.currentLine}
+        autoScroll={wefaxAutoScroll}
+        tapAlignActive={wefaxTapAlignActive}
+        maxHeightCss={maxCanvasHeight}
+        badgeText={
+          audioState.isTxMonitorActive
+            ? t.decoder.badgeTxMonitor
+            : wefaxStatus.state === 'phasing'
+              ? `${t.wefax.statePhasing} (${wefaxStatus.phasingLinesMatched})`
+              : wefaxStatus.state === 'receiving'
+                ? `IOC ${wefaxStatus.ioc}${wefaxStatus.color ? ` ${t.wefax.colorSuffix}` : ''} · ${wefaxStatus.lpm} LPM`
+                : wefaxStatus.state === 'complete' && wefaxStatus.stopDetected
+                  ? t.wefax.stateStopDetected
+                  : t.wefax.stateIdleApt
+        }
+        badgeTone={
+          audioState.isTxMonitorActive || wefaxStatus.state === 'phasing'
+            ? 'terracotta'
+            : wefaxStatus.state === 'receiving'
+              ? 'moss'
+              : 'neutral'
+        }
+        offlineProgress={offlineProgress}
+        offlineProgressText={formatMessage(t.decoder.offlineDecoding, {
+          pct: Math.round((offlineProgress ?? 0) * 100),
+        })}
+        tapHintText={t.wefax.tapAlignHint}
+        subscribeScanPatch={subscribeWefaxScanPatch}
+        subscribeCanvasReset={subscribeWefaxCanvasReset}
+        onTapPixelX={(x, w) => void handleWefaxTapPixelX(x, w)}
+      />
+    ) : (
+      <div className="space-y-1.5">
       <div
         className="relative mx-auto overflow-hidden border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)]"
         style={{
@@ -475,10 +849,56 @@ export function DecoderWorkspace({
         />
       </div>
     </div>
-  );
+    );
 
-  const renderTelemetryStrip = () => (
-    <div className="grid grid-cols-2 gap-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-2.5 text-xs sm:grid-cols-4">
+  const renderTelemetryStrip = () =>
+    isWefax ? (
+      <div className="grid grid-cols-2 gap-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-2.5 text-xs sm:grid-cols-4">
+        <div>
+          <div className="text-[10px] tracking-wider text-[var(--ink-secondary)]">
+            {t.wefax.telemetryIocApt}
+          </div>
+          <div className="mt-0.5 truncate font-medium text-[var(--ink-primary)] tabular-nums">
+            IOC {wefaxStatus.ioc}
+            {wefaxStatus.color ? ` ${t.wefax.colorSuffix}` : ''} ({wefaxStatus.width} px)
+            {wefaxStatus.aptToneHz ? ` · ${wefaxStatus.aptToneHz} Hz` : ''}
+          </div>
+        </div>
+        <div>
+          <div className="text-[10px] tracking-wider text-[var(--ink-secondary)]">
+            {t.decoder.telemetryRxState}
+          </div>
+          <div className="mt-0.5 flex items-center gap-1.5 font-medium text-[var(--ink-primary)]">
+            <span
+              className="inline-block h-2 w-2 shrink-0 rounded-[1px]"
+              style={{ backgroundColor: wefaxDotColor }}
+            />
+            <span className="truncate">{wefaxStateText}</span>
+          </div>
+        </div>
+        <div>
+          <div className="text-[10px] tracking-wider text-[var(--ink-secondary)]">
+            {t.wefax.telemetryLines}
+          </div>
+          <div className="mt-0.5 tabular-nums text-[var(--ink-primary)]">
+            {wefaxStatus.currentLine} / {wefaxStatus.maxLines}
+          </div>
+        </div>
+        <div>
+          <div className="text-[10px] tracking-wider text-[var(--ink-secondary)]">
+            {t.wefax.telemetryLpmSlant}
+          </div>
+          <div className="mt-0.5 tabular-nums text-[var(--ink-primary)]">
+            {wefaxStatus.lpm} LPM ·{' '}
+            {wefaxStatus.slantPpm >= 0
+              ? `+${wefaxStatus.slantPpm.toFixed(0)}`
+              : wefaxStatus.slantPpm.toFixed(0)}{' '}
+            ppm
+          </div>
+        </div>
+      </div>
+    ) : (
+      <div className="grid grid-cols-2 gap-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-2.5 text-xs sm:grid-cols-4">
       <div>
         <div className="text-[10px] tracking-wider text-[var(--ink-secondary)]">{t.decoder.telemetryModeVis}</div>
         <div className="mt-0.5 truncate font-medium text-[var(--ink-primary)]">
@@ -515,62 +935,111 @@ export function DecoderWorkspace({
 
   const renderDecoderModeControls = () => (
     <div className="space-y-2.5 border-t border-[var(--border-hairline)] pt-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-medium tracking-wider text-[var(--ink-primary)]">
-          {t.decoder.controlsTitle}
-        </span>
-        <label className="flex items-center gap-2 text-xs text-[var(--ink-primary)]">
-          <input
-            type="checkbox"
-            checked={autoVis}
-            onChange={(e) => onChangeAutoVis(e.target.checked)}
-            className="accent-[var(--accent-moss)]"
-          />
-          {t.decoder.autoVisLabel}
-        </label>
-      </div>
+      {isWefax ? (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium tracking-wider text-[var(--ink-primary)]">
+              {t.wefax.rxControlsTitle}
+            </span>
+            <label className="flex items-center gap-2 text-xs text-[var(--ink-primary)]">
+              <input
+                type="checkbox"
+                checked={wefaxAutoApt}
+                onChange={(e) => onChangeWefaxAutoApt(e.target.checked)}
+                className="accent-[var(--accent-moss)]"
+              />
+              {t.wefax.autoAptLabel}
+            </label>
+          </div>
 
-      <div className="flex gap-2">
-        <select
-          aria-label={t.decoder.fallbackModeAria}
-          value={fallbackModeId}
-          onChange={(e) => setFallbackModeId(e.target.value)}
-          className="touch-target min-w-0 flex-1 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-xs text-[var(--ink-primary)]"
-        >
-          {modeGroups.map((g) => (
-            <optgroup key={g.family} label={g.label}>
-              {g.modes.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} ({m.width}×{m.height})
+          <div className="flex flex-wrap gap-2">
+            <select
+              aria-label={t.wefax.iocAria}
+              value={getWefaxModeId(wefaxIoc, wefaxColor)}
+              onChange={(e) => {
+                const parsed = parseWefaxModeId(e.target.value as WefaxModeId);
+                onChangeWefaxMode(parsed.ioc, parsed.color);
+              }}
+              className="touch-target min-w-0 flex-1 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-xs text-[var(--ink-primary)]"
+            >
+              {WEFAX_MODE_PRESETS.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  IOC {preset.ioc}
+                  {preset.color ? ` ${t.wefax.colorSuffix}` : ''} ({getWefaxWidth(preset.ioc)} px)
                 </option>
               ))}
-            </optgroup>
-          ))}
-        </select>
-        <button
-          type="button"
-          onClick={handleForceStart}
-          className="touch-target flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[var(--ink-primary)] bg-[var(--bg-paper)] px-3 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
-        >
-          <Play size={13} strokeWidth={1.5} />
-          {t.decoder.forceStart}
-        </button>
-      </div>
+            </select>
+            <select
+              aria-label={t.wefax.lpmAria}
+              value={wefaxLpm}
+              onChange={(e) => onChangeWefaxLpm(Number(e.target.value) as WefaxLpm)}
+              className="touch-target rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-xs text-[var(--ink-primary)]"
+            >
+              {WEFAX_SUPPORTED_LPMS.map((lpmVal) => (
+                <option key={lpmVal} value={lpmVal}>
+                  {lpmVal} LPM
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleForceStart}
+              className="touch-target flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[var(--ink-primary)] bg-[var(--bg-paper)] px-3 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
+            >
+              <Play size={13} strokeWidth={1.5} />
+              {t.wefax.forceStartScan}
+            </button>
+          </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-1.5 text-[var(--ink-primary)]">
-            <input
-              type="checkbox"
-              checked={autoSave}
-              onChange={(e) => onChangeAutoSave(e.target.checked)}
-              className="accent-[var(--accent-moss)]"
-            />
-            {t.decoder.autoSave}
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                aria-pressed={wefaxTapAlignActive}
+                onClick={() => setWefaxTapAlignActive((a) => !a)}
+                className={`touch-target flex items-center gap-1.5 rounded-[2px] border px-3 text-xs tracking-wider ${
+                  wefaxTapAlignActive
+                    ? 'border-[var(--accent-moss)] bg-[var(--accent-moss)] text-[var(--accent-on-solid)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]'
+                }`}
+              >
+                <Crosshair size={13} strokeWidth={1.5} />
+                {t.wefax.tapAlignBtn}
+              </button>
 
-          {latestCaptured && (
-            <div className="flex items-center gap-3">
+              <label className="flex items-center gap-1.5 text-[var(--ink-primary)]">
+                <input
+                  type="checkbox"
+                  checked={wefaxAutoScroll}
+                  onChange={(e) => setWefaxAutoScroll(e.target.checked)}
+                  className="accent-[var(--accent-moss)]"
+                />
+                {t.wefax.autoScrollLabel}
+              </label>
+
+              <label className="flex items-center gap-1.5 text-[var(--ink-primary)]">
+                <input
+                  type="checkbox"
+                  checked={autoSave}
+                  onChange={(e) => onChangeAutoSave(e.target.checked)}
+                  className="accent-[var(--accent-moss)]"
+                />
+                {t.decoder.autoSave}
+              </label>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleResetDecoder}
+              className="touch-target flex items-center gap-1 px-2 text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+            >
+              <RotateCcw size={13} strokeWidth={1.4} />
+              {t.decoder.reset}
+            </button>
+          </div>
+
+          {latestCaptured && latestCaptured.protocol === 'wefax' && (
+            <div className="flex flex-wrap items-center gap-3 text-xs">
               <button
                 type="button"
                 onClick={() => setInlineRescueOpen((o) => !o)}
@@ -588,17 +1057,95 @@ export function DecoderWorkspace({
               </button>
             </div>
           )}
-        </div>
+        </>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium tracking-wider text-[var(--ink-primary)]">
+              {t.decoder.controlsTitle}
+            </span>
+            <label className="flex items-center gap-2 text-xs text-[var(--ink-primary)]">
+              <input
+                type="checkbox"
+                checked={autoVis}
+                onChange={(e) => onChangeAutoVis(e.target.checked)}
+                className="accent-[var(--accent-moss)]"
+              />
+              {t.decoder.autoVisLabel}
+            </label>
+          </div>
 
-        <button
-          type="button"
-          onClick={handleResetDecoder}
-          className="touch-target flex items-center gap-1 px-2 text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-        >
-          <RotateCcw size={13} strokeWidth={1.4} />
-          {t.decoder.reset}
-        </button>
-      </div>
+          <div className="flex gap-2">
+            <select
+              aria-label={t.decoder.fallbackModeAria}
+              value={fallbackModeId}
+              onChange={(e) => setFallbackModeId(e.target.value)}
+              className="touch-target min-w-0 flex-1 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-xs text-[var(--ink-primary)]"
+            >
+              {modeGroups.map((g) => (
+                <optgroup key={g.family} label={g.label}>
+                  {g.modes.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.width}×{m.height})
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleForceStart}
+              className="touch-target flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[var(--ink-primary)] bg-[var(--bg-paper)] px-3 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
+            >
+              <Play size={13} strokeWidth={1.5} />
+              {t.decoder.forceStart}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-1.5 text-[var(--ink-primary)]">
+                <input
+                  type="checkbox"
+                  checked={autoSave}
+                  onChange={(e) => onChangeAutoSave(e.target.checked)}
+                  className="accent-[var(--accent-moss)]"
+                />
+                {t.decoder.autoSave}
+              </label>
+
+              {latestCaptured && latestCaptured.protocol === 'sstv' && (
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setInlineRescueOpen((o) => !o)}
+                    className="flex items-center gap-1 text-xs text-[var(--accent-moss-text)] underline hover:opacity-80"
+                  >
+                    <SlidersHorizontal size={12} strokeWidth={1.5} />
+                    {t.decoder.adjustLatestSlantPhase}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenGalleryItem(latestCaptured)}
+                    className="text-xs text-[var(--ink-secondary)] underline hover:text-[var(--ink-primary)]"
+                  >
+                    {t.decoder.openFullView}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleResetDecoder}
+              className="touch-target flex items-center gap-1 px-2 text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+            >
+              <RotateCcw size={13} strokeWidth={1.4} />
+              {t.decoder.reset}
+            </button>
+          </div>
+        </>
+      )}
 
       {/* Inline Latest-Frame Slant / Phase Rescue Controls with ◀ / ▶ Steppers */}
       {inlineRescueOpen && latestCaptured && canInlineRescue && (
@@ -622,7 +1169,7 @@ export function DecoderWorkspace({
               <button
                 type="button"
                 disabled={inlineRedrawing}
-                onClick={() => void applyInlineRedraw(0, 0, 0)}
+                onClick={() => scheduleInlineRedraw(0, 0, 0, false)}
                 className="flex h-8 items-center gap-1 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2 text-[11px] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
               >
                 {t.decoder.resetZero}
@@ -635,10 +1182,7 @@ export function DecoderWorkspace({
               <div className="flex justify-between text-[11px] tabular-nums">
                 <span className="text-[var(--ink-secondary)]">{t.decoder.slantLabel}</span>
                 <span className="text-[var(--ink-primary)]">
-                  {Math.round(latestCaptured.slantPpm) > 0
-                    ? `+${Math.round(latestCaptured.slantPpm)}`
-                    : Math.round(latestCaptured.slantPpm)}{' '}
-                  ppm
+                  {inlineSlant > 0 ? `+${inlineSlant}` : inlineSlant} ppm
                 </span>
               </div>
               <div className="flex items-center gap-1">
@@ -646,10 +1190,11 @@ export function DecoderWorkspace({
                   type="button"
                   aria-label={t.decoder.slantLeftAria}
                   onClick={() =>
-                    void applyInlineRedraw(
-                      Math.max(-5000, Math.round(latestCaptured.slantPpm) - 2),
-                      Number(latestCaptured.phaseMs.toFixed(1)),
-                      Math.round(latestCaptured.verticalShiftRows),
+                    scheduleInlineRedraw(
+                      Math.max(-5000, inlineSlant - 2),
+                      inlinePhase,
+                      inlineVerticalShift,
+                      false,
                     )
                   }
                   className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)]"
@@ -662,24 +1207,29 @@ export function DecoderWorkspace({
                   min={-5000}
                   max={5000}
                   step={2}
-                  value={Math.round(latestCaptured.slantPpm)}
+                  value={inlineSlant}
                   onChange={(e) =>
-                    void applyInlineRedraw(
+                    scheduleInlineRedraw(
                       Number(e.target.value),
-                      Number(latestCaptured.phaseMs.toFixed(1)),
-                      Math.round(latestCaptured.verticalShiftRows),
+                      inlinePhase,
+                      inlineVerticalShift,
+                      true,
                     )
                   }
+                  onPointerUp={handleInlineSliderRelease}
+                  onTouchEnd={handleInlineSliderRelease}
+                  onKeyUp={handleInlineSliderRelease}
                   className="min-w-0 flex-1"
                 />
                 <button
                   type="button"
                   aria-label={t.decoder.slantRightAria}
                   onClick={() =>
-                    void applyInlineRedraw(
-                      Math.min(5000, Math.round(latestCaptured.slantPpm) + 2),
-                      Number(latestCaptured.phaseMs.toFixed(1)),
-                      Math.round(latestCaptured.verticalShiftRows),
+                    scheduleInlineRedraw(
+                      Math.min(5000, inlineSlant + 2),
+                      inlinePhase,
+                      inlineVerticalShift,
+                      false,
                     )
                   }
                   className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)]"
@@ -693,10 +1243,7 @@ export function DecoderWorkspace({
               <div className="flex justify-between text-[11px] tabular-nums">
                 <span className="text-[var(--ink-secondary)]">{t.decoder.phaseLabel}</span>
                 <span className="text-[var(--ink-primary)]">
-                  {latestCaptured.phaseMs > 0
-                    ? `+${latestCaptured.phaseMs.toFixed(1)}`
-                    : latestCaptured.phaseMs.toFixed(1)}{' '}
-                  ms
+                  {inlinePhase > 0 ? `+${inlinePhase.toFixed(1)}` : inlinePhase.toFixed(1)} ms
                 </span>
               </div>
               <div className="flex items-center gap-1">
@@ -704,10 +1251,11 @@ export function DecoderWorkspace({
                   type="button"
                   aria-label={t.decoder.phaseLeftAria}
                   onClick={() =>
-                    void applyInlineRedraw(
-                      Math.round(latestCaptured.slantPpm),
-                      Number(Math.max(-inlinePhaseLimitMs, latestCaptured.phaseMs - 0.1).toFixed(1)),
-                      Math.round(latestCaptured.verticalShiftRows),
+                    scheduleInlineRedraw(
+                      inlineSlant,
+                      Number(Math.max(-inlinePhaseLimitMs, inlinePhase - 0.1).toFixed(1)),
+                      inlineVerticalShift,
+                      false,
                     )
                   }
                   className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)]"
@@ -720,24 +1268,29 @@ export function DecoderWorkspace({
                   min={-inlinePhaseLimitMs}
                   max={inlinePhaseLimitMs}
                   step={0.1}
-                  value={Number(latestCaptured.phaseMs.toFixed(1))}
+                  value={inlinePhase}
                   onChange={(e) =>
-                    void applyInlineRedraw(
-                      Math.round(latestCaptured.slantPpm),
+                    scheduleInlineRedraw(
+                      inlineSlant,
                       Number(e.target.value),
-                      Math.round(latestCaptured.verticalShiftRows),
+                      inlineVerticalShift,
+                      true,
                     )
                   }
+                  onPointerUp={handleInlineSliderRelease}
+                  onTouchEnd={handleInlineSliderRelease}
+                  onKeyUp={handleInlineSliderRelease}
                   className="min-w-0 flex-1"
                 />
                 <button
                   type="button"
                   aria-label={t.decoder.phaseRightAria}
                   onClick={() =>
-                    void applyInlineRedraw(
-                      Math.round(latestCaptured.slantPpm),
-                      Number(Math.min(inlinePhaseLimitMs, latestCaptured.phaseMs + 0.1).toFixed(1)),
-                      Math.round(latestCaptured.verticalShiftRows),
+                    scheduleInlineRedraw(
+                      inlineSlant,
+                      Number(Math.min(inlinePhaseLimitMs, inlinePhase + 0.1).toFixed(1)),
+                      inlineVerticalShift,
+                      false,
                     )
                   }
                   className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)]"
@@ -748,69 +1301,66 @@ export function DecoderWorkspace({
             </div>
           </div>
 
-          <div className="space-y-1">
-            <div className="flex justify-between text-[11px] tabular-nums">
-              <span className="text-[var(--ink-secondary)]">{t.decoder.verticalRollLabel}</span>
-              <span className="text-[var(--ink-primary)]">
-                {Math.round(latestCaptured.verticalShiftRows) > 0
-                  ? `+${Math.round(latestCaptured.verticalShiftRows)}`
-                  : Math.round(latestCaptured.verticalShiftRows)}{' '}
-                {t.decoder.verticalRollUnit}
-              </span>
+          {latestCaptured.protocol === 'sstv' && (
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] tabular-nums">
+                <span className="text-[var(--ink-secondary)]">{t.decoder.verticalRollLabel}</span>
+                <span className="text-[var(--ink-primary)]">
+                  {inlineVerticalShift > 0 ? `+${inlineVerticalShift}` : inlineVerticalShift}{' '}
+                  {t.decoder.verticalRollUnit}
+                </span>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-label={t.decoder.verticalRollDownAria}
+                  onClick={() =>
+                    scheduleInlineRedraw(
+                      inlineSlant,
+                      inlinePhase,
+                      wrapInlineVerticalRoll(inlineVerticalShift - 1, latestCaptured.image.height),
+                      false,
+                    )
+                  }
+                  className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)]"
+                >
+                  <ChevronDown size={15} strokeWidth={1.5} />
+                </button>
+                <input
+                  aria-label={t.decoder.verticalRollSliderAria}
+                  type="range"
+                  min={-inlineVerticalRollHalf}
+                  max={inlineVerticalRollHalf}
+                  step={1}
+                  value={inlineVerticalShift}
+                  onChange={(e) =>
+                    scheduleInlineRedraw(
+                      inlineSlant,
+                      inlinePhase,
+                      Number(e.target.value),
+                      false,
+                    )
+                  }
+                  className="min-w-0 flex-1"
+                />
+                <button
+                  type="button"
+                  aria-label={t.decoder.verticalRollUpAria}
+                  onClick={() =>
+                    scheduleInlineRedraw(
+                      inlineSlant,
+                      inlinePhase,
+                      wrapInlineVerticalRoll(inlineVerticalShift + 1, latestCaptured.image.height),
+                      false,
+                    )
+                  }
+                  className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)]"
+                >
+                  <ChevronUp size={15} strokeWidth={1.5} />
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                aria-label={t.decoder.verticalRollDownAria}
-                onClick={() =>
-                  void applyInlineRedraw(
-                    Math.round(latestCaptured.slantPpm),
-                    Number(latestCaptured.phaseMs.toFixed(1)),
-                    wrapInlineVerticalRoll(
-                      Math.round(latestCaptured.verticalShiftRows) - 1,
-                      latestCaptured.image.height,
-                    ),
-                  )
-                }
-                className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)]"
-              >
-                <ChevronDown size={15} strokeWidth={1.5} />
-              </button>
-              <input
-                aria-label={t.decoder.verticalRollSliderAria}
-                type="range"
-                min={-inlineVerticalRollHalf}
-                max={inlineVerticalRollHalf}
-                step={1}
-                value={Math.round(latestCaptured.verticalShiftRows)}
-                onChange={(e) =>
-                  void applyInlineRedraw(
-                    Math.round(latestCaptured.slantPpm),
-                    Number(latestCaptured.phaseMs.toFixed(1)),
-                    Number(e.target.value),
-                  )
-                }
-                className="min-w-0 flex-1"
-              />
-              <button
-                type="button"
-                aria-label={t.decoder.verticalRollUpAria}
-                onClick={() =>
-                  void applyInlineRedraw(
-                    Math.round(latestCaptured.slantPpm),
-                    Number(latestCaptured.phaseMs.toFixed(1)),
-                    wrapInlineVerticalRoll(
-                      Math.round(latestCaptured.verticalShiftRows) + 1,
-                      latestCaptured.image.height,
-                    ),
-                  )
-                }
-                className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)]"
-              >
-                <ChevronUp size={15} strokeWidth={1.5} />
-              </button>
-            </div>
-          </div>
+          )}
         </div>
       )}
     </div>
@@ -1024,11 +1574,46 @@ export function DecoderWorkspace({
 
       {/* Section Header */}
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--border-hairline)] pb-3">
-        <div>
-          <p className="text-[11px] uppercase tracking-[0.18em] text-[var(--ink-secondary)]">
-            {t.decoder.eyebrow}
-          </p>
-          <h2 className="font-editorial text-lg text-[var(--ink-primary)]">{t.decoder.title}</h2>
+        <div className="flex flex-wrap items-end gap-3">
+          <div>
+            <p className="text-[11px] uppercase tracking-[0.18em] text-[var(--ink-secondary)]">
+              {isWefax ? t.wefax.rxEyebrow : t.decoder.eyebrow}
+            </p>
+            <h2 className="font-editorial text-lg text-[var(--ink-primary)]">
+              {isWefax ? t.wefax.rxTitle : t.decoder.title}
+            </h2>
+          </div>
+
+          <div
+            role="group"
+            aria-label={t.wefax.protocolSwitchAria}
+            className="flex rounded-[2px] border border-[var(--border-hairline)] text-xs"
+          >
+            <button
+              type="button"
+              aria-pressed={!isWefax}
+              onClick={() => onChangeProtocol('sstv')}
+              className={`touch-target px-3 tracking-wider ${
+                !isWefax
+                  ? 'bg-[var(--ink-primary)] font-medium text-[var(--bg-paper)]'
+                  : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              SSTV
+            </button>
+            <button
+              type="button"
+              aria-pressed={isWefax}
+              onClick={() => onChangeProtocol('wefax')}
+              className={`touch-target px-3 tracking-wider ${
+                isWefax
+                  ? 'bg-[var(--ink-primary)] font-medium text-[var(--bg-paper)]'
+                  : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              WEFAX
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1054,7 +1639,7 @@ export function DecoderWorkspace({
             )}
           </button>
 
-          {rxStatus.state === 'receiving' && (
+          {!isWefax && rxStatus.state === 'receiving' && (
             <button
               type="button"
               onClick={handleCancelDecode}
@@ -1076,14 +1661,26 @@ export function DecoderWorkspace({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => onManualCapture(liveCanvasRef.current)}
-            className="touch-target flex items-center gap-1.5 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3 text-xs text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
-          >
-            <Camera size={14} strokeWidth={1.4} />
-            {t.decoder.manualCapture}
-          </button>
+          {isWefax ? (
+            <button
+              type="button"
+              disabled={wefaxStatus.state !== 'receiving' || wefaxStatus.currentLine === 0}
+              onClick={() => engine.stopAndCaptureWefaxRx()}
+              className="touch-target flex items-center gap-1.5 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3 text-xs text-[var(--ink-primary)] hover:bg-[var(--bg-linen)] disabled:opacity-45"
+            >
+              <Camera size={14} strokeWidth={1.4} />
+              {t.wefax.stopAndCaptureProgress}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onManualCapture(liveCanvasRef.current)}
+              className="touch-target flex items-center gap-1.5 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3 text-xs text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
+            >
+              <Camera size={14} strokeWidth={1.4} />
+              {t.decoder.manualCapture}
+            </button>
+          )}
         </div>
       </div>
 

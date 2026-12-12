@@ -23,14 +23,20 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import type { SstvAudioEngine, TxPlaybackState, WorkspaceMode } from '../../audio';
+import type { RadioProtocol, SstvAudioEngine, TxPlaybackState, WorkspaceMode } from '../../audio';
 import {
   DEFAULT_RESAMPLE_METHOD,
   RESAMPLE_METHOD_OPTIONS,
+  WEFAX_MODE_PRESETS,
+  WEFAX_SUPPORTED_LPMS,
   estimateTransmissionMs,
+  estimateWefaxDurationMs,
   getModeById,
+  getWefaxModeId,
+  getWefaxWidth,
+  parseWefaxModeId,
 } from '../../dsp';
-import type { ResampleMethod } from '../../dsp';
+import type { ResampleMethod, WefaxIoc, WefaxLpm, WefaxModeId, WefaxTimingPreset } from '../../dsp';
 import { formatMessage, useI18n } from '../../i18n';
 import { ComposerStage } from './ComposerStage';
 import type { ComposerStageHandle } from './ComposerStage';
@@ -46,6 +52,13 @@ import type { ComposerLayer, ImageLayer, TextLayer } from './types';
 
 interface ComposerWorkspaceProps {
   readonly engine: SstvAudioEngine;
+  readonly protocol: RadioProtocol;
+  readonly onChangeProtocol: (protocol: RadioProtocol) => void;
+  readonly wefaxIoc: WefaxIoc;
+  readonly wefaxColor: boolean;
+  readonly onChangeWefaxMode: (ioc: WefaxIoc, color: boolean) => void;
+  readonly wefaxLpm: WefaxLpm;
+  readonly onChangeWefaxLpm: (lpm: WefaxLpm) => void;
   readonly isMobile: boolean;
   readonly workspaceMode: WorkspaceMode;
   readonly txProgress: TxPlaybackState;
@@ -56,6 +69,15 @@ interface ComposerWorkspaceProps {
 
 type MobileDrawerTab = 'layers' | 'text' | 'output' | null;
 
+const WEFAX_LOGICAL_WIDTH = 1809;
+const WEFAX_MIN_LOGICAL_HEIGHT = 100;
+const WEFAX_MAX_LOGICAL_HEIGHT = 2400;
+
+interface ComposerSnapshot {
+  readonly layers: ComposerLayer[];
+  readonly wefaxLogicalHeight: number;
+}
+
 let layerSeq = 1;
 function nextLayerId(prefix: string): string {
   return `${prefix}-${Date.now()}-${layerSeq++}`;
@@ -63,6 +85,13 @@ function nextLayerId(prefix: string): string {
 
 export function ComposerWorkspace({
   engine,
+  protocol,
+  onChangeProtocol,
+  wefaxIoc,
+  wefaxColor,
+  onChangeWefaxMode,
+  wefaxLpm,
+  onChangeWefaxLpm,
   isMobile,
   workspaceMode,
   txProgress,
@@ -71,10 +100,49 @@ export function ComposerWorkspace({
   onToast,
 }: ComposerWorkspaceProps) {
   const { t } = useI18n();
+  const isWefax = protocol === 'wefax';
   const modeGroups = useMemo(() => groupModesByFamily(t.modeFamilies), [t.modeFamilies]);
   const [modeId, setModeId] = useState('robot36');
   const mode = useMemo(() => getModeById(modeId) ?? modeGroups[0].modes[0], [modeId, modeGroups]);
-  const logical = useMemo(() => getLogicalArtboardSize(mode), [mode]);
+
+  // WEFAX 1809px semi-decoupled logical height (single source of truth in Undo history)
+  const [wefaxLogicalHeight, setWefaxLogicalHeight] = useState(1200);
+  const [wefaxLinesDraft, setWefaxLinesDraft] = useState('1200');
+  const [wefaxTimingPreset, setWefaxTimingPreset] = useState<WefaxTimingPreset>('standard');
+  const [wefaxHighContrast, setWefaxHighContrast] = useState(false);
+  const [wefaxInvertImage, setWefaxInvertImage] = useState(false);
+
+  const wefaxOutputWidth = getWefaxWidth(wefaxIoc);
+  const wefaxOutputLines =
+    wefaxIoc === 576
+      ? wefaxLogicalHeight
+      : Math.max(50, Math.min(1200, Math.round(wefaxLogicalHeight / 2)));
+  const wefaxMinLines = wefaxIoc === 576 ? 100 : 50;
+  const wefaxMaxLines = wefaxIoc === 576 ? 2400 : 1200;
+
+  const logical = useMemo(
+    () =>
+      isWefax
+        ? {
+            width: WEFAX_LOGICAL_WIDTH,
+            height: wefaxIoc === 576 ? wefaxOutputLines : wefaxOutputLines * 2,
+          }
+        : getLogicalArtboardSize(mode),
+    [isWefax, mode, wefaxIoc, wefaxOutputLines],
+  );
+
+  const outputSize = useMemo(
+    () =>
+      isWefax
+        ? { width: wefaxOutputWidth, height: wefaxOutputLines }
+        : { width: mode.width, height: mode.height },
+    [isWefax, mode.height, mode.width, wefaxOutputLines, wefaxOutputWidth],
+  );
+
+  // Keep draft text input synchronized when IOC switches or Undo/Redo changes logical height
+  useEffect(() => {
+    setWefaxLinesDraft(String(wefaxOutputLines));
+  }, [wefaxOutputLines]);
 
   const [backgroundColor, setBackgroundColor] = useState('#232220');
   const [grayscalePreview, setGrayscalePreview] = useState(false);
@@ -88,7 +156,9 @@ export function ComposerWorkspace({
   // Layer list & undo/redo history (stored strictly in resolution-decoupled logical coordinates)
   const [layers, setLayers] = useState<ComposerLayer[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [history, setHistory] = useState<ComposerLayer[][]>([[]]);
+  const [history, setHistory] = useState<ComposerSnapshot[]>([
+    { layers: [], wefaxLogicalHeight: 1200 },
+  ]);
   const [historyIndex, setHistoryIndex] = useState(0);
   const [revision, setRevision] = useState(0);
 
@@ -105,34 +175,112 @@ export function ComposerWorkspace({
     sampleRate: number;
     mode: typeof mode;
   } | null>(null);
+  const lastEncodedWefaxTxRef = useRef<{
+    cacheKey: string;
+    samples: Float32Array;
+    sampleRate: number;
+    ioc: WefaxIoc;
+    lpm: WefaxLpm;
+    color: boolean;
+    height: number;
+    timingPreset: WefaxTimingPreset;
+  } | null>(null);
 
   const selectedLayer = useMemo(
     () => layers.find((l) => l.id === selectedId) ?? null,
     [layers, selectedId],
   );
 
-  const commitLayers = useCallback(
-    (next: ComposerLayer[], pushToHistory = true) => {
-      setLayers(next);
+  const commitState = useCallback(
+    (nextLayers: ComposerLayer[], nextLogicalH = wefaxLogicalHeight, pushToHistory = true) => {
+      setLayers(nextLayers);
+      setWefaxLogicalHeight(nextLogicalH);
       setRevision((r) => r + 1);
       if (pushToHistory) {
         setHistory((prev) => {
           const truncated = prev.slice(0, historyIndex + 1);
-          const updated = [...truncated, next].slice(-30);
+          const updated = [
+            ...truncated,
+            { layers: nextLayers, wefaxLogicalHeight: nextLogicalH },
+          ].slice(-30);
           setHistoryIndex(updated.length - 1);
           return updated;
         });
       }
     },
-    [historyIndex],
+    [historyIndex, wefaxLogicalHeight],
   );
 
-  // Preserve visual size & centered composition when switching across modes with different aspect ratios
+  const commitLayers = useCallback(
+    (next: ComposerLayer[], pushToHistory = true) => {
+      commitState(next, wefaxLogicalHeight, pushToHistory);
+    },
+    [commitState, wefaxLogicalHeight],
+  );
+
+  const commitWefaxOutputLines = useCallback(
+    (rawLines: number) => {
+      if (!Number.isFinite(rawLines)) {
+        setWefaxLinesDraft(String(wefaxOutputLines));
+        return;
+      }
+      const clampedLines = Math.max(wefaxMinLines, Math.min(wefaxMaxLines, Math.round(rawLines)));
+      const nextLogicalH = Math.max(
+        WEFAX_MIN_LOGICAL_HEIGHT,
+        Math.min(
+          WEFAX_MAX_LOGICAL_HEIGHT,
+          wefaxIoc === 576 ? clampedLines : clampedLines * 2,
+        ),
+      );
+      setWefaxLinesDraft(String(clampedLines));
+      if (nextLogicalH !== wefaxLogicalHeight) {
+        // Canvas-Size semantics: strictly preserve all layer coordinates/sizes & record Undo!
+        commitState(layers, nextLogicalH, true);
+      }
+    },
+    [commitState, layers, wefaxIoc, wefaxLogicalHeight, wefaxMaxLines, wefaxMinLines, wefaxOutputLines],
+  );
+
+  const handleAutoFitWefaxHeight = useCallback(() => {
+    const targetImg =
+      (selectedLayer?.type === 'image' ? selectedLayer : null) ??
+      layers.find((l): l is ImageLayer => l.type === 'image') ??
+      null;
+    if (!targetImg || targetImg.naturalWidth <= 0 || targetImg.naturalHeight <= 0) {
+      onToast(t.wefax.toastNoBaseImage);
+      return;
+    }
+    const idealLogical = Math.round(
+      WEFAX_LOGICAL_WIDTH * (targetImg.naturalHeight / targetImg.naturalWidth),
+    );
+    const clampedLogical = Math.max(
+      WEFAX_MIN_LOGICAL_HEIGHT,
+      Math.min(WEFAX_MAX_LOGICAL_HEIGHT, idealLogical),
+    );
+    const nextLogicalH =
+      wefaxIoc === 288 ? Math.max(100, Math.round(clampedLogical / 2) * 2) : clampedLogical;
+    const updatedLayers = layers.map((l) =>
+      l.id === targetImg.id
+        ? {
+            ...l,
+            x: WEFAX_LOGICAL_WIDTH / 2,
+            y: nextLogicalH / 2,
+            width: WEFAX_LOGICAL_WIDTH,
+            height: nextLogicalH,
+            rotation: 0,
+          }
+        : l,
+    );
+    commitState(updatedLayers, nextLogicalH, true);
+    const nextLines = wefaxIoc === 576 ? nextLogicalH : Math.round(nextLogicalH / 2);
+    onToast(formatMessage(t.wefax.toastAutoHeightApplied, { lines: nextLines }));
+  }, [commitState, layers, onToast, selectedLayer, t.wefax.toastAutoHeightApplied, t.wefax.toastNoBaseImage, wefaxIoc]);
+
+  // Preserve visual size & centered composition when switching SSTV modes with different aspect ratios
   useEffect(() => {
     const prevW = prevLogicalWidthRef.current;
-    if (prevW !== logical.width) {
+    if (!isWefax && prevW !== logical.width && prevW !== WEFAX_LOGICAL_WIDTH) {
       const dx = (logical.width - prevW) * 0.5;
-      prevLogicalWidthRef.current = logical.width;
       setLayers((prev) =>
         prev.map((layer) => {
           if (layer.type === 'image' && layer.isTestPattern) {
@@ -148,9 +296,10 @@ export function ComposerWorkspace({
         }),
       );
     }
-    setGrayscalePreview(mode.colorEncoding === 'bw');
+    prevLogicalWidthRef.current = logical.width;
+    setGrayscalePreview((isWefax && !wefaxColor) || (!isWefax && mode.colorEncoding === 'bw'));
     setRevision((r) => r + 1);
-  }, [mode.id, mode.colorEncoding, logical.width, logical.height]);
+  }, [isWefax, wefaxColor, mode.id, mode.colorEncoding, logical.width, logical.height]);
 
   const addImageFromSrc = useCallback(
     (src: string, label?: string) => {
@@ -280,7 +429,7 @@ export function ComposerWorkspace({
         text: initialText,
         x: logical.width / 2,
         y: Math.round(logical.height * 0.16),
-        fontSize: 64, // High-resolution logical font size (invariant across SSTV modes!)
+        fontSize: isWefax ? 96 : 64, // High-resolution logical font size (invariant across modes!)
         fontFamily: 'sans',
         bold: true,
         italic: false,
@@ -318,16 +467,20 @@ export function ComposerWorkspace({
   const handleUndo = () => {
     if (historyIndex <= 0) return;
     const nextIdx = historyIndex - 1;
+    const snap = history[nextIdx];
     setHistoryIndex(nextIdx);
-    setLayers(history[nextIdx]);
+    setLayers(snap.layers);
+    setWefaxLogicalHeight(snap.wefaxLogicalHeight);
     setRevision((r) => r + 1);
   };
 
   const handleRedo = () => {
     if (historyIndex >= history.length - 1) return;
     const nextIdx = historyIndex + 1;
+    const snap = history[nextIdx];
     setHistoryIndex(nextIdx);
-    setLayers(history[nextIdx]);
+    setLayers(snap.layers);
+    setWefaxLogicalHeight(snap.wefaxLogicalHeight);
     setRevision((r) => r + 1);
   };
 
@@ -390,8 +543,11 @@ export function ComposerWorkspace({
   };
 
   const estimatedMs = useMemo(
-    () => estimateTransmissionMs(mode, { includeVis, includeVox }),
-    [mode, includeVis, includeVox],
+    () =>
+      isWefax
+        ? estimateWefaxDurationMs(wefaxOutputLines, wefaxLpm, wefaxTimingPreset, undefined, wefaxColor)
+        : estimateTransmissionMs(mode, { includeVis, includeVox }),
+    [includeVis, includeVox, isWefax, mode, wefaxColor, wefaxLpm, wefaxOutputLines, wefaxTimingPreset],
   );
 
   // TX Playback: MUST call ensureAudioContextSync() synchronously BEFORE any await!
@@ -401,6 +557,63 @@ export function ComposerWorkspace({
       return;
     }
     const ctx = engine.ensureAudioContextSync();
+
+    if (isWefax) {
+      const cacheKey = `wefax|${revision}|${wefaxIoc}|${wefaxColor ? 'c' : 'bw'}|${wefaxLpm}|${wefaxOutputLines}|${wefaxTimingPreset}|${wefaxHighContrast}|${wefaxInvertImage}|${resampleMethod}|${sharpenStrength}|${ctx.sampleRate}`;
+      const cached = lastEncodedWefaxTxRef.current;
+      if (cached && cached.cacheKey === cacheKey) {
+        engine.playWefaxTxSamples(cached.samples, cached.sampleRate, {
+          ioc: cached.ioc,
+          lpm: cached.lpm,
+          color: cached.color,
+          height: cached.height,
+          timingPreset: cached.timingPreset,
+        });
+        return;
+      }
+
+      const hiRes = stageRef.current?.exportHighResBuffer();
+      if (!hiRes) return;
+      setIsEncoding(true);
+      try {
+        const result = await engine.encodeWefaxImage({
+          image: hiRes,
+          ioc: wefaxIoc,
+          lpm: wefaxLpm,
+          color: wefaxColor,
+          outputLines: wefaxOutputLines,
+          timingPreset: wefaxTimingPreset,
+          highContrast: wefaxHighContrast,
+          invertImage: wefaxInvertImage,
+          sharpenStrength,
+          resampleMethod,
+          createWav: false,
+        });
+        lastEncodedWefaxTxRef.current = {
+          cacheKey,
+          samples: result.samples,
+          sampleRate: result.sampleRate,
+          ioc: result.ioc,
+          lpm: result.lpm,
+          color: result.color,
+          height: result.height,
+          timingPreset: wefaxTimingPreset,
+        };
+        engine.playWefaxTxSamples(result.samples, result.sampleRate, {
+          ioc: result.ioc,
+          lpm: result.lpm,
+          color: result.color,
+          height: result.height,
+          timingPreset: wefaxTimingPreset,
+        });
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : t.composer.toastEncodeFailed);
+      } finally {
+        setIsEncoding(false);
+      }
+      return;
+    }
+
     const cacheKey = `${revision}|${mode.id}|${includeVis}|${includeVox}|${resampleMethod}|${sharpenStrength}|${ctx.sampleRate}`;
     const cached = lastEncodedTxRef.current;
     if (cached && cached.cacheKey === cacheKey) {
@@ -446,6 +659,41 @@ export function ComposerWorkspace({
     if (!hiRes) return;
     setIsEncoding(true);
     try {
+      if (isWefax) {
+        const result = await engine.encodeWefaxImage({
+          image: hiRes,
+          ioc: wefaxIoc,
+          lpm: wefaxLpm,
+          color: wefaxColor,
+          outputLines: wefaxOutputLines,
+          timingPreset: wefaxTimingPreset,
+          highContrast: wefaxHighContrast,
+          invertImage: wefaxInvertImage,
+          sharpenStrength,
+          resampleMethod,
+          createWav: true,
+        });
+        if (!result.wavBytes) return;
+        const blob = new Blob([result.wavBytes.buffer as ArrayBuffer], { type: 'audio/wav' });
+        const url = URL.createObjectURL(blob);
+        const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `wefax-ioc${result.ioc}${result.color ? 'c' : ''}-${result.lpm}lpm-${ts}.wav`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+        onToast(
+          formatMessage(t.composer.toastWavExported, {
+            mode: result.color
+              ? `WEFAX IOC ${result.ioc} ${t.wefax.colorSuffix} · ${result.lpm} LPM`
+              : `WEFAX IOC ${result.ioc} · ${result.lpm} LPM`,
+          }),
+        );
+        return;
+      }
+
       const result = await engine.encodeImage({
         image: hiRes,
         modeId: mode.id,
@@ -479,6 +727,28 @@ export function ComposerWorkspace({
     if (!hiRes) return;
     setIsEncoding(true);
     try {
+      if (isWefax) {
+        onToast(
+          formatMessage(t.composer.toastLoopbackRunning, {
+            mode: wefaxColor
+              ? `WEFAX IOC ${wefaxIoc} ${t.wefax.colorSuffix} (${wefaxLpm} LPM)`
+              : `WEFAX IOC ${wefaxIoc} (${wefaxLpm} LPM)`,
+          }),
+        );
+        await engine.runWefaxSoftwareLoopback({
+          image: hiRes,
+          ioc: wefaxIoc,
+          lpm: wefaxLpm,
+          color: wefaxColor,
+          outputLines: wefaxOutputLines,
+          timingPreset: wefaxTimingPreset,
+          highContrast: wefaxHighContrast,
+          invertImage: wefaxInvertImage,
+          sharpenStrength,
+          resampleMethod,
+        });
+        return;
+      }
       onToast(formatMessage(t.composer.toastLoopbackRunning, { mode: mode.shortName }));
       await engine.runSoftwareLoopback(hiRes, mode.id, {
         sharpenStrength,
@@ -960,52 +1230,148 @@ export function ComposerWorkspace({
 
   const renderTxControls = () => (
     <div className="space-y-3 border-t border-[var(--border-hairline)] pt-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-primary)]">
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-1.5">
-            <input
-              type="checkbox"
-              checked={includeVis}
-              onChange={(e) => setIncludeVis(e.target.checked)}
-              className="accent-[var(--accent-moss)]"
-            />
-            {t.composer.includeVis}
-          </label>
-          <label className="flex items-center gap-1.5">
-            <input
-              type="checkbox"
-              checked={includeVox}
-              onChange={(e) => setIncludeVox(e.target.checked)}
-              className="accent-[var(--accent-moss)]"
-            />
-            {t.composer.includeVox}
-          </label>
-          <select
-            aria-label={t.composer.resampleAria}
-            value={resampleMethod}
-            onChange={(e) => setResampleMethod(e.target.value as ResampleMethod)}
-            className="h-8 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2 text-[11px] text-[var(--ink-primary)]"
-          >
-            {RESAMPLE_METHOD_OPTIONS.map((opt) => (
-              <option key={opt.id} value={opt.id}>
-                {formatMessage(t.composer.resamplePrefix, { label: t.resample[opt.id].label })}
-              </option>
-            ))}
-          </select>
+      {isWefax ? (
+        <div className="space-y-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-3 text-xs">
+          {/* WEFAX Custom Output Height (Lines) + Auto-Fit + Live Resolution / Aspect / Duration */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="wefax-height-input" className="text-[var(--ink-secondary)]">
+                {t.wefax.outputLinesLabel}
+              </label>
+              <input
+                id="wefax-height-input"
+                type="number"
+                min={wefaxMinLines}
+                max={wefaxMaxLines}
+                step={10}
+                value={wefaxLinesDraft}
+                onChange={(e) => setWefaxLinesDraft(e.target.value)}
+                onBlur={() => commitWefaxOutputLines(Number(wefaxLinesDraft))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    commitWefaxOutputLines(Number(wefaxLinesDraft));
+                  }
+                }}
+                className="h-9 w-24 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2 text-xs tabular-nums text-[var(--ink-primary)] focus:border-[var(--accent-moss)] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleAutoFitWefaxHeight}
+                className="h-9 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-[11px] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
+              >
+                {t.wefax.autoHeightFromImage}
+              </button>
+            </div>
+            <span className="tabular-nums text-[var(--ink-primary)]">
+              {wefaxOutputWidth}×{wefaxOutputLines} · {(wefaxOutputWidth / wefaxOutputLines).toFixed(2)}:1 ·{' '}
+              {formatDuration(estimatedMs)} @ {wefaxLpm} LPM
+            </span>
+          </div>
+
+          {/* WEFAX Timing Preset + Preprocessing Switches + Resampler */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-3">
+              <select
+                aria-label={t.wefax.timingPresetAria}
+                value={wefaxTimingPreset}
+                onChange={(e) => setWefaxTimingPreset(e.target.value as WefaxTimingPreset)}
+                className="h-8 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2 text-[11px] text-[var(--ink-primary)]"
+              >
+                <option value="standard">{t.wefax.timingStandard}</option>
+                <option value="fast">{t.wefax.timingFast}</option>
+              </select>
+
+              <label className="flex items-center gap-1.5 text-[var(--ink-primary)]">
+                <input
+                  type="checkbox"
+                  checked={wefaxHighContrast}
+                  onChange={(e) => {
+                    setWefaxHighContrast(e.target.checked);
+                    setRevision((r) => r + 1);
+                  }}
+                  className="accent-[var(--accent-moss)]"
+                />
+                {t.wefax.highContrastLabel}
+              </label>
+
+              <label className="flex items-center gap-1.5 text-[var(--ink-primary)]">
+                <input
+                  type="checkbox"
+                  checked={wefaxInvertImage}
+                  onChange={(e) => {
+                    setWefaxInvertImage(e.target.checked);
+                    setRevision((r) => r + 1);
+                  }}
+                  className="accent-[var(--accent-moss)]"
+                />
+                {t.wefax.invertImageLabel}
+              </label>
+            </div>
+
+            {wefaxIoc === 288 && (
+              <select
+                aria-label={t.composer.resampleAria}
+                value={resampleMethod}
+                onChange={(e) => setResampleMethod(e.target.value as ResampleMethod)}
+                className="h-8 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2 text-[11px] text-[var(--ink-primary)]"
+              >
+                {RESAMPLE_METHOD_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {formatMessage(t.composer.resamplePrefix, { label: t.resample[opt.id].label })}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
         </div>
-        <span className="tabular-nums text-[var(--ink-secondary)]">
-          {formatMessage(t.composer.estimatedDuration, {
-            duration: formatDuration(estimatedMs),
-          })}
-        </span>
-      </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-primary)]">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={includeVis}
+                onChange={(e) => setIncludeVis(e.target.checked)}
+                className="accent-[var(--accent-moss)]"
+              />
+              {t.composer.includeVis}
+            </label>
+            <label className="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={includeVox}
+                onChange={(e) => setIncludeVox(e.target.checked)}
+                className="accent-[var(--accent-moss)]"
+              />
+              {t.composer.includeVox}
+            </label>
+            <select
+              aria-label={t.composer.resampleAria}
+              value={resampleMethod}
+              onChange={(e) => setResampleMethod(e.target.value as ResampleMethod)}
+              className="h-8 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2 text-[11px] text-[var(--ink-primary)]"
+            >
+              {RESAMPLE_METHOD_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {formatMessage(t.composer.resamplePrefix, { label: t.resample[opt.id].label })}
+                </option>
+              ))}
+            </select>
+          </div>
+          <span className="tabular-nums text-[var(--ink-secondary)]">
+            {formatMessage(t.composer.estimatedDuration, {
+              duration: formatDuration(estimatedMs),
+            })}
+          </span>
+        </div>
+      )}
 
       {txProgress.isPlaying && (
         <div className="space-y-1">
           <div className="flex justify-between text-[11px] tabular-nums text-[var(--accent-terracotta-text)]">
             <span>
               {formatMessage(t.composer.transmittingProgress, {
-                mode: txProgress.mode?.name ?? '',
+                mode: txProgress.label || txProgress.mode?.name || '',
                 current: txProgress.currentLine,
                 total: txProgress.totalLines,
               })}
@@ -1107,32 +1473,100 @@ export function ComposerWorkspace({
         }}
       />
 
-      {/* Section Header + Mode Selector + NTSC Quick Button + Undo/Redo */}
+      {/* Section Header + Protocol Switch + Mode Selector + NTSC Quick Button + Undo/Redo */}
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--border-hairline)] pb-3.5">
-        <div>
-          <p className="text-[11px] uppercase tracking-[0.18em] text-[var(--ink-secondary)]">
-            {t.composer.eyebrow}
-          </p>
-          <h2 className="font-editorial text-lg text-[var(--ink-primary)]">{t.composer.title}</h2>
+        <div className="flex flex-wrap items-end gap-3">
+          <div>
+            <p className="text-[11px] uppercase tracking-[0.18em] text-[var(--ink-secondary)]">
+              {isWefax ? t.wefax.txEyebrow : t.composer.eyebrow}
+            </p>
+            <h2 className="font-editorial text-lg text-[var(--ink-primary)]">
+              {isWefax ? t.wefax.txTitle : t.composer.title}
+            </h2>
+          </div>
+
+          <div
+            role="group"
+            aria-label={t.wefax.protocolSwitchAria}
+            className="flex rounded-[2px] border border-[var(--border-hairline)] text-xs"
+          >
+            <button
+              type="button"
+              aria-pressed={!isWefax}
+              onClick={() => onChangeProtocol('sstv')}
+              className={`touch-target px-3 tracking-wider ${
+                !isWefax
+                  ? 'bg-[var(--ink-primary)] font-medium text-[var(--bg-paper)]'
+                  : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              SSTV
+            </button>
+            <button
+              type="button"
+              aria-pressed={isWefax}
+              onClick={() => onChangeProtocol('wefax')}
+              className={`touch-target px-3 tracking-wider ${
+                isWefax
+                  ? 'bg-[var(--ink-primary)] font-medium text-[var(--bg-paper)]'
+                  : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              WEFAX
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label={t.composer.selectModeAria}
-            value={modeId}
-            onChange={(e) => setModeId(e.target.value)}
-            className="touch-target rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3 text-xs text-[var(--ink-primary)] focus:border-[var(--accent-moss)] focus:outline-none"
-          >
-            {modeGroups.map((group) => (
-              <optgroup key={group.family} label={group.label}>
-                {group.modes.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ({m.width}×{m.height})
+          {isWefax ? (
+            <>
+              <select
+                aria-label={t.wefax.iocAria}
+                value={getWefaxModeId(wefaxIoc, wefaxColor)}
+                onChange={(e) => {
+                  const parsed = parseWefaxModeId(e.target.value as WefaxModeId);
+                  onChangeWefaxMode(parsed.ioc, parsed.color);
+                }}
+                className="touch-target rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-xs text-[var(--ink-primary)] focus:border-[var(--accent-moss)] focus:outline-none"
+              >
+                {WEFAX_MODE_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    IOC {preset.ioc}
+                    {preset.color ? ` ${t.wefax.colorSuffix}` : ''} ({getWefaxWidth(preset.ioc)} px)
                   </option>
                 ))}
-              </optgroup>
-            ))}
-          </select>
+              </select>
+              <select
+                aria-label={t.wefax.lpmAria}
+                value={wefaxLpm}
+                onChange={(e) => onChangeWefaxLpm(Number(e.target.value) as WefaxLpm)}
+                className="touch-target rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-xs text-[var(--ink-primary)] focus:border-[var(--accent-moss)] focus:outline-none"
+              >
+                {WEFAX_SUPPORTED_LPMS.map((lpmVal) => (
+                  <option key={lpmVal} value={lpmVal}>
+                    {lpmVal} LPM
+                  </option>
+                ))}
+              </select>
+            </>
+          ) : (
+            <select
+              aria-label={t.composer.selectModeAria}
+              value={modeId}
+              onChange={(e) => setModeId(e.target.value)}
+              className="touch-target rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3 text-xs text-[var(--ink-primary)] focus:border-[var(--accent-moss)] focus:outline-none"
+            >
+              {modeGroups.map((group) => (
+                <optgroup key={group.family} label={group.label}>
+                  {group.modes.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.width}×{m.height})
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          )}
 
           <button
             type="button"
@@ -1176,12 +1610,18 @@ export function ComposerWorkspace({
           <ComposerStage
             ref={stageRef}
             mode={mode}
+            logicalSize={logical}
+            outputSize={outputSize}
             backgroundColor={backgroundColor}
             grayscalePreview={grayscalePreview}
+            highContrastPreview={isWefax && wefaxHighContrast}
+            invertPreview={isWefax && wefaxInvertImage}
             layers={layers}
             selectedId={selectedId}
             keepAspectRatio={keepAspectRatio}
             txScanLine={txProgress.isPlaying ? txProgress.currentLine : null}
+            txTotalLines={txProgress.isPlaying ? txProgress.totalLines : outputSize.height}
+            scrollableTall={isWefax}
             onSelect={setSelectedId}
             onUpdateLayer={updateLayer}
           />
@@ -1226,6 +1666,15 @@ export function ComposerWorkspace({
             {desktopTab === 'sharpen' && (
               <SharpenPreviewPanel
                 mode={mode}
+                targetWidth={outputSize.width}
+                targetHeight={outputSize.height}
+                targetAspectRatio={
+                  isWefax ? outputSize.width / Math.max(1, outputSize.height) : mode.aspectRatio
+                }
+                isWefax={isWefax}
+                wefaxColor={wefaxColor}
+                wefaxHighContrast={wefaxHighContrast}
+                wefaxInvertImage={wefaxInvertImage}
                 grayscalePreview={grayscalePreview}
                 resampleMethod={resampleMethod}
                 onChangeResampleMethod={setResampleMethod}
@@ -1314,6 +1763,14 @@ export function ComposerWorkspace({
                 {mobileSheet === 'output' && (
                   <SharpenPreviewPanel
                     mode={mode}
+                    targetWidth={outputSize.width}
+                    targetHeight={outputSize.height}
+                    targetAspectRatio={
+                      isWefax ? outputSize.width / Math.max(1, outputSize.height) : mode.aspectRatio
+                    }
+                    isWefax={isWefax}
+                    wefaxHighContrast={wefaxHighContrast}
+                    wefaxInvertImage={wefaxInvertImage}
                     grayscalePreview={grayscalePreview}
                     resampleMethod={resampleMethod}
                     onChangeResampleMethod={setResampleMethod}

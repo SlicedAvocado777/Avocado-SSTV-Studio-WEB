@@ -164,11 +164,20 @@ export class ExponentialMovingAverage {
  *    dPhi = atan2(Q[n]*I[n-1] - I[n]*Q[n-1], I[n]*I[n-1] + Q[n]*Q[n-1])
  *    freq = 1900 + dPhi * internalSampleRate / (2 * PI)
  */
+export interface FmDemodulatorOptions {
+  readonly enableDecimation?: boolean;
+  readonly centerFreqHz?: number;
+  readonly highPassHz?: number;
+  readonly lowPassHz?: number;
+  readonly firCutoffHz?: number;
+  readonly firDurationMs?: number;
+}
+
 export class FmDemodulator {
   readonly inputSampleRate: number;
   readonly decimation: number;
   readonly outputSampleRate: number;
-  readonly centerFreqHz = 1750;
+  readonly centerFreqHz: number;
   readonly firLength: number;
   readonly groupDelayOutSamples: number;
 
@@ -195,27 +204,32 @@ export class FmDemodulator {
   private prevFreq = 1750;
   private readonly freqScale: number;
 
-  constructor(inputSampleRate: number, options?: { enableDecimation?: boolean }) {
+  constructor(inputSampleRate: number, options?: FmDemodulatorOptions) {
     this.inputSampleRate = inputSampleRate;
     const enableDec = options?.enableDecimation ?? true;
+    this.centerFreqHz = options?.centerFreqHz ?? 1750;
+    this.prevFreq = this.centerFreqHz;
     // Target internal sample rate ~11-12 kHz (e.g. 44100/4=11025, 48000/4=12000)
     this.decimation = enableDec ? Math.max(1, Math.floor(inputSampleRate / 11025)) : 1;
     this.outputSampleRate = inputSampleRate / this.decimation;
 
-    // Stage 1: 960 Hz - 2550 Hz bandpass conditioning (centered at 1750 Hz so 1100 Hz VIS bit-1,
-    // 1200 Hz Sync, and 2300 Hz White remain flat with full pixel transition bandwidth)
-    this.hpFilter = BiquadFilter.highPass(950, inputSampleRate);
-    this.lpFilter = BiquadFilter.lowPass(2550, inputSampleRate);
+    // Stage 1: Bandpass conditioning (defaults 950 - 2550 Hz for SSTV; customizable for WEFAX)
+    const highPassHz = options?.highPassHz ?? 950;
+    const lowPassHz = options?.lowPassHz ?? 2550;
+    this.hpFilter = BiquadFilter.highPass(highPassHz, inputSampleRate);
+    this.lpFilter = BiquadFilter.lowPass(lowPassHz, inputSampleRate);
 
-    // Stage 2: 2.0 ms Kaiser-windowed FIR baseband LPF (cutoff 830 Hz around 1750 Hz -> 920 - 2580 Hz)
-    this.firLength = Math.max(9, Math.round(0.002 * inputSampleRate) | 1);
+    // Stage 2: Kaiser-windowed FIR baseband LPF (defaults 2.0 ms / 830 Hz around centerFreqHz)
+    const firDurationSec = (options?.firDurationMs ?? 2.0) / 1000;
+    const firCutoffHz = options?.firCutoffHz ?? 830;
+    this.firLength = Math.max(9, Math.round(firDurationSec * inputSampleRate) | 1);
     this.halfLen = (this.firLength - 1) >> 1;
-    this.taps = designKaiserLowPass(830, inputSampleRate, this.firLength, 2.1);
+    this.taps = designKaiserLowPass(firCutoffHz, inputSampleRate, this.firLength, 2.1);
     this.ringI = new Float32Array(this.firLength);
     this.ringQ = new Float32Array(this.firLength);
     this.groupDelayOutSamples = this.halfLen / this.decimation;
 
-    // Quadrature local oscillator at -1900 Hz
+    // Quadrature local oscillator at -centerFreqHz
     const omega = (-TWO_PI * this.centerFreqHz) / inputSampleRate;
     this.stepRe = Math.cos(omega);
     this.stepIm = Math.sin(omega);

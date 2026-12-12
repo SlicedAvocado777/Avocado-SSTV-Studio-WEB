@@ -25,7 +25,7 @@ const TWO_PI = 2 * Math.PI;
  * Eliminates cumulative sample rounding drift across long modes (e.g. PD290)
  * and guarantees phase continuity across frequency transitions.
  */
-class ContinuousPhaseSynthesizer {
+export class ContinuousPhaseSynthesizer {
   private readonly samplesPerMs: number;
   private readonly phasePerHz: number;
   private readonly amplitude: number;

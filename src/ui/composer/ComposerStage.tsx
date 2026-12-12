@@ -21,12 +21,18 @@ export interface ComposerStageHandle {
 
 interface ComposerStageProps {
   readonly mode: SstvModeSpec;
+  readonly logicalSize?: { readonly width: number; readonly height: number };
+  readonly outputSize?: { readonly width: number; readonly height: number };
   readonly backgroundColor: string;
   readonly grayscalePreview: boolean;
+  readonly highContrastPreview?: boolean;
+  readonly invertPreview?: boolean;
   readonly layers: readonly ComposerLayer[];
   readonly selectedId: string | null;
   readonly keepAspectRatio: boolean;
   readonly txScanLine: number | null;
+  readonly txTotalLines?: number;
+  readonly scrollableTall?: boolean;
   readonly maxHeightCss?: string;
   readonly onSelect: (id: string | null) => void;
   readonly onUpdateLayer: (
@@ -65,12 +71,18 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
   function ComposerStage(
     {
       mode,
+      logicalSize,
+      outputSize,
       backgroundColor,
       grayscalePreview,
+      highContrastPreview = false,
+      invertPreview = false,
       layers,
       selectedId,
       keepAspectRatio,
       txScanLine,
+      txTotalLines,
+      scrollableTall = false,
       onSelect,
       onUpdateLayer,
     },
@@ -88,11 +100,13 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
     const [imageVersion, setImageVersion] = useState(0);
     const [containerWidth, setContainerWidth] = useState(480);
 
-    const logical = getLogicalArtboardSize(mode);
-    const displayAspect = logical.width / logical.height;
+    const logical = logicalSize ?? getLogicalArtboardSize(mode);
+    const outW = outputSize?.width ?? mode.width;
+    const outH = outputSize?.height ?? mode.height;
+    const displayAspect = logical.width / Math.max(1, logical.height);
     const maxDisplayW = Math.min(containerWidth, 640);
     const displayW = Math.max(220, Math.floor(maxDisplayW));
-    const displayH = Math.max(160, Math.round(displayW / displayAspect));
+    const displayH = Math.max(120, Math.round(displayW / displayAspect));
     const scaleXToStage = displayW / logical.width;
     const scaleYToStage = displayH / logical.height;
 
@@ -682,38 +696,55 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
       [logical.width, logical.height],
     );
 
+    const effectiveTxTotal = txTotalLines ?? outH;
     const scanPercent =
-      txScanLine !== null && mode.height > 0
-        ? Math.min(100, Math.max(0, (txScanLine / mode.height) * 100))
+      txScanLine !== null && effectiveTxTotal > 0
+        ? Math.min(100, Math.max(0, (txScanLine / effectiveTxTotal) * 100))
         : null;
+
+    const filterParts: string[] = [];
+    if (grayscalePreview) filterParts.push('grayscale(100%)');
+    if (highContrastPreview) filterParts.push('contrast(1.45)');
+    if (invertPreview) filterParts.push('invert(100%)');
+    const stageFilter = filterParts.length > 0 ? filterParts.join(' ') : undefined;
 
     return (
       <div ref={wrapperRef} className="w-full">
         <div
-          className="relative mx-auto overflow-hidden border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)]"
-          style={{
-            width: displayW,
-            height: displayH,
-            touchAction: 'none',
-            filter: grayscalePreview ? 'grayscale(100%)' : undefined,
-          }}
+          className={
+            scrollableTall
+              ? 'max-h-[58dvh] overflow-y-auto border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)]'
+              : ''
+          }
         >
-          <div ref={stageMountRef} className="h-full w-full" />
+          <div
+            className={`relative mx-auto overflow-hidden bg-[var(--ink-deep-canvas)] ${
+              scrollableTall ? '' : 'border border-[var(--border-hairline)]'
+            }`}
+            style={{
+              width: displayW,
+              height: displayH,
+              touchAction: 'none',
+              filter: stageFilter,
+            }}
+          >
+            <div ref={stageMountRef} className="h-full w-full" />
 
-          {scanPercent !== null && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 z-10 h-[2px] bg-[var(--accent-terracotta)]"
-              style={{ top: `${scanPercent}%` }}
-            />
-          )}
+            {scanPercent !== null && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 z-10 h-[2px] bg-[var(--accent-terracotta)]"
+                style={{ top: `${scanPercent}%` }}
+              />
+            )}
+          </div>
         </div>
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ink-secondary)] tabular-nums">
           <span>
             {formatMessage(t.composer.stageOutputMeta, {
-              w: mode.width,
-              h: mode.height,
+              w: outW,
+              h: outH,
               lw: logical.width,
               lh: logical.height,
             })}

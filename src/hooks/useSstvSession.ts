@@ -4,17 +4,42 @@ import type {
   AudioInputDeviceInfo,
   AudioLifecycleState,
   CompletedCaptureEvent,
+  CompletedWefaxCaptureEvent,
+  RadioProtocol,
   ScanLinePatch,
   SpectrumFrame,
   TxPlaybackState,
+  WefaxScanLinePatch,
   WorkspaceMode,
 } from '../audio';
-import type { DecoderStatus, ImageBuffer, SstvModeSpec } from '../dsp';
-import { useI18n } from '../i18n';
+import { WEFAX_MAX_LINES, getWefaxLineMs, getWefaxWidth } from '../dsp';
+import type {
+  DecoderStatus,
+  ImageBuffer,
+  SstvModeSpec,
+  WefaxColorLineShift,
+  WefaxDecoderStatus,
+  WefaxIoc,
+  WefaxLpm,
+  WefaxSplitPhase,
+} from '../dsp';
+import { formatMessage, useI18n } from '../i18n';
+
+export interface WefaxCaptureMeta {
+  readonly ioc: WefaxIoc;
+  readonly lpm: WefaxLpm;
+  readonly color: boolean;
+  readonly aptStartDetected: boolean;
+  readonly aptStopDetected: boolean;
+  readonly phasingLocked: boolean;
+  readonly phasingInverted: boolean;
+}
 
 export interface CapturedGalleryItem {
   readonly frameId: string;
+  readonly protocol: RadioProtocol;
   readonly mode: SstvModeSpec;
+  readonly wefaxMeta?: WefaxCaptureMeta;
   readonly image: ImageBuffer;
   readonly previewUrl: string;
   readonly timestamp: number;
@@ -22,10 +47,96 @@ export interface CapturedGalleryItem {
   readonly slantPpm: number;
   readonly phaseMs: number;
   readonly verticalShiftRows: number;
+  readonly splitPhase?: WefaxSplitPhase | null;
+  readonly colorLineShift?: WefaxColorLineShift;
   readonly frequencyOffsetHz: number;
   readonly visDetected: boolean;
   readonly visParityOk: boolean | null;
   readonly isTxMonitor: boolean;
+}
+
+export function buildWefaxDisplayMode(
+  ioc: WefaxIoc,
+  lpm: WefaxLpm,
+  height: number,
+  color = false,
+): SstvModeSpec {
+  const width = getWefaxWidth(ioc);
+  const lineMs = getWefaxLineMs(lpm);
+  return {
+    id: color ? `wefax-${ioc}c-${lpm}` : `wefax-${ioc}-${lpm}`,
+    name: color ? `WEFAX IOC ${ioc} Color · ${lpm} LPM` : `WEFAX IOC ${ioc} · ${lpm} LPM`,
+    shortName: color ? `WF${ioc}C` : `WF${ioc}`,
+    family: 'robot-bw',
+    visCode: 0,
+    width,
+    height: Math.max(1, height),
+    linesPerFrame: 1,
+    aspectRatio: width / Math.max(1, height),
+    colorEncoding: color ? 'rgb' : 'bw',
+    syncMs: 0,
+    porchMs: 0,
+    separatorMs: 0,
+    separatorPorchMs: 0,
+    channelMs: lineMs,
+    chromaMs: 0,
+    frameMs: lineMs,
+  };
+}
+
+let sharedThumbSrcCanvas: HTMLCanvasElement | null = null;
+let sharedThumbDstCanvas: HTMLCanvasElement | null = null;
+
+/**
+ * Generates a lightweight downscaled JPEG thumbnail data URL (`<= 360 px`) in `< 2 ms`
+ * for gallery cards, avoiding synchronous multi-megapixel PNG zlib compression on the main thread.
+ */
+export function imageBufferToThumbnailUrl(image: ImageBuffer, maxDim = 360): string {
+  if (typeof document === 'undefined' || image.width <= 0 || image.height <= 0) {
+    return '';
+  }
+  if (!sharedThumbSrcCanvas) {
+    sharedThumbSrcCanvas = document.createElement('canvas');
+  }
+  if (
+    sharedThumbSrcCanvas.width !== image.width ||
+    sharedThumbSrcCanvas.height !== image.height
+  ) {
+    sharedThumbSrcCanvas.width = image.width;
+    sharedThumbSrcCanvas.height = image.height;
+  }
+  const srcCtx = sharedThumbSrcCanvas.getContext('2d');
+  if (!srcCtx) return '';
+
+  srcCtx.putImageData(
+    new ImageData(new Uint8ClampedArray(image.data), image.width, image.height),
+    0,
+    0,
+  );
+
+  const longest = Math.max(image.width, image.height);
+  if (longest <= maxDim) {
+    return sharedThumbSrcCanvas.toDataURL('image/jpeg', 0.88);
+  }
+
+  const scale = maxDim / longest;
+  const dstW = Math.max(1, Math.round(image.width * scale));
+  const dstH = Math.max(1, Math.round(image.height * scale));
+  if (!sharedThumbDstCanvas) {
+    sharedThumbDstCanvas = document.createElement('canvas');
+  }
+  if (sharedThumbDstCanvas.width !== dstW || sharedThumbDstCanvas.height !== dstH) {
+    sharedThumbDstCanvas.width = dstW;
+    sharedThumbDstCanvas.height = dstH;
+  }
+  const dstCtx = sharedThumbDstCanvas.getContext('2d');
+  if (!dstCtx) {
+    return sharedThumbSrcCanvas.toDataURL('image/jpeg', 0.85);
+  }
+  dstCtx.imageSmoothingEnabled = true;
+  dstCtx.imageSmoothingQuality = 'medium';
+  dstCtx.drawImage(sharedThumbSrcCanvas, 0, 0, dstW, dstH);
+  return sharedThumbDstCanvas.toDataURL('image/jpeg', 0.88);
 }
 
 export function imageBufferToDataUrl(
@@ -64,7 +175,7 @@ export function imageBufferToDataUrl(
 }
 
 export function triggerImageDownload(
-  item: { mode: SstvModeSpec; image: ImageBuffer; timestamp: number },
+  item: { protocol?: RadioProtocol; mode: SstvModeSpec; image: ImageBuffer; timestamp: number },
   format: 'png' | 'jpg' = 'png',
   forceAspect43 = false,
 ): void {
@@ -72,12 +183,13 @@ export function triggerImageDownload(
   const url = imageBufferToDataUrl(item.image, {
     format: mime,
     quality: format === 'jpg' ? 0.92 : undefined,
-    forceAspect43,
+    forceAspect43: item.protocol === 'wefax' ? false : forceAspect43,
   });
   const ts = new Date(item.timestamp).toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `sstv-${item.mode.shortName.toLowerCase()}-${ts}.${format}`;
+  const prefix = item.protocol === 'wefax' ? 'wefax' : 'sstv';
+  a.download = `${prefix}-${item.mode.shortName.toLowerCase()}-${ts}.${format}`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -118,12 +230,34 @@ const INITIAL_TX_PROGRESS: TxPlaybackState = {
   totalLines: 0,
 };
 
+const INITIAL_WEFAX_STATUS: WefaxDecoderStatus = {
+  state: 'idle',
+  ioc: 576,
+  lpm: 120,
+  color: false,
+  width: 1809,
+  currentLine: 0,
+  maxLines: WEFAX_MAX_LINES,
+  aptToneHz: null,
+  phasingLocked: false,
+  phasingLinesMatched: 0,
+  phasingInverted: false,
+  slantPpm: 0,
+  stopDetected: false,
+};
+
 export function useSstvSession(isMobile: boolean) {
   const { t } = useI18n();
+  const [protocol, setProtocolState] = useState<RadioProtocol>('sstv');
   const [workspaceMode, setWorkspaceModeState] = useState<WorkspaceMode>('decode');
   const [audioState, setAudioState] = useState<AudioLifecycleState>(INITIAL_LIFECYCLE);
   const [txProgress, setTxProgress] = useState<TxPlaybackState>(INITIAL_TX_PROGRESS);
   const [rxStatus, setRxStatus] = useState<DecoderStatus>(INITIAL_RX_STATUS);
+  const [wefaxStatus, setWefaxStatus] = useState<WefaxDecoderStatus>(INITIAL_WEFAX_STATUS);
+  const [wefaxIoc, setWefaxIocState] = useState<WefaxIoc>(576);
+  const [wefaxColor, setWefaxColorState] = useState(false);
+  const [wefaxLpm, setWefaxLpmState] = useState<WefaxLpm>(120);
+  const [wefaxAutoApt, setWefaxAutoAptState] = useState(true);
   const [autoVis, setAutoVisState] = useState(true);
   const [txMuteRx, setTxMuteRxState] = useState(false);
   const [inputGain, setInputGainState] = useState(1.0);
@@ -146,8 +280,11 @@ export function useSstvSession(isMobile: boolean) {
   const spectrumListenersRef = useRef(new Set<(frame: SpectrumFrame) => void>());
   const scanPatchListenersRef = useRef(new Set<(patch: ScanLinePatch) => void>());
   const liveCanvasResetListenersRef = useRef(new Set<(w: number, h: number) => void>());
+  const wefaxScanPatchListenersRef = useRef(new Set<(patch: WefaxScanLinePatch) => void>());
+  const wefaxCanvasResetListenersRef = useRef(new Set<(width: number) => void>());
 
   const engineRef = useRef<SstvAudioEngine | null>(null);
+  const thumbTimersRef = useRef(new Map<string, number>());
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -161,9 +298,16 @@ export function useSstvSession(isMobile: boolean) {
 
   const handleCompletedCapture = useCallback((event: CompletedCaptureEvent) => {
     const { frame, isTxMonitor, disposition, timestamp } = event;
-    const previewUrl = imageBufferToDataUrl(frame.image);
+    // TX Monitor frames NEVER auto-capture, NEVER open confirm modal,
+    // NEVER join gallery automatically, and NEVER trigger Auto-Save.
+    if (disposition === 'monitor-only') {
+      return;
+    }
+
+    const previewUrl = imageBufferToThumbnailUrl(frame.image);
     const item: CapturedGalleryItem = {
       frameId: frame.frameId,
+      protocol: 'sstv',
       mode: frame.mode,
       image: frame.image,
       previewUrl,
@@ -178,11 +322,45 @@ export function useSstvSession(isMobile: boolean) {
       isTxMonitor,
     };
 
-    // TX Monitor frames NEVER auto-capture, NEVER open confirm modal,
-    // NEVER join gallery automatically, and NEVER trigger Auto-Save.
-    if (disposition === 'monitor-only') {
-      return;
+    setGallery((prev) => [item, ...prev].slice(0, 24));
+    setPendingConfirm(item);
+
+    if (autoSaveRef.current) {
+      triggerImageDownload(item, 'png', false);
     }
+  }, []);
+
+  const handleCompletedWefaxCapture = useCallback((event: CompletedWefaxCaptureEvent) => {
+    const { frame, isTxMonitor, disposition, timestamp } = event;
+    if (disposition === 'monitor-only') return;
+
+    const previewUrl = imageBufferToThumbnailUrl(frame.image);
+    const item: CapturedGalleryItem = {
+      frameId: frame.frameId,
+      protocol: 'wefax',
+      mode: buildWefaxDisplayMode(frame.ioc, frame.lpm, frame.image.height, frame.color),
+      wefaxMeta: {
+        ioc: frame.ioc,
+        lpm: frame.lpm,
+        color: frame.color,
+        aptStartDetected: frame.aptStartDetected,
+        aptStopDetected: frame.aptStopDetected,
+        phasingLocked: frame.phasingLocked,
+        phasingInverted: frame.phasingInverted,
+      },
+      image: frame.image,
+      previewUrl,
+      timestamp,
+      syncQuality: frame.phasingLocked ? 1 : 0,
+      slantPpm: frame.slantPpm,
+      phaseMs: frame.phaseMs,
+      verticalShiftRows: 0,
+      colorLineShift: 0,
+      frequencyOffsetHz: 0,
+      visDetected: frame.aptStartDetected,
+      visParityOk: frame.aptStartDetected ? true : null,
+      isTxMonitor,
+    };
 
     setGallery((prev) => [item, ...prev].slice(0, 24));
     setPendingConfirm(item);
@@ -208,13 +386,35 @@ export function useSstvSession(isMobile: boolean) {
         for (const fn of scanPatchListenersRef.current) fn(patch);
       },
       onRxFrameComplete: (ev) => handleCompletedCapture(ev),
+      onWefaxStatus: (status) => {
+        setWefaxStatus((prev) => {
+          if (
+            (prev.state !== 'receiving' && status.state === 'receiving') ||
+            (status.state === 'receiving' && prev.width !== status.width)
+          ) {
+            for (const fn of wefaxCanvasResetListenersRef.current) fn(status.width);
+          }
+          return status;
+        });
+      },
+      onWefaxScanPatch: (patch) => {
+        for (const fn of wefaxScanPatchListenersRef.current) fn(patch);
+      },
+      onWefaxFrameComplete: (ev) => handleCompletedWefaxCapture(ev),
+      onAudioDropout: (gapMs) =>
+        showToast(formatMessage(t.wefax.toastAudioDropout, { ms: Math.round(gapMs) })),
       onError: (msg) => showToast(msg),
     });
   }
 
   useEffect(() => {
     const engine = engineRef.current;
+    const timers = thumbTimersRef.current;
     return () => {
+      for (const timerId of timers.values()) {
+        window.clearTimeout(timerId);
+      }
+      timers.clear();
       engine?.dispose();
       engineRef.current = null;
     };
@@ -245,6 +445,32 @@ export function useSstvSession(isMobile: boolean) {
     if (!engine) return;
     const list = await engine.enumerateAudioInputs();
     setInputDevices(list);
+  }, []);
+
+  const setProtocol = useCallback((nextProtocol: RadioProtocol) => {
+    setProtocolState(nextProtocol);
+    engineRef.current?.setRxProtocol(nextProtocol);
+  }, []);
+
+  const setWefaxIoc = useCallback((nextIoc: WefaxIoc) => {
+    setWefaxIocState(nextIoc);
+    engineRef.current?.configureWefaxRx({ ioc: nextIoc });
+  }, []);
+
+  const setWefaxMode = useCallback((nextIoc: WefaxIoc, nextColor: boolean) => {
+    setWefaxIocState(nextIoc);
+    setWefaxColorState(nextColor);
+    engineRef.current?.configureWefaxRx({ ioc: nextIoc, color: nextColor });
+  }, []);
+
+  const setWefaxLpm = useCallback((nextLpm: WefaxLpm) => {
+    setWefaxLpmState(nextLpm);
+    engineRef.current?.configureWefaxRx({ lpm: nextLpm });
+  }, []);
+
+  const setWefaxAutoApt = useCallback((enabled: boolean) => {
+    setWefaxAutoAptState(enabled);
+    engineRef.current?.configureWefaxRx({ autoApt: enabled });
   }, []);
 
   const setAutoVis = useCallback((enabled: boolean) => {
@@ -283,6 +509,23 @@ export function useSstvSession(isMobile: boolean) {
     };
   }, []);
 
+  const subscribeWefaxScanPatch = useCallback(
+    (listener: (patch: WefaxScanLinePatch) => void) => {
+      wefaxScanPatchListenersRef.current.add(listener);
+      return () => {
+        wefaxScanPatchListenersRef.current.delete(listener);
+      };
+    },
+    [],
+  );
+
+  const subscribeWefaxCanvasReset = useCallback((listener: (width: number) => void) => {
+    wefaxCanvasResetListenersRef.current.add(listener);
+    return () => {
+      wefaxCanvasResetListenersRef.current.delete(listener);
+    };
+  }, []);
+
   const manualCaptureCurrent = useCallback(
     (fallbackCanvas: HTMLCanvasElement | null) => {
       const engine = engineRef.current;
@@ -312,9 +555,10 @@ export function useSstvSession(isMobile: boolean) {
       };
       const item: CapturedGalleryItem = {
         frameId: `manual-${Date.now()}`,
+        protocol: 'sstv',
         mode,
         image,
-        previewUrl: imageBufferToDataUrl(image),
+        previewUrl: imageBufferToThumbnailUrl(image),
         timestamp: Date.now(),
         syncQuality: rxStatus.syncQuality,
         slantPpm: rxStatus.slantPpm,
@@ -338,20 +582,56 @@ export function useSstvSession(isMobile: boolean) {
       slantPpm: number,
       phaseMs: number,
       verticalShiftRows = 0,
+      splitPhase?: WefaxSplitPhase | null,
+      colorLineShift?: WefaxColorLineShift,
     ) => {
-      const previewUrl = imageBufferToDataUrl(image);
       setPendingConfirm((prev) =>
         prev && prev.frameId === frameId
-          ? { ...prev, image, previewUrl, slantPpm, phaseMs, verticalShiftRows }
+          ? {
+              ...prev,
+              image,
+              slantPpm,
+              phaseMs,
+              verticalShiftRows,
+              splitPhase: splitPhase !== undefined ? splitPhase : prev.splitPhase,
+              colorLineShift:
+                colorLineShift !== undefined ? colorLineShift : prev.colorLineShift,
+            }
           : prev,
       );
       setGallery((prev) =>
         prev.map((item) =>
           item.frameId === frameId
-            ? { ...item, image, previewUrl, slantPpm, phaseMs, verticalShiftRows }
+            ? {
+                ...item,
+                image,
+                slantPpm,
+                phaseMs,
+                verticalShiftRows,
+                splitPhase: splitPhase !== undefined ? splitPhase : item.splitPhase,
+                colorLineShift:
+                  colorLineShift !== undefined ? colorLineShift : item.colorLineShift,
+              }
             : item,
         ),
       );
+
+      const prevTimer = thumbTimersRef.current.get(frameId);
+      if (prevTimer !== undefined) {
+        window.clearTimeout(prevTimer);
+      }
+      const nextTimer = window.setTimeout(() => {
+        thumbTimersRef.current.delete(frameId);
+        const previewUrl = imageBufferToThumbnailUrl(image);
+        if (!previewUrl) return;
+        setPendingConfirm((prev) =>
+          prev && prev.frameId === frameId ? { ...prev, previewUrl } : prev,
+        );
+        setGallery((prev) =>
+          prev.map((item) => (item.frameId === frameId ? { ...item, previewUrl } : item)),
+        );
+      }, 180);
+      thumbTimersRef.current.set(frameId, nextTimer);
     },
     [],
   );
@@ -366,14 +646,23 @@ export function useSstvSession(isMobile: boolean) {
   }, []);
 
   const discardCapturedItem = useCallback((frameId: string) => {
-    engineRef.current?.evictFrame(frameId);
+    const pendingThumb = thumbTimersRef.current.get(frameId);
+    if (pendingThumb !== undefined) {
+      window.clearTimeout(pendingThumb);
+      thumbTimersRef.current.delete(frameId);
+    }
+    if (frameId.startsWith('wefax-')) {
+      engineRef.current?.evictWefaxFrame(frameId);
+    } else {
+      engineRef.current?.evictFrame(frameId);
+    }
     setGallery((prev) => prev.filter((i) => i.frameId !== frameId));
     setPendingConfirm((prev) => (prev && prev.frameId === frameId ? null : prev));
   }, []);
 
   const sendToComposerReply = useCallback(
     (item: CapturedGalleryItem) => {
-      setReplyImageUrl(item.previewUrl);
+      setReplyImageUrl(imageBufferToDataUrl(item.image));
       setPendingConfirm(null);
       if (workspaceMode === 'decode') {
         setWorkspaceMode(isMobile ? 'encode' : 'simultaneous');
@@ -389,11 +678,22 @@ export function useSstvSession(isMobile: boolean) {
 
   return {
     engine: engineRef.current,
+    protocol,
+    setProtocol,
     workspaceMode,
     setWorkspaceMode,
     audioState,
     txProgress,
     rxStatus,
+    wefaxStatus,
+    wefaxIoc,
+    setWefaxIoc,
+    wefaxColor,
+    setWefaxMode,
+    wefaxLpm,
+    setWefaxLpm,
+    wefaxAutoApt,
+    setWefaxAutoApt,
     activeRxDimensions,
     autoVis,
     setAutoVis,
@@ -420,6 +720,8 @@ export function useSstvSession(isMobile: boolean) {
     subscribeSpectrum,
     subscribeScanPatch,
     subscribeLiveCanvasReset,
+    subscribeWefaxScanPatch,
+    subscribeWefaxCanvasReset,
     toastMessage,
     showToast,
   };

@@ -35,6 +35,7 @@ class SstvRxCaptureProcessor extends AudioWorkletProcessor {
   private muted = false;
   private sumSq = 0;
   private peak = 0;
+  private totalSamples = 0;
 
   constructor() {
     super();
@@ -80,6 +81,7 @@ class SstvRxCaptureProcessor extends AudioWorkletProcessor {
         const rms = Math.sqrt(this.sumSq / this.chunkSize);
         const peak = this.peak;
         const clipping = peak >= 0.985;
+        this.totalSamples += this.chunkSize;
 
         this.port.postMessage(
           {
@@ -88,6 +90,7 @@ class SstvRxCaptureProcessor extends AudioWorkletProcessor {
             rms,
             peak,
             clipping,
+            sampleCount: this.totalSamples,
           },
           [out.buffer],
         );

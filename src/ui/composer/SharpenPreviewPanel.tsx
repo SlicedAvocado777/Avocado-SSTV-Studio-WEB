@@ -2,13 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import type { ImageBuffer, ResampleMethod, SstvModeSpec } from '../../dsp';
 import {
   RESAMPLE_METHOD_OPTIONS,
+  preprocessWefaxLuminance,
   resampleImage,
+  rgbToLuminance,
   sharpenImage,
 } from '../../dsp';
 import { formatMessage, useI18n } from '../../i18n';
 
 interface SharpenPreviewPanelProps {
   readonly mode: SstvModeSpec;
+  readonly targetWidth?: number;
+  readonly targetHeight?: number;
+  readonly targetAspectRatio?: number;
+  readonly isWefax?: boolean;
+  readonly wefaxColor?: boolean;
+  readonly wefaxHighContrast?: boolean;
+  readonly wefaxInvertImage?: boolean;
   readonly grayscalePreview: boolean;
   readonly resampleMethod: ResampleMethod;
   readonly onChangeResampleMethod: (method: ResampleMethod) => void;
@@ -27,6 +36,13 @@ interface SharpenPreviewPanelProps {
  */
 export function SharpenPreviewPanel({
   mode,
+  targetWidth,
+  targetHeight,
+  targetAspectRatio,
+  isWefax = false,
+  wefaxColor = false,
+  wefaxHighContrast = false,
+  wefaxInvertImage = false,
   grayscalePreview,
   resampleMethod,
   onChangeResampleMethod,
@@ -38,6 +54,10 @@ export function SharpenPreviewPanel({
   const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [holdingOriginal, setHoldingOriginal] = useState(false);
+
+  const outW = targetWidth ?? mode.width;
+  const outH = targetHeight ?? mode.height;
+  const outAspect = targetAspectRatio ?? mode.aspectRatio;
 
   // Cache downscaled base image so dragging sharpen slider or Hold-to-Compare is instant
   const downscaledRef = useRef<ImageBuffer | null>(null);
@@ -57,12 +77,29 @@ export function SharpenPreviewPanel({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const result = showOrig || strength === 0 ? downscaled : sharpenImage(downscaled, strength);
-    const imgData = new ImageData(
-      new Uint8ClampedArray(result.data),
-      result.width,
-      result.height,
-    );
+    const sharpened = showOrig || strength === 0 ? downscaled : sharpenImage(downscaled, strength);
+    const rgba = new Uint8ClampedArray(sharpened.data);
+    if (isWefax) {
+      const opts = { highContrast: wefaxHighContrast, invertImage: wefaxInvertImage };
+      if (wefaxColor) {
+        if (wefaxHighContrast || wefaxInvertImage) {
+          for (let i = 0; i < rgba.length; i += 4) {
+            rgba[i] = preprocessWefaxLuminance(rgba[i], opts);
+            rgba[i + 1] = preprocessWefaxLuminance(rgba[i + 1], opts);
+            rgba[i + 2] = preprocessWefaxLuminance(rgba[i + 2], opts);
+          }
+        }
+      } else {
+        for (let i = 0; i < rgba.length; i += 4) {
+          const lum = rgbToLuminance(rgba[i], rgba[i + 1], rgba[i + 2]);
+          const finalLum = preprocessWefaxLuminance(lum, opts);
+          rgba[i] = finalLum;
+          rgba[i + 1] = finalLum;
+          rgba[i + 2] = finalLum;
+        }
+      }
+    }
+    const imgData = new ImageData(rgba, sharpened.width, sharpened.height);
     ctx.putImageData(imgData, 0, 0);
   };
 
@@ -71,25 +108,31 @@ export function SharpenPreviewPanel({
     const timer = window.setTimeout(() => {
       const hiRes = getHighResImage();
       if (!hiRes) return;
-      const downscaled = resampleImage(hiRes, mode.width, mode.height, resampleMethod);
+      const downscaled =
+        hiRes.width === outW && hiRes.height === outH
+          ? hiRes
+          : resampleImage(hiRes, outW, outH, resampleMethod);
       downscaledRef.current = downscaled;
       renderPreview(downscaled, sharpenStrength, holdingOriginal);
     }, 120);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [revision, mode.id, resampleMethod]);
+  }, [revision, mode.id, outW, outH, resampleMethod, isWefax, wefaxColor, wefaxHighContrast, wefaxInvertImage]);
 
   // Immediate re-sharpen when slider or Hold-to-Compare toggles
   useEffect(() => {
     if (!downscaledRef.current) {
       const hiRes = getHighResImage();
       if (hiRes) {
-        downscaledRef.current = resampleImage(hiRes, mode.width, mode.height, resampleMethod);
+        downscaledRef.current =
+          hiRes.width === outW && hiRes.height === outH
+            ? hiRes
+            : resampleImage(hiRes, outW, outH, resampleMethod);
       }
     }
     renderPreview(downscaledRef.current, sharpenStrength, holdingOriginal);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sharpenStrength, holdingOriginal]);
+  }, [sharpenStrength, holdingOriginal, isWefax, wefaxColor, wefaxHighContrast, wefaxInvertImage]);
 
   const activeMethodText = t.resample[resampleMethod];
 
@@ -101,7 +144,7 @@ export function SharpenPreviewPanel({
             {t.sharpen.title}
           </h3>
           <p className="text-xs text-[var(--ink-secondary)]">
-            {formatMessage(t.sharpen.subtitle, { w: mode.width, h: mode.height })}
+            {formatMessage(t.sharpen.subtitle, { w: outW, h: outH })}
           </p>
         </div>
         <span className="text-xs text-[var(--ink-primary)] tabular-nums">
@@ -132,13 +175,13 @@ export function SharpenPreviewPanel({
       </div>
 
       {/* Actual-resolution TX preview (smooth display — never pixelated!) */}
-      <div className="relative overflow-hidden border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)]">
+      <div className="relative max-h-[300px] overflow-y-auto border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)]">
         <canvas
           ref={canvasRef}
           className="block w-full"
           style={{
-            aspectRatio: `${mode.aspectRatio}`,
-            filter: grayscalePreview ? 'grayscale(100%)' : undefined,
+            aspectRatio: `${outAspect}`,
+            filter: !isWefax && grayscalePreview ? 'grayscale(100%)' : undefined,
           }}
         />
         <div className="pointer-events-none absolute right-2 top-2 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2 py-0.5 text-[10px] tracking-wider text-[var(--ink-primary)]">

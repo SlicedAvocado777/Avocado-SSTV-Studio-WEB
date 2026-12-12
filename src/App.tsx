@@ -47,6 +47,13 @@ export function App() {
             <div className={isSplitDesktop ? 'min-w-0 lg:border-r lg:border-[var(--border-hairline)] lg:pr-10' : 'min-w-0'}>
               <ComposerWorkspace
                 engine={session.engine}
+                protocol={session.protocol}
+                onChangeProtocol={session.setProtocol}
+                wefaxIoc={session.wefaxIoc}
+                wefaxColor={session.wefaxColor}
+                onChangeWefaxMode={session.setWefaxMode}
+                wefaxLpm={session.wefaxLpm}
+                onChangeWefaxLpm={session.setWefaxLpm}
                 isMobile={isMobile}
                 workspaceMode={session.workspaceMode}
                 txProgress={session.txProgress}
@@ -61,10 +68,20 @@ export function App() {
             <div className="min-w-0">
               <DecoderWorkspace
                 engine={session.engine}
+                protocol={session.protocol}
+                onChangeProtocol={session.setProtocol}
                 isMobile={isMobile}
                 workspaceMode={session.workspaceMode}
                 audioState={session.audioState}
                 rxStatus={session.rxStatus}
+                wefaxStatus={session.wefaxStatus}
+                wefaxIoc={session.wefaxIoc}
+                wefaxColor={session.wefaxColor}
+                onChangeWefaxMode={session.setWefaxMode}
+                wefaxLpm={session.wefaxLpm}
+                onChangeWefaxLpm={session.setWefaxLpm}
+                wefaxAutoApt={session.wefaxAutoApt}
+                onChangeWefaxAutoApt={session.setWefaxAutoApt}
                 activeRxDimensions={session.activeRxDimensions}
                 autoVis={session.autoVis}
                 onChangeAutoVis={session.setAutoVis}
@@ -86,6 +103,8 @@ export function App() {
                 subscribeSpectrum={session.subscribeSpectrum}
                 subscribeScanPatch={session.subscribeScanPatch}
                 subscribeLiveCanvasReset={session.subscribeLiveCanvasReset}
+                subscribeWefaxScanPatch={session.subscribeWefaxScanPatch}
+                subscribeWefaxCanvasReset={session.subscribeWefaxCanvasReset}
                 onToast={session.showToast}
               />
             </div>

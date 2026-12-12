@@ -4,11 +4,21 @@ import type {
   RedrawAdjustments,
   ResampleMethod,
   SstvModeSpec,
+  WefaxColorLineShift,
+  WefaxDecoderStatus,
+  WefaxIoc,
+  WefaxLpm,
+  WefaxRedrawAdjustments,
+  WefaxSplitPhase,
+  WefaxTimingPreset,
 } from '../dsp';
 import type { SpectrumFrame } from './spectrum';
 import type {
+  RadioProtocol,
   ScanLinePatch,
   SerializedFrameSummary,
+  SerializedWefaxFrameSummary,
+  WefaxScanLinePatch,
   WorkerRequest,
   WorkerResponse,
 } from './sstvWorker';
@@ -33,6 +43,33 @@ export interface EncodeJobResult {
   readonly mode: SstvModeSpec;
 }
 
+export interface EncodeWefaxJobOptions {
+  readonly image: ImageBuffer;
+  readonly ioc: WefaxIoc;
+  readonly lpm: WefaxLpm;
+  readonly color?: boolean;
+  readonly outputLines: number;
+  readonly timingPreset: WefaxTimingPreset;
+  readonly highContrast: boolean;
+  readonly invertImage: boolean;
+  readonly sharpenStrength?: number;
+  readonly resampleMethod?: ResampleMethod;
+  readonly sampleRate: number;
+  readonly createWav?: boolean;
+}
+
+export interface EncodeWefaxJobResult {
+  readonly samples: Float32Array;
+  readonly wavBytes?: Uint8Array;
+  readonly sampleRate: number;
+  readonly durationMs: number;
+  readonly ioc: WefaxIoc;
+  readonly lpm: WefaxLpm;
+  readonly color: boolean;
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface WorkerEventHandlers {
   onSpectrum?: (frame: SpectrumFrame) => void;
   onRxStatus?: (status: DecoderStatus) => void;
@@ -43,6 +80,9 @@ export interface WorkerEventHandlers {
   ) => void;
   onRxScanPatch?: (patch: ScanLinePatch) => void;
   onRxFrameComplete?: (frame: SerializedFrameSummary) => void;
+  onWefaxStatus?: (status: WefaxDecoderStatus) => void;
+  onWefaxScanPatch?: (patch: WefaxScanLinePatch) => void;
+  onWefaxFrameComplete?: (frame: SerializedWefaxFrameSummary) => void;
   onError?: (message: string) => void;
 }
 
@@ -50,6 +90,7 @@ interface PendingRequest {
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
   onProgress?: (progress: number, status: DecoderStatus) => void;
+  onWefaxProgress?: (progress: number, status: WefaxDecoderStatus) => void;
 }
 
 /**
@@ -145,6 +186,67 @@ export class SstvWorkerClient {
           req.resolve({
             slantPpm: msg.slantPpm,
             phaseMs: msg.phaseMs,
+            image: msg.image,
+          });
+        }
+        break;
+      }
+      case 'encodeWefaxResult': {
+        const req = this.pending.get(msg.requestId);
+        if (req) {
+          this.pending.delete(msg.requestId);
+          req.resolve({
+            samples: msg.samples,
+            wavBytes: msg.wavBytes,
+            sampleRate: msg.sampleRate,
+            durationMs: msg.durationMs,
+            ioc: msg.ioc,
+            lpm: msg.lpm,
+            color: msg.color,
+            width: msg.width,
+            height: msg.height,
+          } satisfies EncodeWefaxJobResult);
+        }
+        break;
+      }
+      case 'wefaxStatus':
+        this.handlers.onWefaxStatus?.(msg.status);
+        break;
+      case 'wefaxScanPatch':
+        this.handlers.onWefaxScanPatch?.(msg.patch);
+        break;
+      case 'wefaxFrameComplete':
+        this.handlers.onWefaxFrameComplete?.(msg.frame);
+        break;
+      case 'wefaxOfflineProgress': {
+        const req = this.pending.get(msg.requestId);
+        req?.onWefaxProgress?.(msg.progress, msg.status);
+        break;
+      }
+      case 'decodeWefaxOfflineResult': {
+        const req = this.pending.get(msg.requestId);
+        if (req) {
+          this.pending.delete(msg.requestId);
+          req.resolve(msg.frame);
+        }
+        break;
+      }
+      case 'redrawWefaxResult': {
+        const req = this.pending.get(msg.requestId);
+        if (req) {
+          this.pending.delete(msg.requestId);
+          req.resolve(msg.image);
+        }
+        break;
+      }
+      case 'autoSlantWefaxResult': {
+        const req = this.pending.get(msg.requestId);
+        if (req) {
+          this.pending.delete(msg.requestId);
+          req.resolve({
+            slantPpm: msg.slantPpm,
+            applied: msg.applied,
+            inlierPairs: msg.inlierPairs,
             image: msg.image,
           });
         }
@@ -292,5 +394,157 @@ export class SstvWorkerClient {
 
   evictFrame(frameId: string): void {
     this.post({ type: 'evictFrame', frameId });
+  }
+
+  // ---- WEFAX RPC Methods ----
+  encodeWefax(options: EncodeWefaxJobOptions): Promise<EncodeWefaxJobResult> {
+    const requestId = this.nextRequestId++;
+    const copy = new Uint8ClampedArray(options.image.data);
+    return new Promise<EncodeWefaxJobResult>((resolve, reject) => {
+      this.pending.set(requestId, {
+        resolve: resolve as (v: unknown) => void,
+        reject,
+      });
+      this.post(
+        {
+          type: 'encodeWefax',
+          requestId,
+          image: { width: options.image.width, height: options.image.height, data: copy },
+          ioc: options.ioc,
+          lpm: options.lpm,
+          color: options.color ?? false,
+          outputLines: options.outputLines,
+          timingPreset: options.timingPreset,
+          highContrast: options.highContrast,
+          invertImage: options.invertImage,
+          sharpenStrength: options.sharpenStrength ?? 0,
+          resampleMethod: options.resampleMethod,
+          sampleRate: options.sampleRate,
+          createWav: options.createWav ?? false,
+        },
+        [copy.buffer],
+      );
+    });
+  }
+
+  setRxProtocol(
+    protocol: RadioProtocol,
+    options?: {
+      sampleRate?: number;
+      wefaxIoc?: WefaxIoc;
+      wefaxLpm?: WefaxLpm;
+      wefaxColor?: boolean;
+      wefaxAutoApt?: boolean;
+    },
+  ): void {
+    this.post({
+      type: 'rxSetProtocol',
+      protocol,
+      sampleRate: options?.sampleRate,
+      wefaxIoc: options?.wefaxIoc,
+      wefaxLpm: options?.wefaxLpm,
+      wefaxColor: options?.wefaxColor,
+      wefaxAutoApt: options?.wefaxAutoApt,
+    });
+  }
+
+  configureWefax(options: {
+    ioc?: WefaxIoc;
+    lpm?: WefaxLpm;
+    color?: boolean;
+    autoApt?: boolean;
+  }): void {
+    this.post({ type: 'wefaxConfigure', ...options });
+  }
+
+  forceStartWefax(ioc: WefaxIoc, lpm: WefaxLpm, color = false): void {
+    this.post({ type: 'wefaxForceStart', ioc, lpm, color });
+  }
+
+  stopAndCaptureWefax(): void {
+    this.post({ type: 'wefaxStopAndCapture' });
+  }
+
+  adjustLiveWefaxPhase(deltaMs: number): void {
+    this.post({ type: 'wefaxAdjustLivePhase', deltaMs });
+  }
+
+  resetWefax(): void {
+    this.post({ type: 'wefaxReset' });
+  }
+
+  decodeWefaxOffline(
+    samples: Float32Array,
+    sampleRate: number,
+    options: {
+      ioc: WefaxIoc;
+      lpm: WefaxLpm;
+      color?: boolean;
+      autoApt: boolean;
+      forceManual?: boolean;
+      onProgress?: (progress: number, status: WefaxDecoderStatus) => void;
+    },
+  ): Promise<SerializedWefaxFrameSummary | null> {
+    const requestId = this.nextRequestId++;
+    const copy = new Float32Array(samples);
+    return new Promise<SerializedWefaxFrameSummary | null>((resolve, reject) => {
+      this.pending.set(requestId, {
+        resolve: resolve as (v: unknown) => void,
+        reject,
+        onWefaxProgress: options.onProgress,
+      });
+      this.post(
+        {
+          type: 'decodeWefaxOffline',
+          requestId,
+          samples: copy,
+          sampleRate,
+          ioc: options.ioc,
+          lpm: options.lpm,
+          color: options.color ?? false,
+          autoApt: options.autoApt,
+          forceManual: options.forceManual,
+        },
+        [copy.buffer],
+      );
+    });
+  }
+
+  redrawWefaxFrame(frameId: string, adjustments: WefaxRedrawAdjustments): Promise<ImageBuffer> {
+    const requestId = this.nextRequestId++;
+    return new Promise<ImageBuffer>((resolve, reject) => {
+      this.pending.set(requestId, {
+        resolve: resolve as (v: unknown) => void,
+        reject,
+      });
+      this.post({ type: 'redrawWefaxFrame', requestId, frameId, adjustments });
+    });
+  }
+
+  autoSlantWefax(
+    frameId: string,
+    phaseMs: number,
+    splitPhase?: WefaxSplitPhase | null,
+    colorLineShift?: WefaxColorLineShift,
+  ): Promise<{ slantPpm: number; applied: boolean; inlierPairs: number; image: ImageBuffer }> {
+    const requestId = this.nextRequestId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(requestId, {
+        resolve: resolve as (v: unknown) => void,
+        reject,
+      });
+      this.post({
+        type: 'autoSlantWefax',
+        requestId,
+        frameId,
+        phaseMs,
+        splitPhase: splitPhase ?? null,
+        colorLineShift: colorLineShift ?? 0,
+      });
+    });
+  }
+
+  evictWefaxFrame(frameId: string): void {
+    this.post({ type: 'evictWefaxFrame', frameId });
   }
 }

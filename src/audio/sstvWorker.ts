@@ -7,15 +7,22 @@
 import {
   DEFAULT_RESAMPLE_METHOD,
   SstvDecoder,
+  WefaxDecoder,
   decodeSstvOffline,
+  decodeWefaxOffline,
   encodeSstv,
   encodeWav,
+  encodeWefax,
   estimateAutoSlant,
+  estimateWefaxAutoSlant,
   getDefaultPhaseOffsetMs,
   getModeById,
+  getWefaxWidth,
   redrawDecodedFrame,
+  redrawWefaxFrame,
   resampleImage,
   sharpenImage,
+  wefaxFrameToImageBuffer,
 } from '../dsp';
 import type {
   DecodedFrame,
@@ -24,9 +31,19 @@ import type {
   RedrawAdjustments,
   ResampleMethod,
   SstvModeSpec,
+  WefaxColorLineShift,
+  WefaxDecodedFrame,
+  WefaxDecoderStatus,
+  WefaxIoc,
+  WefaxLpm,
+  WefaxRedrawAdjustments,
+  WefaxSplitPhase,
+  WefaxTimingPreset,
 } from '../dsp';
 import { SstvSpectrumAnalyzer } from './spectrum';
 import type { SpectrumFrame } from './spectrum';
+
+export type RadioProtocol = 'sstv' | 'wefax';
 
 // ---- Worker Request Messages ----
 export type WorkerRequest =
@@ -99,6 +116,84 @@ export type WorkerRequest =
   | {
       readonly type: 'evictFrame';
       readonly frameId: string;
+    }
+  // ---- WEFAX Protocol Messages ----
+  | {
+      readonly type: 'encodeWefax';
+      readonly requestId: number;
+      readonly image: ImageBuffer;
+      readonly ioc: WefaxIoc;
+      readonly lpm: WefaxLpm;
+      readonly color: boolean;
+      readonly outputLines: number;
+      readonly timingPreset: WefaxTimingPreset;
+      readonly highContrast: boolean;
+      readonly invertImage: boolean;
+      readonly sharpenStrength: number;
+      readonly resampleMethod?: ResampleMethod;
+      readonly sampleRate: number;
+      readonly createWav?: boolean;
+    }
+  | {
+      readonly type: 'rxSetProtocol';
+      readonly protocol: RadioProtocol;
+      readonly sampleRate?: number;
+      readonly wefaxIoc?: WefaxIoc;
+      readonly wefaxLpm?: WefaxLpm;
+      readonly wefaxColor?: boolean;
+      readonly wefaxAutoApt?: boolean;
+    }
+  | {
+      readonly type: 'wefaxConfigure';
+      readonly ioc?: WefaxIoc;
+      readonly lpm?: WefaxLpm;
+      readonly color?: boolean;
+      readonly autoApt?: boolean;
+    }
+  | {
+      readonly type: 'wefaxForceStart';
+      readonly ioc: WefaxIoc;
+      readonly lpm: WefaxLpm;
+      readonly color: boolean;
+    }
+  | {
+      readonly type: 'wefaxStopAndCapture';
+    }
+  | {
+      readonly type: 'wefaxAdjustLivePhase';
+      readonly deltaMs: number;
+    }
+  | {
+      readonly type: 'wefaxReset';
+    }
+  | {
+      readonly type: 'decodeWefaxOffline';
+      readonly requestId: number;
+      readonly samples: Float32Array;
+      readonly sampleRate: number;
+      readonly ioc: WefaxIoc;
+      readonly lpm: WefaxLpm;
+      readonly color: boolean;
+      readonly autoApt: boolean;
+      readonly forceManual?: boolean;
+    }
+  | {
+      readonly type: 'redrawWefaxFrame';
+      readonly requestId: number;
+      readonly frameId: string;
+      readonly adjustments: WefaxRedrawAdjustments;
+    }
+  | {
+      readonly type: 'autoSlantWefax';
+      readonly requestId: number;
+      readonly frameId: string;
+      readonly phaseMs: number;
+      readonly splitPhase?: WefaxSplitPhase | null;
+      readonly colorLineShift?: WefaxColorLineShift;
+    }
+  | {
+      readonly type: 'evictWefaxFrame';
+      readonly frameId: string;
     };
 
 // ---- Worker Response / Event Messages ----
@@ -121,6 +216,32 @@ export interface SerializedFrameSummary {
   readonly frequencyOffsetHz: number;
   readonly syncQuality: number;
   readonly decodedLines: number;
+  readonly isSoftwareLoopback: boolean;
+  readonly isManualCapture?: boolean;
+}
+
+export interface WefaxScanLinePatch {
+  readonly width: number;
+  readonly startRow: number;
+  readonly rowCount: number;
+  readonly color?: boolean;
+  readonly grayscale?: Uint8Array;
+  readonly rgb?: Uint8Array;
+  readonly isFullRedraw?: boolean;
+}
+
+export interface SerializedWefaxFrameSummary {
+  readonly frameId: string;
+  readonly ioc: WefaxIoc;
+  readonly lpm: WefaxLpm;
+  readonly color: boolean;
+  readonly image: ImageBuffer;
+  readonly aptStartDetected: boolean;
+  readonly aptStopDetected: boolean;
+  readonly phasingLocked: boolean;
+  readonly phasingInverted: boolean;
+  readonly slantPpm: number;
+  readonly phaseMs: number;
   readonly isSoftwareLoopback: boolean;
   readonly isManualCapture?: boolean;
 }
@@ -184,6 +305,58 @@ export type WorkerResponse =
       readonly image: ImageBuffer;
     }
   | {
+      readonly type: 'encodeWefaxResult';
+      readonly requestId: number;
+      readonly samples: Float32Array;
+      readonly wavBytes?: Uint8Array;
+      readonly sampleRate: number;
+      readonly durationMs: number;
+      readonly ioc: WefaxIoc;
+      readonly lpm: WefaxLpm;
+      readonly color: boolean;
+      readonly width: number;
+      readonly height: number;
+    }
+  | {
+      readonly type: 'wefaxStatus';
+      readonly status: WefaxDecoderStatus;
+    }
+  | {
+      readonly type: 'wefaxScanPatch';
+      readonly patch: WefaxScanLinePatch;
+    }
+  | {
+      readonly type: 'wefaxFrameComplete';
+      readonly frame: SerializedWefaxFrameSummary;
+    }
+  | {
+      readonly type: 'wefaxOfflineProgress';
+      readonly requestId: number;
+      readonly progress: number;
+      readonly status: WefaxDecoderStatus;
+    }
+  | {
+      readonly type: 'decodeWefaxOfflineResult';
+      readonly requestId: number;
+      readonly frame: SerializedWefaxFrameSummary | null;
+    }
+  | {
+      readonly type: 'redrawWefaxResult';
+      readonly requestId: number;
+      readonly frameId: string;
+      readonly image: ImageBuffer;
+      readonly adjustments: WefaxRedrawAdjustments;
+    }
+  | {
+      readonly type: 'autoSlantWefaxResult';
+      readonly requestId: number;
+      readonly frameId: string;
+      readonly slantPpm: number;
+      readonly applied: boolean;
+      readonly inlierPairs: number;
+      readonly image: ImageBuffer;
+    }
+  | {
       readonly type: 'error';
       readonly requestId?: number;
       readonly message: string;
@@ -191,18 +364,33 @@ export type WorkerResponse =
 
 // Retain decoded frames (with rawFrequencies) in Worker memory for < 10ms zero-copy Slant/Phase redraw
 const MAX_CACHED_FRAMES = 16;
+const MAX_CACHED_WEFAX_FRAMES = 4;
 const frameCache = new Map<string, DecodedFrame>();
+const wefaxFrameCache = new Map<string, WefaxDecodedFrame>();
 let frameSeq = 0;
 
+let activeRxProtocol: RadioProtocol = 'sstv';
 let rxDecoder: SstvDecoder | null = null;
+let wefaxDecoder: WefaxDecoder | null = null;
 let rxSpectrum: SstvSpectrumAnalyzer | null = null;
 let currentSampleRate = 48000;
 let currentAutoVis = true;
 let currentFreeRunModeId: string | null = null;
+let currentWefaxIoc: WefaxIoc = 576;
+let currentWefaxLpm: WefaxLpm = 120;
+let currentWefaxColor = false;
+let currentWefaxAutoApt = true;
 let activeLoopbackFlag = false;
 let activeManualCaptureFlag = false;
 let dirtyStartRow = -1;
 let dirtyEndRow = -1;
+let wefaxPendingRows: Array<{
+  lineIndex: number;
+  width: number;
+  color: boolean;
+  rowGrayscale: Uint8Array;
+  rowRgb?: Uint8Array;
+}> = [];
 
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 
@@ -252,6 +440,131 @@ function cacheAndSummarizeFrame(
     isManualCapture,
   };
   return { summary, transfer: [rgbaCopy.buffer] };
+}
+
+function cacheAndSummarizeWefaxFrame(
+  frame: WefaxDecodedFrame,
+  isSoftwareLoopback: boolean,
+  isManualCapture = false,
+): { summary: SerializedWefaxFrameSummary; transfer: Transferable[] } {
+  const frameId = `wefax-${Date.now()}-${++frameSeq}`;
+  wefaxFrameCache.set(frameId, frame);
+  if (wefaxFrameCache.size > MAX_CACHED_WEFAX_FRAMES) {
+    const oldestKey = wefaxFrameCache.keys().next().value;
+    if (oldestKey !== undefined) wefaxFrameCache.delete(oldestKey);
+  }
+
+  const rgbaImg = wefaxFrameToImageBuffer(frame);
+  const summary: SerializedWefaxFrameSummary = {
+    frameId,
+    ioc: frame.ioc,
+    lpm: frame.lpm,
+    color: frame.color,
+    image: rgbaImg,
+    aptStartDetected: frame.aptStartDetected,
+    aptStopDetected: frame.aptStopDetected,
+    phasingLocked: frame.phasingLocked,
+    phasingInverted: frame.phasingInverted,
+    slantPpm: frame.slantPpm,
+    phaseMs: frame.phaseMs,
+    isSoftwareLoopback,
+    isManualCapture,
+  };
+  return { summary, transfer: [rgbaImg.data.buffer] };
+}
+
+function flushWefaxScanPatches(): void {
+  if (wefaxPendingRows.length === 0) return;
+  // Emit contiguous runs of same width & color mode as compact patches
+  let i = 0;
+  while (i < wefaxPendingRows.length) {
+    const first = wefaxPendingRows[i];
+    const startRow = first.lineIndex;
+    const width = first.width;
+    const isColor = first.color && Boolean(first.rowRgb);
+    let endIdx = i;
+    while (
+      endIdx + 1 < wefaxPendingRows.length &&
+      wefaxPendingRows[endIdx + 1].width === width &&
+      (wefaxPendingRows[endIdx + 1].color && Boolean(wefaxPendingRows[endIdx + 1].rowRgb)) ===
+        isColor &&
+      wefaxPendingRows[endIdx + 1].lineIndex === wefaxPendingRows[endIdx].lineIndex + 1
+    ) {
+      endIdx++;
+    }
+    const rowCount = endIdx - i + 1;
+    if (isColor) {
+      const rgb = new Uint8Array(width * rowCount * 3);
+      for (let k = 0; k < rowCount; k++) {
+        rgb.set(wefaxPendingRows[i + k].rowRgb!, k * width * 3);
+      }
+      postMsg(
+        {
+          type: 'wefaxScanPatch',
+          patch: { width, startRow, rowCount, color: true, rgb },
+        },
+        [rgb.buffer],
+      );
+    } else {
+      const grayscale = new Uint8Array(width * rowCount);
+      for (let k = 0; k < rowCount; k++) {
+        grayscale.set(wefaxPendingRows[i + k].rowGrayscale, k * width);
+      }
+      postMsg(
+        {
+          type: 'wefaxScanPatch',
+          patch: { width, startRow, rowCount, color: false, grayscale },
+        },
+        [grayscale.buffer],
+      );
+    }
+    i = endIdx + 1;
+  }
+  wefaxPendingRows = [];
+}
+
+function initWefaxPipeline(
+  sampleRate: number,
+  ioc: WefaxIoc = currentWefaxIoc,
+  lpm: WefaxLpm = currentWefaxLpm,
+  autoApt: boolean = currentWefaxAutoApt,
+  color: boolean = currentWefaxColor,
+): void {
+  currentSampleRate = sampleRate;
+  currentWefaxIoc = ioc;
+  currentWefaxLpm = lpm;
+  currentWefaxAutoApt = autoApt;
+  currentWefaxColor = color;
+  wefaxPendingRows = [];
+  if (!rxSpectrum || rxSpectrum.sampleRate !== sampleRate) {
+    rxSpectrum = new SstvSpectrumAnalyzer(sampleRate, {
+      fftSize: 2048,
+      minFreqHz: 800,
+      maxFreqHz: 2600,
+    });
+  }
+  wefaxDecoder = new WefaxDecoder({
+    sampleRate,
+    ioc,
+    lpm,
+    color,
+    autoApt,
+    callbacks: {
+      onScanLine: (ev) => {
+        wefaxPendingRows.push(ev);
+      },
+      onFrameComplete: (frame) => {
+        flushWefaxScanPatches();
+        const { summary, transfer } = cacheAndSummarizeWefaxFrame(
+          frame,
+          activeLoopbackFlag,
+          activeManualCaptureFlag,
+        );
+        postMsg({ type: 'wefaxFrameComplete', frame: summary }, transfer);
+      },
+    },
+  });
+  postMsg({ type: 'wefaxStatus', status: wefaxDecoder.getStatus() });
 }
 
 function initRxPipeline(
@@ -414,16 +727,32 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
       }
 
       case 'rxPush': {
-        if (!rxDecoder || !rxSpectrum) {
-          initRxPipeline(currentSampleRate, currentAutoVis);
+        if (!rxSpectrum) {
+          rxSpectrum = new SstvSpectrumAnalyzer(currentSampleRate, {
+            fftSize: 2048,
+            minFreqHz: 800,
+            maxFreqHz: 2600,
+          });
         }
         activeLoopbackFlag = Boolean(msg.isSoftwareLoopback);
-        const spec = rxSpectrum!.pushSamples(msg.samples);
+        const spec = rxSpectrum.pushSamples(msg.samples);
         postMsg({ type: 'spectrum', frame: spec }, [spec.bins.buffer]);
 
-        rxDecoder!.processSamples(msg.samples);
-        flushDirtyScanPatch();
-        postMsg({ type: 'rxStatus', status: rxDecoder!.getStatus() });
+        if (activeRxProtocol === 'wefax') {
+          if (!wefaxDecoder) {
+            initWefaxPipeline(currentSampleRate);
+          }
+          wefaxDecoder!.processSamples(msg.samples);
+          flushWefaxScanPatches();
+          postMsg({ type: 'wefaxStatus', status: wefaxDecoder!.getStatus() });
+        } else {
+          if (!rxDecoder) {
+            initRxPipeline(currentSampleRate, currentAutoVis);
+          }
+          rxDecoder!.processSamples(msg.samples);
+          flushDirtyScanPatch();
+          postMsg({ type: 'rxStatus', status: rxDecoder!.getStatus() });
+        }
         break;
       }
 
@@ -471,7 +800,13 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
       }
 
       case 'rxFlush': {
-        if (rxDecoder) {
+        if (activeRxProtocol === 'wefax') {
+          if (wefaxDecoder) {
+            wefaxDecoder.flush();
+            flushWefaxScanPatches();
+            postMsg({ type: 'wefaxStatus', status: wefaxDecoder.getStatus() });
+          }
+        } else if (rxDecoder) {
           rxDecoder.flush();
           flushDirtyScanPatch();
           postMsg({ type: 'rxStatus', status: rxDecoder.getStatus() });
@@ -596,6 +931,317 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
 
       case 'evictFrame': {
         frameCache.delete(msg.frameId);
+        break;
+      }
+
+      // ---- WEFAX Handlers ----
+      case 'encodeWefax': {
+        const targetWidth = getWefaxWidth(msg.ioc);
+        const targetHeight = Math.max(1, msg.outputLines);
+        const method = msg.resampleMethod ?? DEFAULT_RESAMPLE_METHOD;
+        const resized =
+          msg.image.width === targetWidth && msg.image.height === targetHeight
+            ? msg.image
+            : resampleImage(msg.image, targetWidth, targetHeight, method);
+        const prepared =
+          msg.sharpenStrength > 0 ? sharpenImage(resized, msg.sharpenStrength) : resized;
+        const encoded = encodeWefax(prepared, {
+          sampleRate: msg.sampleRate,
+          ioc: msg.ioc,
+          lpm: msg.lpm,
+          color: msg.color,
+          timingPreset: msg.timingPreset,
+          highContrast: msg.highContrast,
+          invertImage: msg.invertImage,
+          resampleMethod: method,
+        });
+        const samples =
+          encoded.samples.byteOffset === 0 &&
+          encoded.samples.byteLength === encoded.samples.buffer.byteLength
+            ? encoded.samples
+            : new Float32Array(encoded.samples);
+        const wavBytes = msg.createWav ? encodeWav(samples, msg.sampleRate) : undefined;
+        const transfer: Transferable[] = [samples.buffer];
+        if (wavBytes) transfer.push(wavBytes.buffer);
+
+        postMsg(
+          {
+            type: 'encodeWefaxResult',
+            requestId: msg.requestId,
+            samples,
+            wavBytes,
+            sampleRate: encoded.sampleRate,
+            durationMs: encoded.durationMs,
+            ioc: encoded.ioc,
+            lpm: encoded.lpm,
+            color: encoded.color,
+            width: encoded.width,
+            height: encoded.height,
+          },
+          transfer,
+        );
+        break;
+      }
+
+      case 'rxSetProtocol': {
+        activeRxProtocol = msg.protocol;
+        if (msg.sampleRate) currentSampleRate = msg.sampleRate;
+        if (msg.wefaxIoc) currentWefaxIoc = msg.wefaxIoc;
+        if (msg.wefaxLpm) currentWefaxLpm = msg.wefaxLpm;
+        if (msg.wefaxColor !== undefined) currentWefaxColor = msg.wefaxColor;
+        if (msg.wefaxAutoApt !== undefined) currentWefaxAutoApt = msg.wefaxAutoApt;
+        if (msg.protocol === 'wefax') {
+          if (!wefaxDecoder || wefaxDecoder.sampleRate !== currentSampleRate) {
+            initWefaxPipeline(
+              currentSampleRate,
+              currentWefaxIoc,
+              currentWefaxLpm,
+              currentWefaxAutoApt,
+              currentWefaxColor,
+            );
+          } else {
+            wefaxDecoder.setConfig({
+              ioc: currentWefaxIoc,
+              lpm: currentWefaxLpm,
+              color: currentWefaxColor,
+              autoApt: currentWefaxAutoApt,
+            });
+            postMsg({ type: 'wefaxStatus', status: wefaxDecoder.getStatus() });
+          }
+        } else if (rxDecoder) {
+          postMsg({ type: 'rxStatus', status: rxDecoder.getStatus() });
+        }
+        break;
+      }
+
+      case 'wefaxConfigure': {
+        if (msg.ioc !== undefined) currentWefaxIoc = msg.ioc;
+        if (msg.lpm !== undefined) currentWefaxLpm = msg.lpm;
+        if (msg.color !== undefined) currentWefaxColor = msg.color;
+        if (msg.autoApt !== undefined) currentWefaxAutoApt = msg.autoApt;
+        if (!wefaxDecoder) {
+          initWefaxPipeline(
+            currentSampleRate,
+            currentWefaxIoc,
+            currentWefaxLpm,
+            currentWefaxAutoApt,
+            currentWefaxColor,
+          );
+        } else {
+          wefaxDecoder.setConfig({
+            ioc: msg.ioc,
+            lpm: msg.lpm,
+            color: msg.color,
+            autoApt: msg.autoApt,
+          });
+          postMsg({ type: 'wefaxStatus', status: wefaxDecoder.getStatus() });
+        }
+        break;
+      }
+
+      case 'wefaxForceStart': {
+        currentWefaxIoc = msg.ioc;
+        currentWefaxLpm = msg.lpm;
+        currentWefaxColor = msg.color;
+        if (!wefaxDecoder) {
+          initWefaxPipeline(
+            currentSampleRate,
+            msg.ioc,
+            msg.lpm,
+            currentWefaxAutoApt,
+            msg.color,
+          );
+        }
+        wefaxPendingRows = [];
+        wefaxDecoder!.forceStart({ ioc: msg.ioc, lpm: msg.lpm, color: msg.color });
+        postMsg({ type: 'wefaxStatus', status: wefaxDecoder!.getStatus() });
+        break;
+      }
+
+      case 'wefaxStopAndCapture': {
+        if (wefaxDecoder) {
+          activeManualCaptureFlag = true;
+          try {
+            wefaxDecoder.stopAndCapture();
+          } finally {
+            activeManualCaptureFlag = false;
+          }
+          postMsg({ type: 'wefaxStatus', status: wefaxDecoder.getStatus() });
+        }
+        break;
+      }
+
+      case 'wefaxAdjustLivePhase': {
+        if (wefaxDecoder) {
+          const rerendered = wefaxDecoder.adjustLivePhaseMs(msg.deltaMs);
+          if (rerendered) {
+            if (rerendered.color && rerendered.rgb) {
+              postMsg(
+                {
+                  type: 'wefaxScanPatch',
+                  patch: {
+                    width: rerendered.width,
+                    startRow: 0,
+                    rowCount: rerendered.height,
+                    color: true,
+                    rgb: rerendered.rgb,
+                    isFullRedraw: true,
+                  },
+                },
+                [rerendered.rgb.buffer],
+              );
+            } else {
+              postMsg(
+                {
+                  type: 'wefaxScanPatch',
+                  patch: {
+                    width: rerendered.width,
+                    startRow: 0,
+                    rowCount: rerendered.height,
+                    color: false,
+                    grayscale: rerendered.grayscale,
+                    isFullRedraw: true,
+                  },
+                },
+                [rerendered.grayscale.buffer],
+              );
+            }
+          }
+          postMsg({ type: 'wefaxStatus', status: wefaxDecoder.getStatus() });
+        }
+        break;
+      }
+
+      case 'wefaxReset': {
+        wefaxPendingRows = [];
+        rxSpectrum?.reset();
+        wefaxDecoder?.reset();
+        if (wefaxDecoder) {
+          postMsg({ type: 'wefaxStatus', status: wefaxDecoder.getStatus() });
+        }
+        break;
+      }
+
+      case 'decodeWefaxOffline': {
+        let completed: WefaxDecodedFrame | null = null;
+        const offlineWefax = new WefaxDecoder({
+          sampleRate: msg.sampleRate,
+          ioc: msg.ioc,
+          lpm: msg.lpm,
+          color: msg.color,
+          autoApt: msg.forceManual ? false : msg.autoApt,
+          callbacks: {
+            onFrameComplete: (f) => {
+              completed = f;
+            },
+          },
+        });
+        if (msg.forceManual) {
+          offlineWefax.forceStart({ ioc: msg.ioc, lpm: msg.lpm, color: msg.color });
+        }
+
+        const chunkSize = 8192;
+        const total = msg.samples.length;
+        let lastReport = 0;
+
+        for (let i = 0; i < total; i += chunkSize) {
+          const end = Math.min(total, i + chunkSize);
+          offlineWefax.processSamples(msg.samples.subarray(i, end));
+          if (completed) break;
+          const progress = end / Math.max(1, total);
+          if (progress - lastReport >= 0.04) {
+            lastReport = progress;
+            postMsg({
+              type: 'wefaxOfflineProgress',
+              requestId: msg.requestId,
+              progress,
+              status: offlineWefax.getStatus(),
+            });
+          }
+        }
+
+        if (!completed) {
+          completed =
+            offlineWefax.flush() ??
+            decodeWefaxOffline(msg.samples, msg.sampleRate, {
+              ioc: msg.ioc,
+              lpm: msg.lpm,
+              color: msg.color,
+              autoApt: msg.autoApt,
+              forceManual: msg.forceManual,
+            });
+        }
+
+        if (completed && completed.height > 0) {
+          const { summary, transfer } = cacheAndSummarizeWefaxFrame(completed, false);
+          postMsg(
+            { type: 'decodeWefaxOfflineResult', requestId: msg.requestId, frame: summary },
+            transfer,
+          );
+        } else {
+          postMsg({ type: 'decodeWefaxOfflineResult', requestId: msg.requestId, frame: null });
+        }
+        break;
+      }
+
+      case 'redrawWefaxFrame': {
+        const cached = wefaxFrameCache.get(msg.frameId);
+        if (!cached) {
+          postMsg({
+            type: 'error',
+            requestId: msg.requestId,
+            message: `WEFAX frame not found in cache: ${msg.frameId}`,
+          });
+          return;
+        }
+        const redrawn = redrawWefaxFrame(cached, msg.adjustments);
+        postMsg(
+          {
+            type: 'redrawWefaxResult',
+            requestId: msg.requestId,
+            frameId: msg.frameId,
+            image: redrawn,
+            adjustments: msg.adjustments,
+          },
+          [redrawn.data.buffer],
+        );
+        break;
+      }
+
+      case 'autoSlantWefax': {
+        const cached = wefaxFrameCache.get(msg.frameId);
+        if (!cached) {
+          postMsg({
+            type: 'error',
+            requestId: msg.requestId,
+            message: `WEFAX frame not found in cache: ${msg.frameId}`,
+          });
+          return;
+        }
+        const est = estimateWefaxAutoSlant(cached);
+        const redrawn = redrawWefaxFrame(cached, {
+          slantPpm: est.slantPpm,
+          phaseMs: msg.phaseMs,
+          splitPhase: msg.splitPhase ?? null,
+          colorLineShift: msg.colorLineShift ?? 0,
+        });
+        postMsg(
+          {
+            type: 'autoSlantWefaxResult',
+            requestId: msg.requestId,
+            frameId: msg.frameId,
+            slantPpm: est.slantPpm,
+            applied: est.applied,
+            inlierPairs: est.inlierPairs,
+            image: redrawn,
+          },
+          [redrawn.data.buffer],
+        );
+        break;
+      }
+
+      case 'evictWefaxFrame': {
+        wefaxFrameCache.delete(msg.frameId);
         break;
       }
     }

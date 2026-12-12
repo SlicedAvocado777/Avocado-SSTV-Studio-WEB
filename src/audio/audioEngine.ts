@@ -13,13 +13,26 @@
  *   and one-click pure-software internal Loopback test.
  */
 
-import { decodeWav, estimateTransmissionMs, getModeById } from '../dsp';
+import {
+  decodeWav,
+  estimateTransmissionMs,
+  getModeById,
+  getWefaxLineMs,
+  resolveWefaxTiming,
+} from '../dsp';
 import type {
   DecoderStatus,
   ImageBuffer,
   RedrawAdjustments,
   ResampleMethod,
   SstvModeSpec,
+  WefaxColorLineShift,
+  WefaxDecoderStatus,
+  WefaxIoc,
+  WefaxLpm,
+  WefaxRedrawAdjustments,
+  WefaxSplitPhase,
+  WefaxTimingPreset,
 } from '../dsp';
 import rxWorkletUrl from './rxWorklet.ts?worker&url';
 import type { SpectrumFrame } from './spectrum';
@@ -33,13 +46,26 @@ import type {
   CaptureDisposition,
   WorkspaceMode,
 } from './sessionPolicy';
-import type { ScanLinePatch, SerializedFrameSummary } from './sstvWorker';
+import type {
+  RadioProtocol,
+  ScanLinePatch,
+  SerializedFrameSummary,
+  SerializedWefaxFrameSummary,
+  WefaxScanLinePatch,
+} from './sstvWorker';
 import { SstvWorkerClient } from './workerClient';
-import type { EncodeJobOptions, EncodeJobResult } from './workerClient';
+import type {
+  EncodeJobOptions,
+  EncodeJobResult,
+  EncodeWefaxJobOptions,
+  EncodeWefaxJobResult,
+} from './workerClient';
 import { ScreenWakeLockManager } from './wakeLock';
 
 export interface TxPlaybackState {
   readonly isPlaying: boolean;
+  readonly protocol?: RadioProtocol;
+  readonly label?: string;
   readonly mode: SstvModeSpec | null;
   readonly elapsedMs: number;
   readonly durationMs: number;
@@ -67,6 +93,13 @@ export interface CompletedCaptureEvent {
   readonly timestamp: number;
 }
 
+export interface CompletedWefaxCaptureEvent {
+  readonly frame: SerializedWefaxFrameSummary;
+  readonly isTxMonitor: boolean;
+  readonly disposition: CaptureDisposition;
+  readonly timestamp: number;
+}
+
 export interface AudioEngineCallbacks {
   onLifecycleChange?: (state: AudioLifecycleState) => void;
   onTxProgress?: (progress: TxPlaybackState) => void;
@@ -80,6 +113,10 @@ export interface AudioEngineCallbacks {
   ) => void;
   onRxScanPatch?: (patch: ScanLinePatch) => void;
   onRxFrameComplete?: (event: CompletedCaptureEvent) => void;
+  onWefaxStatus?: (status: WefaxDecoderStatus) => void;
+  onWefaxScanPatch?: (patch: WefaxScanLinePatch) => void;
+  onWefaxFrameComplete?: (event: CompletedWefaxCaptureEvent) => void;
+  onAudioDropout?: (gapMs: number) => void;
   onError?: (message: string) => void;
 }
 
@@ -121,15 +158,30 @@ export class SstvAudioEngine {
   private selectedDeviceId = '';
   private autoVis = true;
   private freeRunFallbackModeId = 'robot36';
+  private rxProtocol: RadioProtocol = 'sstv';
+  private wefaxIoc: WefaxIoc = 576;
+  private wefaxLpm: WefaxLpm = 120;
+  private wefaxColor = false;
+  private wefaxAutoApt = true;
 
   // TX playback graph
   private txSource: AudioBufferSourceNode | null = null;
+  private txSources: AudioBufferSourceNode[] = [];
   private txGainNode: GainNode | null = null;
+
+  // Delta-interval RX dropout monitor (immune to long-term crystal ppm drift)
+  private rxTimingHistory: Array<{ wallMs: number; sampleCount: number }> = [];
+  private rxLastDropoutAlertMs = 0;
   private txPlaying = false;
   private txAudioStarted = false;
   private txStartedAtCtxTime = 0;
   private txDurationMs = 0;
   private txMode: SstvModeSpec | null = null;
+  private txProtocol: RadioProtocol = 'sstv';
+  private txLabel = '';
+  private txLineMs = 0;
+  private txTotalLines = 0;
+  private txLinesPerFrame = 1;
   private txHeaderMs = 0;
   private txProgressTimer: number | null = null;
   private txTailTimer: number | null = null;
@@ -173,6 +225,26 @@ export class SstvAudioEngine {
         });
         this.emitLifecycle();
         this.callbacks.onRxFrameComplete?.({
+          frame,
+          isTxMonitor: result.isTxMonitor,
+          disposition: frame.isManualCapture ? 'auto-capture' : result.disposition,
+          timestamp: Date.now(),
+        });
+      },
+      onWefaxStatus: (status) => {
+        if (status.state === 'receiving' || status.state === 'phasing') {
+          this.txMonitor.onRxActivity(performance.now());
+        }
+        this.callbacks.onWefaxStatus?.(status);
+      },
+      onWefaxScanPatch: (patch) => this.callbacks.onWefaxScanPatch?.(patch),
+      onWefaxFrameComplete: (frame) => {
+        const result = this.txMonitor.onRxFrameComplete(performance.now(), {
+          workspaceMode: this.workspaceMode,
+          isSoftwareLoopback: frame.isSoftwareLoopback,
+        });
+        this.emitLifecycle();
+        this.callbacks.onWefaxFrameComplete?.({
           frame,
           isTxMonitor: result.isTxMonitor,
           disposition: frame.isManualCapture ? 'auto-capture' : result.disposition,
@@ -264,8 +336,15 @@ export class SstvAudioEngine {
       this.worker.initRx(
         ctx.sampleRate,
         this.autoVis,
-        this.micActive ? this.freeRunFallbackModeId : null,
+        this.micActive && this.rxProtocol === 'sstv' ? this.freeRunFallbackModeId : null,
       );
+      this.worker.setRxProtocol(this.rxProtocol, {
+        sampleRate: ctx.sampleRate,
+        wefaxIoc: this.wefaxIoc,
+        wefaxLpm: this.wefaxLpm,
+        wefaxColor: this.wefaxColor,
+        wefaxAutoApt: this.wefaxAutoApt,
+      });
     }
 
     this.emitLifecycle();
@@ -382,6 +461,72 @@ export class SstvAudioEngine {
     this.worker.resetRx();
   }
 
+  setRxProtocol(protocol: RadioProtocol): void {
+    if (this.rxProtocol === protocol) return;
+    this.rxProtocol = protocol;
+    if (this.txPlaying) {
+      this.stopTxPlayback();
+    }
+    if (this.realtimeActive) {
+      this.stopRealtimeStream();
+    }
+    const sr = this.rxWorkerSampleRate || this.getSampleRate();
+    this.rxWorkerSampleRate = sr;
+    this.worker.setRxProtocol(protocol, {
+      sampleRate: sr,
+      wefaxIoc: this.wefaxIoc,
+      wefaxLpm: this.wefaxLpm,
+      wefaxColor: this.wefaxColor,
+      wefaxAutoApt: this.wefaxAutoApt,
+    });
+    if (protocol === 'sstv' && this.micActive && this.autoVis) {
+      this.worker.setFreeRunMode(this.freeRunFallbackModeId);
+    } else if (protocol === 'wefax') {
+      this.worker.setFreeRunMode(null);
+    }
+  }
+
+  configureWefaxRx(options: {
+    ioc?: WefaxIoc;
+    lpm?: WefaxLpm;
+    color?: boolean;
+    autoApt?: boolean;
+  }): void {
+    if (options.ioc !== undefined) this.wefaxIoc = options.ioc;
+    if (options.lpm !== undefined) this.wefaxLpm = options.lpm;
+    if (options.color !== undefined) this.wefaxColor = options.color;
+    if (options.autoApt !== undefined) this.wefaxAutoApt = options.autoApt;
+    this.worker.configureWefax(options);
+  }
+
+  forceStartWefaxRx(ioc: WefaxIoc, lpm: WefaxLpm, color = this.wefaxColor): void {
+    this.wefaxIoc = ioc;
+    this.wefaxLpm = lpm;
+    this.wefaxColor = color;
+    const sr = this.rxWorkerSampleRate || this.getSampleRate();
+    this.rxWorkerSampleRate = sr;
+    this.worker.setRxProtocol('wefax', {
+      sampleRate: sr,
+      wefaxIoc: ioc,
+      wefaxLpm: lpm,
+      wefaxColor: color,
+      wefaxAutoApt: this.wefaxAutoApt,
+    });
+    this.worker.forceStartWefax(ioc, lpm, color);
+  }
+
+  stopAndCaptureWefaxRx(): void {
+    this.worker.stopAndCaptureWefax();
+  }
+
+  adjustLiveWefaxPhase(deltaMs: number): void {
+    this.worker.adjustLiveWefaxPhase(deltaMs);
+  }
+
+  resetWefaxRx(): void {
+    this.worker.resetWefax();
+  }
+
   async enumerateAudioInputs(): Promise<AudioInputDeviceInfo[]> {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
       return [];
@@ -435,17 +580,24 @@ export class SstvAudioEngine {
         this.workletLoadedCtx = ctx;
       }
 
-      // Ensure RX Worker matches exact runtime AudioContext sampleRate and enters Free-run immediately
+      // Ensure RX Worker matches exact runtime AudioContext sampleRate and active protocol
       if (this.rxWorkerSampleRate !== ctx.sampleRate) {
         this.rxWorkerSampleRate = ctx.sampleRate;
         this.worker.initRx(
           ctx.sampleRate,
           this.autoVis,
-          this.autoVis ? this.freeRunFallbackModeId : null,
+          this.rxProtocol === 'sstv' && this.autoVis ? this.freeRunFallbackModeId : null,
         );
-      } else {
+      } else if (this.rxProtocol === 'sstv') {
         this.worker.setFreeRunMode(this.autoVis ? this.freeRunFallbackModeId : null);
       }
+      this.worker.setRxProtocol(this.rxProtocol, {
+        sampleRate: ctx.sampleRate,
+        wefaxIoc: this.wefaxIoc,
+        wefaxLpm: this.wefaxLpm,
+        wefaxColor: this.wefaxColor,
+        wefaxAutoApt: this.wefaxAutoApt,
+      });
 
       const source = ctx.createMediaStreamSource(stream);
       const workletNode = new AudioWorkletNode(ctx, 'sstv-rx-capture', {
@@ -457,10 +609,33 @@ export class SstvAudioEngine {
       const silentSink = ctx.createGain();
       silentSink.gain.value = 0;
 
+      this.rxTimingHistory = [];
+      this.rxLastDropoutAlertMs = 0;
+
       workletNode.port.onmessage = (
-        ev: MessageEvent<{ type: string; samples: Float32Array }>,
+        ev: MessageEvent<{ type: string; samples: Float32Array; sampleCount?: number }>,
       ) => {
         if (ev.data?.type === 'audio' && this.micActive) {
+          // Sliding 4-chunk (~170 ms) delta check: detects sudden >= 22 ms OS audio dropouts
+          // while remaining 100% immune to normal crystal drift over 15-minute WEFAX receptions.
+          if (typeof ev.data.sampleCount === 'number' && ctx.sampleRate > 0) {
+            const nowWall = performance.now();
+            this.rxTimingHistory.push({ wallMs: nowWall, sampleCount: ev.data.sampleCount });
+            if (this.rxTimingHistory.length > 5) {
+              this.rxTimingHistory.shift();
+            }
+            if (this.rxTimingHistory.length === 5 && ev.data.sampleCount > ctx.sampleRate * 0.5) {
+              const oldest = this.rxTimingHistory[0];
+              const deltaWallMs = nowWall - oldest.wallMs;
+              const deltaSamples = ev.data.sampleCount - oldest.sampleCount;
+              const expectedMs = (deltaSamples / ctx.sampleRate) * 1000;
+              const gapMs = Math.abs(deltaWallMs - expectedMs);
+              if (gapMs >= 22 && nowWall - this.rxLastDropoutAlertMs > 5000) {
+                this.rxLastDropoutAlertMs = nowWall;
+                this.callbacks.onAudioDropout?.(gapMs);
+              }
+            }
+          }
           this.worker.pushRxSamples(ev.data.samples, {
             isSoftwareLoopback: false,
             transfer: true,
@@ -549,6 +724,11 @@ export class SstvAudioEngine {
     this.txDurationMs =
       (samples.length / sampleRate) * 1000 || estimateTransmissionMs(mode, { includeVis, includeVox });
     this.txMode = mode;
+    this.txProtocol = 'sstv';
+    this.txLabel = mode.name;
+    this.txLineMs = mode.frameMs;
+    this.txLinesPerFrame = mode.linesPerFrame;
+    this.txTotalLines = mode.height;
     this.txPlaying = true;
     this.txAudioStarted = false;
     const token = ++this.txPlaybackToken;
@@ -578,6 +758,7 @@ export class SstvAudioEngine {
       gain.connect(activeCtx.destination);
 
       this.txSource = source;
+      this.txSources = [source];
       this.txGainNode = gain;
       this.txStartedAtCtxTime = activeCtx.currentTime;
       this.txAudioStarted = true;
@@ -625,9 +806,148 @@ export class SstvAudioEngine {
       });
   }
 
+  /**
+   * Encodes an image into WEFAX PCM (and optional WAV bytes) inside the DSP Web Worker.
+   */
+  encodeWefaxImage(
+    options: Omit<EncodeWefaxJobOptions, 'sampleRate'> & { sampleRate?: number },
+  ): Promise<EncodeWefaxJobResult> {
+    const sampleRate = options.sampleRate ?? this.getSampleRate();
+    return this.worker.encodeWefax({
+      ...options,
+      sampleRate,
+    });
+  }
+
+  /**
+   * Plays encoded WEFAX PCM out through speakers with live scanline progress aligned
+   * to the real hardware audio clock (skipping APT Start + Phasing preamble).
+   */
+  playWefaxTxSamples(
+    samples: Float32Array,
+    sampleRate: number,
+    meta: {
+      ioc: WefaxIoc;
+      lpm: WefaxLpm;
+      color?: boolean;
+      height: number;
+      timingPreset: WefaxTimingPreset;
+      volume?: number;
+    },
+  ): void {
+    const initialCtx = this.ensureAudioContextSync();
+    this.stopTxPlayback();
+
+    const timing = resolveWefaxTiming(meta.timingPreset);
+    const lineMs = getWefaxLineMs(meta.lpm);
+    const phasingLines = Math.max(0, Math.round((timing.phasingSec * 1000) / lineMs));
+    const volume = meta.volume ?? 0.9;
+    const isColor = meta.color ?? false;
+
+    this.txHeaderMs = timing.startSec * 1000 + phasingLines * lineMs;
+    this.txDurationMs = (samples.length / sampleRate) * 1000;
+    this.txMode = null;
+    this.txProtocol = 'wefax';
+    this.txLabel = isColor
+      ? `WEFAX IOC ${meta.ioc} Color · ${meta.lpm} LPM`
+      : `WEFAX IOC ${meta.ioc} · ${meta.lpm} LPM`;
+    this.txLineMs = lineMs * (isColor ? 3 : 1);
+    this.txLinesPerFrame = 1;
+    this.txTotalLines = meta.height;
+    this.txPlaying = true;
+    this.txAudioStarted = false;
+    const token = ++this.txPlaybackToken;
+
+    if (this.txTailTimer !== null) {
+      window.clearTimeout(this.txTailTimer);
+      this.txTailTimer = null;
+    }
+    this.txMonitor.onTxStart();
+    this.syncWorkletConfig();
+    void this.updateWakeLock();
+    this.emitLifecycle();
+
+    const attachAndStart = (activeCtx: AudioContext) => {
+      if (!this.txPlaying || this.txPlaybackToken !== token) return;
+
+      // Schedule long WEFAX audio in gapless 60-second segments so mobile browsers never
+      // allocate a single >100 MB contiguous AudioBuffer (reducing OS underrun & GC risk).
+      // Every scheduled AudioBufferSourceNode is tracked in `this.txSources` for instant cleanup!
+      const segmentSamples = Math.max(sampleRate * 10, sampleRate * 60);
+      const gain = activeCtx.createGain();
+      gain.gain.setValueAtTime(volume, activeCtx.currentTime);
+      gain.connect(activeCtx.destination);
+
+      const startAt = activeCtx.currentTime + 0.02;
+      const scheduledSources: AudioBufferSourceNode[] = [];
+      let offsetSamples = 0;
+
+      while (offsetSamples < samples.length) {
+        const endSamples = Math.min(samples.length, offsetSamples + segmentSamples);
+        const segLen = endSamples - offsetSamples;
+        const buffer = activeCtx.createBuffer(1, segLen, sampleRate);
+        buffer.getChannelData(0).set(samples.subarray(offsetSamples, endSamples));
+
+        const src = activeCtx.createBufferSource();
+        src.buffer = buffer;
+        src.connect(gain);
+
+        const segStartTime = startAt + offsetSamples / sampleRate;
+        src.start(segStartTime);
+        scheduledSources.push(src);
+        offsetSamples = endSamples;
+      }
+
+      const lastSource = scheduledSources[scheduledSources.length - 1] ?? null;
+      this.txSources = scheduledSources;
+      this.txSource = lastSource;
+      this.txGainNode = gain;
+      this.txStartedAtCtxTime = startAt;
+      this.txAudioStarted = true;
+
+      if (lastSource) {
+        lastSource.onended = () => {
+          if (this.txSource === lastSource) {
+            this.finishTxPlayback();
+          }
+        };
+      }
+
+      this.startTxProgressLoop();
+    };
+
+    if (initialCtx.state === 'running') {
+      attachAndStart(initialCtx);
+      return;
+    }
+
+    initialCtx
+      .resume()
+      .then(() => {
+        if (!this.txPlaying || this.txPlaybackToken !== token) return;
+        if ((initialCtx.state as AudioInterruptionState) === 'running') {
+          attachAndStart(initialCtx);
+          return;
+        }
+        const fresh = this.createFreshAudioContextSync();
+        return fresh.resume().then(() => attachAndStart(fresh));
+      })
+      .catch(() => {
+        if (!this.txPlaying || this.txPlaybackToken !== token) return;
+        const fresh = this.createFreshAudioContextSync();
+        fresh
+          .resume()
+          .then(() => attachAndStart(fresh))
+          .catch(() => {
+            this.needsUserResume = true;
+            this.finishTxPlayback();
+          });
+      });
+  }
+
   stopTxPlayback(): void {
     this.txPlaybackToken++;
-    if (!this.txPlaying && !this.txSource) return;
+    if (!this.txPlaying && !this.txSource && this.txSources.length === 0) return;
 
     const now = this.ctx?.currentTime ?? 0;
     if (this.txGainNode) {
@@ -638,16 +958,24 @@ export class SstvAudioEngine {
         // Ignore gain automation errors
       }
     }
-    if (this.txSource) {
-      this.txSource.onended = null;
+    const sourcesToStop =
+      this.txSources.length > 0 ? this.txSources : this.txSource ? [this.txSource] : [];
+    for (const src of sourcesToStop) {
+      src.onended = null;
       try {
-        this.txSource.stop(0);
+        src.stop(0);
       } catch {
-        // Already stopped
+        // Already stopped or not yet started
       }
-      this.txSource.disconnect();
-      this.txSource = null;
+      try {
+        src.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
     }
+    this.txSources = [];
+    this.txSource = null;
+
     if (this.txGainNode) {
       this.txGainNode.disconnect();
       this.txGainNode = null;
@@ -659,6 +987,7 @@ export class SstvAudioEngine {
     const wasPlaying = this.txPlaying;
     this.txPlaying = false;
     this.txAudioStarted = false;
+    this.txSources = [];
     this.txSource = null;
     if (this.txProgressTimer !== null) {
       window.clearInterval(this.txProgressTimer);
@@ -675,11 +1004,13 @@ export class SstvAudioEngine {
     void this.updateWakeLock();
     this.callbacks.onTxProgress?.({
       isPlaying: false,
+      protocol: this.txProtocol,
+      label: this.txLabel,
       mode: this.txMode,
       elapsedMs: 0,
       durationMs: this.txDurationMs,
       currentLine: 0,
-      totalLines: this.txMode?.height ?? 0,
+      totalLines: this.txTotalLines,
     });
     this.emitLifecycle();
   }
@@ -689,7 +1020,7 @@ export class SstvAudioEngine {
       window.clearInterval(this.txProgressTimer);
     }
     this.txProgressTimer = window.setInterval(() => {
-      if (!this.txPlaying || !this.txAudioStarted || !this.ctx || !this.txMode) return;
+      if (!this.txPlaying || !this.txAudioStarted || !this.ctx || this.txLineMs <= 0) return;
       if (this.ctx.state !== 'running') return;
 
       const ctxWithOutLatency = this.ctx as AudioContext & { outputLatency?: number };
@@ -700,15 +1031,17 @@ export class SstvAudioEngine {
         (this.ctx.currentTime - this.txStartedAtCtxTime - latencyOffsetSec) * 1000,
       );
       const videoMs = Math.max(0, elapsedMs - this.txHeaderMs);
-      const frameIdx = Math.floor(videoMs / this.txMode.frameMs);
-      const currentLine = Math.min(this.txMode.height, frameIdx * this.txMode.linesPerFrame);
+      const frameIdx = Math.floor(videoMs / this.txLineMs);
+      const currentLine = Math.min(this.txTotalLines, frameIdx * this.txLinesPerFrame);
       this.callbacks.onTxProgress?.({
         isPlaying: true,
+        protocol: this.txProtocol,
+        label: this.txLabel,
         mode: this.txMode,
         elapsedMs: Math.min(this.txDurationMs, elapsedMs),
         durationMs: this.txDurationMs,
         currentLine,
-        totalLines: this.txMode.height,
+        totalLines: this.txTotalLines,
       });
     }, 50);
   }
@@ -926,6 +1259,152 @@ export class SstvAudioEngine {
 
   evictFrame(frameId: string): void {
     this.worker.evictFrame(frameId);
+  }
+
+  // ---- WEFAX Decode / Loopback / Redraw ----
+  decodeWefaxFileFast(
+    samples: Float32Array,
+    sampleRate: number,
+    options: {
+      ioc: WefaxIoc;
+      lpm: WefaxLpm;
+      color?: boolean;
+      autoApt: boolean;
+      forceManual?: boolean;
+      onProgress?: (progress: number, status: WefaxDecoderStatus) => void;
+    },
+  ): Promise<SerializedWefaxFrameSummary | null> {
+    return this.worker.decodeWefaxOffline(samples, sampleRate, options);
+  }
+
+  startWefaxRealtimeStreamDecode(
+    samples: Float32Array,
+    sampleRate: number,
+    options: {
+      ioc: WefaxIoc;
+      lpm: WefaxLpm;
+      color?: boolean;
+      autoApt: boolean;
+      forceManual?: boolean;
+      monitorAudio?: boolean;
+      isSoftwareLoopback?: boolean;
+    },
+  ): void {
+    const monitorAudio = options.monitorAudio ?? false;
+    const isSoftwareLoopback = options.isSoftwareLoopback ?? false;
+    if (monitorAudio) {
+      this.ensureAudioContextSync();
+    }
+
+    this.stopRealtimeStream();
+    if (this.micActive) {
+      this.stopMicCapture();
+    }
+
+    this.rxProtocol = 'wefax';
+    this.wefaxIoc = options.ioc;
+    this.wefaxLpm = options.lpm;
+    this.wefaxColor = options.color ?? false;
+    this.wefaxAutoApt = options.autoApt;
+    this.rxWorkerSampleRate = sampleRate;
+    this.worker.setRxProtocol('wefax', {
+      sampleRate,
+      wefaxIoc: options.ioc,
+      wefaxLpm: options.lpm,
+      wefaxColor: this.wefaxColor,
+      wefaxAutoApt: options.forceManual ? false : options.autoApt,
+    });
+    this.worker.resetWefax();
+    if (options.forceManual) {
+      this.worker.forceStartWefax(options.ioc, options.lpm, this.wefaxColor);
+    }
+
+    if (monitorAudio && this.ctx) {
+      const buf = this.ctx.createBuffer(1, samples.length, sampleRate);
+      buf.getChannelData(0).set(samples);
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(this.ctx.destination);
+      src.start();
+      this.realtimeMonitorSource = src;
+    }
+
+    this.realtimeActive = true;
+    void this.updateWakeLock();
+    this.emitLifecycle();
+
+    const startWallMs = performance.now();
+    let sampleCursor = 0;
+    const chunkSamples = Math.max(1024, Math.round(sampleRate * 0.045));
+
+    this.realtimeTimer = window.setInterval(() => {
+      if (!this.realtimeActive) return;
+      const elapsedSec = (performance.now() - startWallMs) / 1000;
+      const targetSample = Math.min(samples.length, Math.floor(elapsedSec * sampleRate));
+
+      while (sampleCursor < targetSample) {
+        const end = Math.min(targetSample, sampleCursor + chunkSamples);
+        const slice = samples.slice(sampleCursor, end);
+        sampleCursor = end;
+        this.worker.pushRxSamples(slice, {
+          isSoftwareLoopback,
+          transfer: true,
+        });
+      }
+
+      if (sampleCursor >= samples.length) {
+        this.worker.flushRx();
+        this.stopRealtimeStream();
+      }
+    }, 30);
+  }
+
+  async runWefaxSoftwareLoopback(
+    options: Omit<EncodeWefaxJobOptions, 'sampleRate' | 'createWav'>,
+  ): Promise<SerializedWefaxFrameSummary | null> {
+    const sampleRate = this.getSampleRate();
+    const encoded = await this.worker.encodeWefax({
+      ...options,
+      sampleRate,
+      createWav: false,
+    });
+    const decoded = await this.worker.decodeWefaxOffline(encoded.samples, encoded.sampleRate, {
+      ioc: options.ioc,
+      lpm: options.lpm,
+      color: options.color ?? false,
+      autoApt: true,
+    });
+    if (decoded) {
+      const summary: SerializedWefaxFrameSummary = {
+        ...decoded,
+        isSoftwareLoopback: true,
+      };
+      this.callbacks.onWefaxFrameComplete?.({
+        frame: summary,
+        isTxMonitor: false,
+        disposition: 'auto-capture',
+        timestamp: Date.now(),
+      });
+      return summary;
+    }
+    return null;
+  }
+
+  redrawWefaxFrame(frameId: string, adjustments: WefaxRedrawAdjustments): Promise<ImageBuffer> {
+    return this.worker.redrawWefaxFrame(frameId, adjustments);
+  }
+
+  autoSlantWefaxFrame(
+    frameId: string,
+    phaseMs: number,
+    splitPhase?: WefaxSplitPhase | null,
+    colorLineShift?: WefaxColorLineShift,
+  ): Promise<{ slantPpm: number; applied: boolean; inlierPairs: number; image: ImageBuffer }> {
+    return this.worker.autoSlantWefax(frameId, phaseMs, splitPhase, colorLineShift);
+  }
+
+  evictWefaxFrame(frameId: string): void {
+    this.worker.evictWefaxFrame(frameId);
   }
 
   dispose(): void {
