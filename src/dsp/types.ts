@@ -89,6 +89,8 @@ export interface RedrawAdjustments {
   readonly slantPpm: number;
   /** Horizontal phase shift in milliseconds. */
   readonly phaseMs: number;
+  /** Optional circular vertical row shift (positive rolls image upward, wrapping cleanly with zero black bars). */
+  readonly verticalShiftRows?: number;
   /** Optional frequency offset override in Hz (defaults to detected offset). */
   readonly frequencyOffsetHz?: number;
 }
@@ -112,4 +114,10 @@ export interface DecodedFrame {
   readonly lockedSyncs: ReadonlyArray<readonly [number, number]>;
   /** Exact sync-end sample index used for each decoded scan frame (0..totalFrames-1). */
   readonly lineSyncEnds?: readonly number[];
+  /**
+   * Chronological frame order index (0..N-1) for each visual scan frame (0..totalFrames-1).
+   * Equals `f` for linear captures; tracks wrap-around order for Free-run manual captures
+   * so Slant corrections straighten both halves cleanly across the wrap seam.
+   */
+  readonly lineChronOrder?: readonly number[];
 }

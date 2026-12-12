@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Copy,
   Download,
   RotateCcw,
@@ -27,11 +29,19 @@ interface CaptureConfirmModalProps {
     image: CapturedGalleryItem['image'],
     slantPpm: number,
     phaseMs: number,
+    verticalShiftRows: number,
   ) => void;
   readonly onSendToComposer: (item: CapturedGalleryItem) => void;
   readonly onDiscard: (frameId: string) => void;
   readonly onClose: () => void;
   readonly onToast: (msg: string) => void;
+}
+
+function wrapVerticalRoll(value: number, height: number): number {
+  if (height <= 1) return 0;
+  const mod = ((Math.trunc(value) % height) + height) % height;
+  const half = Math.floor(height / 2);
+  return mod > half ? mod - height : mod;
 }
 
 function canShareFiles(): boolean {
@@ -58,6 +68,7 @@ export function CaptureConfirmModal({
   const { t } = useI18n();
   const [slantPpm, setSlantPpm] = useState(Math.round(item.slantPpm));
   const [phaseMs, setPhaseMs] = useState(Number(item.phaseMs.toFixed(1)));
+  const [verticalShiftRows, setVerticalShiftRows] = useState(Math.round(item.verticalShiftRows));
   const [forceAspect43, setForceAspect43] = useState(false);
   const [isRedrawing, setIsRedrawing] = useState(false);
   const shareSupported = canShareFiles();
@@ -66,19 +77,27 @@ export function CaptureConfirmModal({
   useEffect(() => {
     setSlantPpm(Math.round(item.slantPpm));
     setPhaseMs(Number(item.phaseMs.toFixed(1)));
-  }, [item.frameId, item.slantPpm, item.phaseMs]);
+    setVerticalShiftRows(Math.round(item.verticalShiftRows));
+  }, [item.frameId, item.slantPpm, item.phaseMs, item.verticalShiftRows]);
 
   const canLosslessRedraw = !item.frameId.startsWith('manual-');
+  const phaseLimitMs = Math.max(250, Math.ceil(item.mode.frameMs * 0.55));
+  const verticalRollHalf = Math.floor(item.image.height / 2);
 
-  const applyRedraw = async (nextSlant: number, nextPhase: number) => {
+  const applyRedraw = async (
+    nextSlant: number,
+    nextPhase: number,
+    nextVerticalShift: number,
+  ) => {
     if (!canLosslessRedraw) return;
     setIsRedrawing(true);
     try {
       const redrawn = await engine.redrawFrame(item.frameId, {
         slantPpm: nextSlant,
         phaseMs: nextPhase,
+        verticalShiftRows: nextVerticalShift,
       });
-      onUpdateItem(item.frameId, redrawn, nextSlant, nextPhase);
+      onUpdateItem(item.frameId, redrawn, nextSlant, nextPhase, nextVerticalShift);
     } catch {
       onToast(t.decoder.toastNotInRedrawCache);
     } finally {
@@ -90,12 +109,12 @@ export function CaptureConfirmModal({
     if (!canLosslessRedraw) return;
     setIsRedrawing(true);
     try {
-      const res = await engine.autoSlantFrame(item.frameId);
+      const res = await engine.autoSlantFrame(item.frameId, verticalShiftRows);
       const roundedSlant = Math.round(res.slantPpm);
       const roundedPhase = Number(res.phaseMs.toFixed(1));
       setSlantPpm(roundedSlant);
       setPhaseMs(roundedPhase);
-      onUpdateItem(item.frameId, res.image, roundedSlant, roundedPhase);
+      onUpdateItem(item.frameId, res.image, roundedSlant, roundedPhase, verticalShiftRows);
       onToast(
         formatMessage(t.decoder.toastAutoSlantDone, {
           slant: roundedSlant,
@@ -112,7 +131,8 @@ export function CaptureConfirmModal({
   const handleResetAdjust = () => {
     setSlantPpm(0);
     setPhaseMs(0);
-    void applyRedraw(0, 0);
+    setVerticalShiftRows(0);
+    void applyRedraw(0, 0, 0);
   };
 
   const handleWebShare = async () => {
@@ -248,7 +268,7 @@ export function CaptureConfirmModal({
                     onClick={() => {
                       const next = Math.max(-5000, slantPpm - 2);
                       setSlantPpm(next);
-                      void applyRedraw(next, phaseMs);
+                      void applyRedraw(next, phaseMs, verticalShiftRows);
                     }}
                     className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
                   >
@@ -264,7 +284,7 @@ export function CaptureConfirmModal({
                     onChange={(e) => {
                       const next = Number(e.target.value);
                       setSlantPpm(next);
-                      void applyRedraw(next, phaseMs);
+                      void applyRedraw(next, phaseMs, verticalShiftRows);
                     }}
                     className="min-w-0 flex-1"
                   />
@@ -274,7 +294,7 @@ export function CaptureConfirmModal({
                     onClick={() => {
                       const next = Math.min(5000, slantPpm + 2);
                       setSlantPpm(next);
-                      void applyRedraw(next, phaseMs);
+                      void applyRedraw(next, phaseMs, verticalShiftRows);
                     }}
                     className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
                   >
@@ -297,9 +317,9 @@ export function CaptureConfirmModal({
                     type="button"
                     aria-label={t.decoder.phaseLeftAria}
                     onClick={() => {
-                      const next = Number(Math.max(-250, phaseMs - 0.1).toFixed(1));
+                      const next = Number(Math.max(-phaseLimitMs, phaseMs - 0.1).toFixed(1));
                       setPhaseMs(next);
-                      void applyRedraw(slantPpm, next);
+                      void applyRedraw(slantPpm, next, verticalShiftRows);
                     }}
                     className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
                   >
@@ -308,14 +328,14 @@ export function CaptureConfirmModal({
                   <input
                     id="rescue-phase"
                     type="range"
-                    min={-250}
-                    max={250}
+                    min={-phaseLimitMs}
+                    max={phaseLimitMs}
                     step={0.1}
                     value={phaseMs}
                     onChange={(e) => {
                       const next = Number(e.target.value);
                       setPhaseMs(next);
-                      void applyRedraw(slantPpm, next);
+                      void applyRedraw(slantPpm, next, verticalShiftRows);
                     }}
                     className="min-w-0 flex-1"
                   />
@@ -323,15 +343,68 @@ export function CaptureConfirmModal({
                     type="button"
                     aria-label={t.decoder.phaseRightAria}
                     onClick={() => {
-                      const next = Number(Math.min(250, phaseMs + 0.1).toFixed(1));
+                      const next = Number(Math.min(phaseLimitMs, phaseMs + 0.1).toFixed(1));
                       setPhaseMs(next);
-                      void applyRedraw(slantPpm, next);
+                      void applyRedraw(slantPpm, next, verticalShiftRows);
                     }}
                     className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
                   >
                     <ChevronRight size={16} strokeWidth={1.5} />
                   </button>
                 </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex justify-between text-xs tabular-nums">
+                <label htmlFor="rescue-vertical-roll" className="text-[var(--ink-secondary)]">
+                  {t.modal.verticalRollLabel}
+                </label>
+                <span className="text-[var(--ink-primary)]">
+                  {verticalShiftRows > 0 ? `+${verticalShiftRows}` : verticalShiftRows}{' '}
+                  {t.decoder.verticalRollUnit}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-label={t.decoder.verticalRollDownAria}
+                  onClick={() => {
+                    const next = wrapVerticalRoll(verticalShiftRows - 1, item.image.height);
+                    setVerticalShiftRows(next);
+                    void applyRedraw(slantPpm, phaseMs, next);
+                  }}
+                  className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
+                >
+                  <ChevronDown size={16} strokeWidth={1.5} />
+                </button>
+                <input
+                  id="rescue-vertical-roll"
+                  aria-label={t.decoder.verticalRollSliderAria}
+                  type="range"
+                  min={-verticalRollHalf}
+                  max={verticalRollHalf}
+                  step={1}
+                  value={verticalShiftRows}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setVerticalShiftRows(next);
+                    void applyRedraw(slantPpm, phaseMs, next);
+                  }}
+                  className="min-w-0 flex-1"
+                />
+                <button
+                  type="button"
+                  aria-label={t.decoder.verticalRollUpAria}
+                  onClick={() => {
+                    const next = wrapVerticalRoll(verticalShiftRows + 1, item.image.height);
+                    setVerticalShiftRows(next);
+                    void applyRedraw(slantPpm, phaseMs, next);
+                  }}
+                  className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
+                >
+                  <ChevronUp size={16} strokeWidth={1.5} />
+                </button>
               </div>
             </div>
 

@@ -62,13 +62,14 @@ interface SyncMatchResult {
   readonly postVid: number;
   readonly meanSyncFreq: number;
   readonly postMeanFreq: number;
+  readonly usedComb?: boolean;
 }
 
 /**
  * Matched-filter horizontal sync pulse detector with sub-sample parabolic peak refinement.
  * Searches for a `syncSamples`-wide 1200 Hz pulse ending at `t` inside `[searchStart, searchEnd]`,
  * followed by a rising edge into porch/video (>= 1350 Hz), while rejecting broadband FM noise
- * via an in-band frequency consistency check.
+ * and 1500 Hz dark image pixels via frequency-offset and contrast checks.
  */
 function findSyncPulseInWindow(
   freqs: Float32Array,
@@ -81,6 +82,7 @@ function findSyncPulseInWindow(
   minSyncScore = 0.45,
   minInBandRatio = 0.55,
   minPostVid = 0.15,
+  maxFreqDevHz = 115,
 ): SyncMatchResult {
   const syncTarget = FREQ_SYNC + freqOffsetHz;
   const edgeThreshold = 1350 + freqOffsetHz;
@@ -115,7 +117,7 @@ function findSyncPulseInWindow(
     prefSync[i + 1] = prefSync[i] + syncAffinity(f, syncTarget);
     prefVid[i + 1] = prefVid[i] + videoAffinity(f, edgeThreshold);
     prefFreq[i + 1] = prefFreq[i] + f;
-    prefInBand[i + 1] = prefInBand[i] + (Math.abs(f - syncTarget) <= 165 ? 1 : 0);
+    prefInBand[i + 1] = prefInBand[i] + (Math.abs(f - syncTarget) <= 150 ? 1 : 0);
   }
 
   const invW = 1 / w;
@@ -171,8 +173,8 @@ function findSyncPulseInWindow(
     bestSyncAvg >= minSyncScore &&
     bestInBandRatio >= minInBandRatio &&
     bestPostVid >= minPostVid &&
-    bestPostMean >= 1330 + freqOffsetHz &&
-    Math.abs(bestSyncMean - syncTarget) <= 150;
+    bestPostMean >= Math.max(1330 + freqOffsetHz, bestSyncMean + 125) &&
+    Math.abs(bestSyncMean - syncTarget) <= maxFreqDevHz;
 
   return {
     found,
@@ -182,6 +184,175 @@ function findSyncPulseInWindow(
     postVid: bestPostVid,
     meanSyncFreq: bestSyncMean,
     postMeanFreq: bestPostMean,
+    usedComb: false,
+  };
+}
+
+const COMB_LINE_WEIGHTS = [0.46, 0.26, 0.17, 0.11] as const;
+
+/**
+ * Multi-line coherent comb-filtered sync detector for weak acoustic signals.
+ * When single-line SNR is strong, returns the immediate single-line lock for crisp
+ * glitch tracking; when single-line SNR is weak, folds up to 4 preceding scanlines
+ * (`t - k * estLineSamples`) to boost sync pulse SNR by ~5 dB without phase wander.
+ */
+function findCombSyncPulseInWindow(
+  freqs: Float32Array,
+  validLength: number,
+  expectedSyncEnd: number,
+  winHalf: number,
+  estLineSamples: number,
+  maxHistoryLines: number,
+  syncSamples: number,
+  edgeSamples: number,
+  freqOffsetHz: number,
+): SyncMatchResult {
+  const single = findSyncPulseInWindow(
+    freqs,
+    validLength,
+    expectedSyncEnd - winHalf,
+    expectedSyncEnd + winHalf,
+    syncSamples,
+    edgeSamples,
+    freqOffsetHz,
+    0.48,
+    0.55,
+    0.15,
+    115,
+  );
+
+  // Fast path: strong clean single-line sync lock
+  if (single.found && single.syncScore >= 0.64 && single.inBandRatio >= 0.64) {
+    return single;
+  }
+
+  const maxK = Math.min(3, Math.max(0, maxHistoryLines));
+  if (maxK === 0) {
+    return single;
+  }
+
+  const syncTarget = FREQ_SYNC + freqOffsetHz;
+  const edgeThreshold = 1350 + freqOffsetHz;
+  const w = Math.max(4, Math.round(syncSamples));
+  const e = Math.max(3, Math.round(edgeSamples));
+  const lo = Math.max(w + e, Math.floor(expectedSyncEnd - winHalf));
+  const hi = Math.min(validLength - e - 1, Math.ceil(expectedSyncEnd + winHalf));
+  if (hi <= lo) return single;
+
+  const numOffsets = hi - lo + 1;
+  const combCombined = new Float64Array(numOffsets);
+  const combSyncAvg = new Float64Array(numOffsets);
+  const combInBand = new Float64Array(numOffsets);
+  const combPostVid = new Float64Array(numOffsets);
+  const combSyncMean = new Float64Array(numOffsets);
+  const combPostMean = new Float64Array(numOffsets);
+  let totalWeight = 0;
+  let foldedLines = 0;
+
+  const invW = 1 / w;
+  const invE = 1 / e;
+
+  for (let k = 0; k <= maxK; k++) {
+    const shift = Math.round(k * estLineSamples);
+    const kLo = lo - shift;
+    const kHi = hi - shift;
+    if (kLo < w + e || kHi >= validLength - e) break;
+
+    const weight = COMB_LINE_WEIGHTS[k];
+    totalWeight += weight;
+    foldedLines++;
+
+    const bufStart = kLo - w - e;
+    const bufEnd = kHi + e + 1;
+    const span = bufEnd - bufStart;
+    const prefSync = new Float64Array(span + 1);
+    const prefVid = new Float64Array(span + 1);
+    const prefFreq = new Float64Array(span + 1);
+    const prefInBand = new Int32Array(span + 1);
+
+    for (let i = 0; i < span; i++) {
+      const f = freqs[bufStart + i];
+      prefSync[i + 1] = prefSync[i] + syncAffinity(f, syncTarget);
+      prefVid[i + 1] = prefVid[i] + videoAffinity(f, edgeThreshold);
+      prefFreq[i + 1] = prefFreq[i] + f;
+      prefInBand[i + 1] = prefInBand[i] + (Math.abs(f - syncTarget) <= 150 ? 1 : 0);
+    }
+
+    for (let m = 0; m < numOffsets; m++) {
+      const idx = kLo + m - bufStart;
+      const sAvg = (prefSync[idx] - prefSync[idx - w]) * invW;
+      const pVid = (prefVid[idx + e] - prefVid[idx]) * invE;
+      const prVid = (prefVid[idx - w] - prefVid[idx - w - e]) * invE;
+      const inB = (prefInBand[idx] - prefInBand[idx - w]) * invW;
+      const sMean = (prefFreq[idx] - prefFreq[idx - w]) * invW;
+      const pMean = (prefFreq[idx + e] - prefFreq[idx]) * invE;
+
+      combSyncAvg[m] += weight * sAvg;
+      combInBand[m] += weight * inB;
+      combPostVid[m] += weight * pVid;
+      combSyncMean[m] += weight * sMean;
+      combPostMean[m] += weight * pMean;
+      combCombined[m] += weight * (sAvg + 0.4 * pVid + 0.15 * prVid + 0.25 * inB);
+    }
+  }
+
+  if (foldedLines < 2 || totalWeight <= 0) {
+    return single;
+  }
+
+  const invWeight = 1 / totalWeight;
+  let bestM = 0;
+  let bestComb = -Infinity;
+  for (let m = 0; m < numOffsets; m++) {
+    combCombined[m] *= invWeight;
+    if (combCombined[m] > bestComb) {
+      bestComb = combCombined[m];
+      bestM = m;
+    }
+  }
+
+  let refinedPos = lo + bestM;
+  if (bestM > 0 && bestM < numOffsets - 1) {
+    const yL = combCombined[bestM - 1];
+    const yC = combCombined[bestM];
+    const yR = combCombined[bestM + 1];
+    const denom = 2 * (yL - 2 * yC + yR);
+    if (Math.abs(denom) > 1e-6) {
+      const delta = (yL - yR) / denom;
+      if (delta > -1 && delta < 1) {
+        refinedPos += delta;
+      }
+    }
+  }
+
+  const normSyncAvg = combSyncAvg[bestM] * invWeight;
+  const normInBand = combInBand[bestM] * invWeight;
+  const normPostVid = combPostVid[bestM] * invWeight;
+  const normSyncMean = combSyncMean[bestM] * invWeight;
+  const normPostMean = combPostMean[bestM] * invWeight;
+
+  // Folded noise floor is ~5 dB lower, allowing reliable detection of faint true sync pulses
+  // while still strictly enforcing 1200 Hz center frequency and post-sync rising contrast.
+  const combFound =
+    normSyncAvg >= 0.28 &&
+    normInBand >= 0.42 &&
+    normPostVid >= 0.1 &&
+    normPostMean >= Math.max(1320 + freqOffsetHz, normSyncMean + 115) &&
+    Math.abs(normSyncMean - syncTarget) <= 115;
+
+  if (!combFound) {
+    return single;
+  }
+
+  return {
+    found: true,
+    position: refinedPos,
+    syncScore: normSyncAvg,
+    inBandRatio: normInBand,
+    postVid: normPostVid,
+    meanSyncFreq: normSyncMean,
+    postMeanFreq: normPostMean,
+    usedComb: !single.found,
   };
 }
 
@@ -193,10 +364,12 @@ class ScanlineRenderer {
   private scratch = new Float32Array(16384);
   private robotEvenY = new Float32Array(512);
   private robotEvenCr = new Float32Array(512);
-  private lastRobotEven = false;
+  private robotParityFlip = 0;
+  private robotParityMismatchStreak = 0;
 
   reset(): void {
-    this.lastRobotEven = false;
+    this.robotParityFlip = 0;
+    this.robotParityMismatchStreak = 0;
   }
 
   private ensureScratch(len: number): Float32Array {
@@ -448,27 +621,36 @@ class ScanlineRenderer {
       const cStart = sepStart + (mode.separatorMs + mode.separatorPorchMs) * spms;
       const cLen = mode.chromaMs * spms;
 
-      // Classify even (1500 Hz sep -> Cr) vs odd (2300 Hz sep -> Cb)
+      // Classify even (1500 Hz sep -> Cr) vs odd (2300 Hz sep -> Cb) with multi-line hysteresis
+      // so weak-signal FM noise spikes on a 4.5ms separator never swap Cr/Cb into pink/green streaks.
       let sepSum = 0;
       let sepCnt = 0;
-      const s0 = Math.max(0, Math.round(sepStart + sepLen * 0.2));
-      const s1 = Math.min(validLen, Math.round(sepStart + sepLen * 0.8));
+      const s0 = Math.max(0, Math.round(sepStart + sepLen * 0.15));
+      const s1 = Math.min(validLen, Math.round(sepStart + sepLen * 0.85));
       for (let i = s0; i < s1; i++) {
         sepSum += freqs[i] - freqOffsetHz;
         sepCnt++;
       }
       const sepMean = sepCnt > 0 ? sepSum / sepCnt : FREQ_LEADER;
-      let isEven: boolean;
-      if (sepMean < 1700) {
-        isEven = true;
-      } else if (sepMean > 2100) {
-        isEven = false;
+
+      if (frameIdx === 0) {
+        this.robotParityFlip = sepMean > 2160 ? 1 : 0;
+        this.robotParityMismatchStreak = 0;
       } else {
-        isEven = !this.lastRobotEven;
+        const expectedEven = ((frameIdx + this.robotParityFlip) & 1) === 0;
+        const clearlyInverted =
+          (expectedEven && sepMean > 2140) || (!expectedEven && sepMean < 1660);
+        if (clearlyInverted) {
+          this.robotParityMismatchStreak++;
+          if (this.robotParityMismatchStreak >= 4) {
+            this.robotParityFlip ^= 1;
+            this.robotParityMismatchStreak = 0;
+          }
+        } else {
+          this.robotParityMismatchStreak = Math.max(0, this.robotParityMismatchStreak - 1);
+        }
       }
-      // On frame 0, honor even parity unless separator unambiguously proves odd
-      if (frameIdx === 0 && sepMean < 2050) isEven = true;
-      this.lastRobotEven = isEven;
+      const isEven = ((frameIdx + this.robotParityFlip) & 1) === 0;
 
       const yVals = this.sampleChannelValues(freqs, validLen, yStart, yLen, width, freqOffsetHz);
       const cVals = this.sampleChannelValues(freqs, validLen, cStart, cLen, width, freqOffsetHz);
@@ -697,14 +879,18 @@ function estimateSegmentedSlopeDetailed(
   );
 
   // Collect intra-segment pairwise slopes only (never cross a phase jump / re-lock!)
+  // Enforce longer minimum baseline span `minDx` when segments are long so weak-signal
+  // 1-2ms sync jitter across adjacent lines cannot inject huge +-600ppm slant noise.
   const slopes: number[] = [];
   for (const seg of segments) {
     if (seg.length < 3) continue;
-    const step = seg.length > 40 ? Math.ceil(seg.length / 32) : seg.length > 20 ? 2 : 1;
+    const segSpan = seg[seg.length - 1][0] - seg[0][0];
+    const minDx = segSpan >= 24 ? 10 : segSpan >= 12 ? 5 : 2;
+    const step = seg.length > 48 ? Math.ceil(seg.length / 36) : seg.length > 24 ? 2 : 1;
     for (let i = 0; i < seg.length; i += step) {
       for (let j = i + 1; j < seg.length; j += step) {
         const dx = seg[j][0] - seg[i][0];
-        if (dx >= 2) {
+        if (dx >= minDx) {
           const s = (seg[j][1] - seg[i][1]) / dx;
           if (Math.abs(s - centerSlope) <= maxAbsSlopeDev) {
             slopes.push(s);
@@ -856,6 +1042,12 @@ export class SstvDecoder {
   private freeRunBuf: Float32Array;
   private freeRunBufLen = 0;
   private readonly freeRunBufCapacity: number;
+  private freeRunBufAbsStart = 0;
+  private freeRunHistory = new Float32Array(0);
+  private freeRunHistoryTotal = 0;
+  private freeRunLineAbsSyncs = new Float64Array(0);
+  private freeRunLineOrders = new Int32Array(0);
+  private freeRunDecodedCount = 0;
   private freeRunFrameIdx = 0;
   private freeRunNextSync = 0;
   private freeRunCurrentLine = 0;
@@ -877,7 +1069,8 @@ export class SstvDecoder {
   private lockedSyncs: Array<[number, number]> = [];
   private lineSyncEnds: number[] = [];
   private consecutiveMisses = 0;
-  private reacquireCandidate: { frameIdx: number; position: number } | null = null;
+  private framesSinceWideSnap = 0;
+  private reacquireCandidate: { frameIdx: number; position: number; hits: number } | null = null;
   private manualSearchCursor = 0;
   private lastCompletedFrame: DecodedFrame | null = null;
 
@@ -938,10 +1131,23 @@ export class SstvDecoder {
       height: mode.height,
       data: new Uint8ClampedArray(mode.width * mode.height * 4),
     };
+    const spms = this.internalSampleRate / 1000;
+    const totalFrames = getFrameCount(mode);
+    const historyCap = Math.ceil((totalFrames + 6) * mode.frameMs * spms) + 2048;
+    if (this.freeRunHistory.length !== historyCap) {
+      this.freeRunHistory = new Float32Array(historyCap);
+    }
+    this.freeRunHistoryTotal = 0;
+    this.freeRunLineAbsSyncs = new Float64Array(totalFrames);
+    this.freeRunLineAbsSyncs.fill(Number.NaN);
+    this.freeRunLineOrders = new Int32Array(totalFrames);
+    this.freeRunLineOrders.fill(-1);
+    this.freeRunDecodedCount = 0;
+
     this.freeRunBufLen = 0;
+    this.freeRunBufAbsStart = 0;
     this.freeRunFrameIdx = 0;
     this.freeRunCurrentLine = 0;
-    const spms = this.internalSampleRate / 1000;
     const preSamples = mode.isScottie
       ? (2 * (mode.channelMs + mode.separatorMs) + mode.syncMs) * spms
       : (mode.syncMs + 2) * spms;
@@ -1023,6 +1229,7 @@ export class SstvDecoder {
     this.lockedSyncs = [];
     this.lineSyncEnds = [];
     this.consecutiveMisses = 0;
+    this.framesSinceWideSnap = 0;
     this.reacquireCandidate = null;
     this.manualSearchCursor = 0;
     this.lastCompletedFrame = null;
@@ -1054,6 +1261,7 @@ export class SstvDecoder {
     this.lockedSyncs = [];
     this.lineSyncEnds = [];
     this.consecutiveMisses = 0;
+    this.framesSinceWideSnap = 0;
     this.reacquireCandidate = null;
     this.image = {
       width: mode.width,
@@ -1071,13 +1279,114 @@ export class SstvDecoder {
   }
 
   /**
-   * Stops an active reception early and captures whatever has been decoded so far.
+   * Captures the current reception early (when receiving) OR snapshots the live Free-run
+   * rolling raw frequency buffer (when VIS was missed) so full lossless Slant & Phase
+   * correction works on Manual Captures too.
    */
   stopAndCapture(): DecodedFrame | null {
-    if (this.state !== 'receiving' || !this.mode || !this.image) {
-      return this.lastCompletedFrame;
+    if (this.state === 'receiving' && this.mode && this.image) {
+      return this.finalizeFrame();
     }
-    return this.finalizeFrame();
+    if (
+      this.state === 'freerun' &&
+      this.freeRunMode &&
+      this.freeRunImage &&
+      this.freeRunDecodedCount > 0
+    ) {
+      return this.captureFreeRunFrame();
+    }
+    return this.lastCompletedFrame;
+  }
+
+  private captureFreeRunFrame(): DecodedFrame {
+    const mode = this.freeRunMode!;
+    const img = this.freeRunImage!;
+    const totalFrames = getFrameCount(mode);
+    const spms = this.internalSampleRate / 1000;
+    const nominalLineSamples = mode.frameMs * spms;
+
+    let minAbs = Infinity;
+    let maxAbs = -Infinity;
+    let minOrder = Infinity;
+    let lastValidFrame = -1;
+    let lastValidAbs = 0;
+    for (let f = 0; f < totalFrames; f++) {
+      const abs = this.freeRunLineAbsSyncs[f];
+      const ord = this.freeRunLineOrders[f];
+      if (!Number.isNaN(abs) && ord >= 0) {
+        if (abs < minAbs) minAbs = abs;
+        if (abs > maxAbs) maxAbs = abs;
+        if (ord < minOrder) minOrder = ord;
+        if (f > lastValidFrame) {
+          lastValidFrame = f;
+          lastValidAbs = abs;
+        }
+      }
+    }
+
+    const histCap = this.freeRunHistory.length;
+    const histTotal = this.freeRunHistoryTotal;
+    const earliestAvailable = Math.max(0, histTotal - histCap);
+
+    // Reserve > 1 full scanline of pre/post raw frequency margin so Horizontal Phase can sweep
+    // a full +-55% of a scanline (even across long modes) without hitting buffer edges.
+    const marginSamples = Math.ceil(Math.max(nominalLineSamples * 1.25, 300 * spms));
+    const extractStart = Math.max(earliestAvailable, Math.floor(minAbs - marginSamples));
+    const extractEnd = Math.min(histTotal, Math.ceil(maxAbs + marginSamples));
+    const extractLen = Math.max(0, extractEnd - extractStart);
+
+    const rawFrequencies = new Float32Array(extractLen);
+    if (extractLen > 0 && histCap > 0) {
+      const startSlot = extractStart % histCap;
+      const firstPart = Math.min(extractLen, histCap - startSlot);
+      rawFrequencies.set(this.freeRunHistory.subarray(startSlot, startSlot + firstPart), 0);
+      if (firstPart < extractLen) {
+        rawFrequencies.set(this.freeRunHistory.subarray(0, extractLen - firstPart), firstPart);
+      }
+    }
+
+    const lineSyncEnds = new Array<number>(totalFrames);
+    const lineChronOrder = new Array<number>(totalFrames);
+    for (let f = 0; f < totalFrames; f++) {
+      const abs = this.freeRunLineAbsSyncs[f];
+      const ord = this.freeRunLineOrders[f];
+      if (!Number.isNaN(abs) && ord >= 0) {
+        lineSyncEnds[f] = abs - extractStart;
+        lineChronOrder[f] = ord - minOrder;
+      } else if (f > 0 && lastValidFrame >= 0) {
+        lineSyncEnds[f] = lastValidAbs - extractStart + (f - lastValidFrame) * nominalLineSamples;
+        lineChronOrder[f] = f;
+      } else {
+        lineSyncEnds[f] = Math.max(0, minAbs - extractStart);
+        lineChronOrder[f] = f;
+      }
+    }
+
+    const frame: DecodedFrame = {
+      mode,
+      image: {
+        width: img.width,
+        height: img.height,
+        data: new Uint8ClampedArray(img.data),
+      },
+      visDetected: false,
+      visParityOk: null,
+      slantPpm: 0,
+      phaseMs: 0,
+      frequencyOffsetHz: 0,
+      syncQuality: 0,
+      decodedLines: Math.min(mode.height, this.freeRunDecodedCount * mode.linesPerFrame),
+      rawFrequencies,
+      internalSampleRate: this.internalSampleRate,
+      anchorSample: lineSyncEnds[0],
+      lockedSyncs: [],
+      lineSyncEnds,
+      lineChronOrder,
+    };
+
+    this.lastCompletedFrame = frame;
+    this.callbacks.onFrameComplete?.(frame);
+    return frame;
   }
 
   /**
@@ -1103,6 +1412,7 @@ export class SstvDecoder {
     this.lockedSyncs = [];
     this.lineSyncEnds = [];
     this.consecutiveMisses = 0;
+    this.framesSinceWideSnap = 0;
     this.reacquireCandidate = null;
     this.manualSearchCursor = 0;
     this.visDetected = false;
@@ -1184,6 +1494,28 @@ export class SstvDecoder {
     const img = this.freeRunImage;
     if (!mode || !img) return;
 
+    // Mirror chunk into full-frame circular history ring for lossless Manual Capture rescue
+    const histCap = this.freeRunHistory.length;
+    if (histCap > 0 && chunk.length > 0) {
+      if (chunk.length >= histCap) {
+        const tail = chunk.subarray(chunk.length - histCap);
+        const startSlot = (this.freeRunHistoryTotal + chunk.length - histCap) % histCap;
+        const firstPart = Math.min(histCap, histCap - startSlot);
+        this.freeRunHistory.set(tail.subarray(0, firstPart), startSlot);
+        if (firstPart < histCap) {
+          this.freeRunHistory.set(tail.subarray(firstPart), 0);
+        }
+      } else {
+        const writePos = this.freeRunHistoryTotal % histCap;
+        const firstPart = Math.min(chunk.length, histCap - writePos);
+        this.freeRunHistory.set(chunk.subarray(0, firstPart), writePos);
+        if (firstPart < chunk.length) {
+          this.freeRunHistory.set(chunk.subarray(firstPart), 0);
+        }
+      }
+      this.freeRunHistoryTotal += chunk.length;
+    }
+
     // Append to rolling freeRunBuf
     const needed = this.freeRunBufLen + chunk.length;
     if (needed > this.freeRunBufCapacity) {
@@ -1192,6 +1524,7 @@ export class SstvDecoder {
         this.freeRunBuf.copyWithin(0, drop, this.freeRunBufLen);
         this.freeRunBufLen -= drop;
         this.freeRunNextSync -= drop;
+        this.freeRunBufAbsStart += drop;
       }
     }
     this.freeRunBuf.set(chunk, this.freeRunBufLen);
@@ -1212,6 +1545,11 @@ export class SstvDecoder {
 
     const totalFrames = getFrameCount(mode);
     while (this.freeRunBufLen >= this.freeRunNextSync + postNeeded) {
+      const frameIdx = this.freeRunFrameIdx;
+      const absSync = this.freeRunBufAbsStart + this.freeRunNextSync;
+      this.freeRunLineAbsSyncs[frameIdx] = absSync;
+      this.freeRunLineOrders[frameIdx] = this.freeRunDecodedCount++;
+
       const lastRow = this.freeRunRenderer.decodeFrame(
         mode,
         this.freeRunBuf,
@@ -1220,14 +1558,14 @@ export class SstvDecoder {
         this.freeRunNextSync,
         1.0,
         0,
-        this.freeRunFrameIdx,
+        frameIdx,
         img,
       );
       this.freeRunCurrentLine = Math.min(mode.height, lastRow + 1);
       this.callbacks.onScanLine?.(lastRow, mode.height, img);
 
       // Wrap smoothly back to row 0 at bottom of canvas (never triggers capture/confirm)
-      this.freeRunFrameIdx = (this.freeRunFrameIdx + 1) % totalFrames;
+      this.freeRunFrameIdx = (frameIdx + 1) % totalFrames;
       this.freeRunNextSync += frameSamples;
     }
   }
@@ -1446,6 +1784,7 @@ export class SstvDecoder {
     this.lockedSyncs = [];
     this.lineSyncEnds = [];
     this.consecutiveMisses = 0;
+    this.framesSinceWideSnap = 0;
     this.reacquireCandidate = null;
     this.image = {
       width: mode.width,
@@ -1558,137 +1897,192 @@ export class SstvDecoder {
       const shouldSearchSync = this.currentFrameIdx > 0 || (mode.isScottie && this.visDetected);
 
       if (shouldSearchSync) {
-        const match = findSyncPulseInWindow(
+        const match = findCombSyncPulseInWindow(
           this.frameFreqs,
           this.frameFreqLen,
-          this.expectedSyncEnd - winHalf,
-          this.expectedSyncEnd + winHalf,
+          this.expectedSyncEnd,
+          winHalf,
+          this.estLineSamples,
+          Math.min(this.currentFrameIdx, this.framesSinceWideSnap),
           syncSamples,
           edgeSamples,
           this.frequencyOffsetHz,
-          0.48,
-          0.55,
-          0.15,
         );
 
         this.processedFrames++;
         const rawErr = match.position - this.expectedSyncEnd;
         const suspiciousNoiseHit =
-          match.found && Math.abs(rawErr) > 3.5 * spms && match.syncScore < 0.72;
+          match.found &&
+          (match.usedComb
+            ? Math.abs(rawErr) > 3.0 * spms && match.syncScore < 0.42
+            : Math.abs(rawErr) > 3.5 * spms && match.syncScore < 0.72);
 
         if (match.found && !suspiciousNoiseHit) {
           this.syncState = 'locked';
           this.lockedFrames++;
           this.consecutiveMisses = 0;
           this.reacquireCandidate = null;
+          this.framesSinceWideSnap++;
 
-          const highConf = match.syncScore >= 0.65 && match.inBandRatio >= 0.65;
-          const gain = highConf ? 0.8 : 0.38;
-          const maxSlew = highConf
+          const strongSingle =
+            !match.usedComb && match.syncScore >= 0.65 && match.inBandRatio >= 0.65;
+          const gain = strongSingle ? 0.78 : match.usedComb ? 0.2 : 0.34;
+          const maxSlew = strongSingle
             ? Math.min(winHalf, 5.5 * spms)
-            : Math.min(winHalf, 2.5 * spms);
+            : match.usedComb
+              ? Math.min(winHalf, 1.1 * spms)
+              : Math.min(winHalf, 2.2 * spms);
           const step = Math.max(-maxSlew, Math.min(maxSlew, gain * rawErr));
           actualSyncEnd = this.expectedSyncEnd + step;
 
-          // Only feed clean, confident locks into slope regression and frequency offset tracking
-          if (match.syncScore >= 0.58 && match.inBandRatio >= 0.62 && Math.abs(rawErr) <= 6.0 * spms) {
+          // Only feed clean, single-line high-confidence locks into global slope regression
+          // and require a solid >=10-point, >=16-line baseline before gently updating slant.
+          if (
+            !match.usedComb &&
+            match.syncScore >= 0.6 &&
+            match.inBandRatio >= 0.62 &&
+            Math.abs(rawErr) <= 5.0 * spms
+          ) {
             this.lockedSyncs.push([this.currentFrameIdx, match.position]);
 
-            const newSlope = estimateSlopeRegression(
-              this.lockedSyncs,
-              this.nominalLineSamples,
-              this.estLineSamples,
-              spms,
-              { global: false, maxPpm: MAX_REALTIME_SLANT_PPM },
-            );
-            if (newSlope !== null) {
-              this.estLineSamples = newSlope;
-              this.slantPpm =
-                ((this.estLineSamples - this.nominalLineSamples) / this.nominalLineSamples) * 1e6;
+            const spanFrames =
+              this.lockedSyncs.length >= 2
+                ? this.lockedSyncs[this.lockedSyncs.length - 1][0] - this.lockedSyncs[0][0]
+                : 0;
+            if (this.lockedSyncs.length >= 10 && spanFrames >= 16) {
+              const newSlope = estimateSlopeRegression(
+                this.lockedSyncs,
+                this.nominalLineSamples,
+                this.estLineSamples,
+                spms,
+                { global: true, maxPpm: MAX_REALTIME_SLANT_PPM },
+              );
+              if (newSlope !== null) {
+                this.estLineSamples = this.estLineSamples * 0.55 + newSlope * 0.45;
+                this.slantPpm =
+                  ((this.estLineSamples - this.nominalLineSamples) / this.nominalLineSamples) * 1e6;
+              }
             }
           }
 
-          if (highConf && Math.abs(rawErr) <= 3.0 * spms) {
+          if (strongSingle && Math.abs(rawErr) <= 3.0 * spms) {
             const measuredOff = match.meanSyncFreq - FREQ_SYNC;
             if (Math.abs(measuredOff) <= 120) {
               this.frequencyOffsetHz = this.frequencyOffsetHz * 0.94 + measuredOff * 0.06;
             }
           }
         } else {
-          // Flywheel coasting through interference / fadeout: preserve estLineSamples untouched!
+          // Flywheel coasting through weak signal / interference: preserve estLineSamples untouched!
           this.syncState = 'flywheel';
           actualSyncEnd = this.expectedSyncEnd;
           this.consecutiveMisses++;
+          this.framesSinceWideSnap++;
 
-          // After >= 2 consecutive misses, run full-line wide-window search and require
-          // 2 consecutive line-spaced high-confidence sync pulses before snapping phase.
-          if (this.consecutiveMisses >= 2) {
-            const wideLo = this.expectedSyncEnd - 0.52 * this.estLineSamples;
-            const wideHi = Math.min(
-              this.frameFreqLen - edgeSamples - 2,
-              this.expectedSyncEnd + 0.52 * this.estLineSamples,
-            );
-            const wideMatch = findSyncPulseInWindow(
+          // Only run full-line wide re-acquisition after prolonged complete loss of sync (>= 6 lines),
+          // VETO any wide jump if faint sync energy still exists at the current flywheel trajectory,
+          // enforce strict true-1200Hz signature (<= 80 Hz dev, rejecting 1500 Hz dark image edges!),
+          // and require 3 consistent line-spaced hits before snapping phase.
+          if (this.consecutiveMisses >= 6) {
+            const localProbe = findSyncPulseInWindow(
               this.frameFreqs,
               this.frameFreqLen,
-              wideLo,
-              wideHi,
+              this.expectedSyncEnd - 4 * spms,
+              this.expectedSyncEnd + 4 * spms,
               syncSamples,
               edgeSamples,
               this.frequencyOffsetHz,
-              0.62,
-              0.68,
-              0.25,
+              -1,
+              0,
+              -1,
+              200,
             );
+            const faintSyncStillAtCurrentPhase = localProbe.syncScore > 0.16;
 
-            if (wideMatch.found) {
-              const prevCand = this.reacquireCandidate;
-              if (prevCand !== null) {
-                const df = this.currentFrameIdx - prevCand.frameIdx;
-                if (df >= 1 && df <= 2) {
-                  const expectedDelta = df * this.estLineSamples;
-                  const spacingErr = Math.abs(
-                    wideMatch.position - prevCand.position - expectedDelta,
-                  );
-                  const tol = Math.max(2.5 * spms, 0.015 * this.estLineSamples);
-                  if (spacingErr <= tol) {
-                    // 2-line confirmed real sync pulse: snap phase cleanly back to true sync!
-                    actualSyncEnd = wideMatch.position;
-                    this.syncState = 'locked';
-                    this.lockedFrames++;
-                    this.consecutiveMisses = 0;
-                    this.reacquireCandidate = null;
-                    this.lockedSyncs.push([prevCand.frameIdx, prevCand.position]);
-                    this.lockedSyncs.push([this.currentFrameIdx, wideMatch.position]);
+            if (faintSyncStillAtCurrentPhase) {
+              this.reacquireCandidate = null;
+            } else {
+              const wideLo = this.expectedSyncEnd - 0.52 * this.estLineSamples;
+              const wideHi = Math.min(
+                this.frameFreqLen - edgeSamples - 2,
+                this.expectedSyncEnd + 0.52 * this.estLineSamples,
+              );
+              const wideMatch = findSyncPulseInWindow(
+                this.frameFreqs,
+                this.frameFreqLen,
+                wideLo,
+                wideHi,
+                syncSamples,
+                edgeSamples,
+                this.frequencyOffsetHz,
+                0.64,
+                0.7,
+                0.25,
+                80,
+              );
+
+              if (wideMatch.found) {
+                const prevCand = this.reacquireCandidate;
+                if (prevCand !== null) {
+                  const df = this.currentFrameIdx - prevCand.frameIdx;
+                  if (df >= 1 && df <= 2) {
+                    const expectedDelta = df * this.estLineSamples;
+                    const spacingErr = Math.abs(
+                      wideMatch.position - prevCand.position - expectedDelta,
+                    );
+                    const tol = Math.max(2.2 * spms, 0.014 * this.estLineSamples);
+                    if (spacingErr <= tol) {
+                      const nextHits = prevCand.hits + 1;
+                      if (nextHits >= 3) {
+                        // 3-line confirmed true 1200 Hz sync pulse: snap cleanly!
+                        actualSyncEnd = wideMatch.position;
+                        this.syncState = 'locked';
+                        this.lockedFrames++;
+                        this.consecutiveMisses = 0;
+                        this.framesSinceWideSnap = 0;
+                        this.reacquireCandidate = null;
+                        this.lockedSyncs.push([prevCand.frameIdx, prevCand.position]);
+                        this.lockedSyncs.push([this.currentFrameIdx, wideMatch.position]);
+                      } else {
+                        this.reacquireCandidate = {
+                          frameIdx: this.currentFrameIdx,
+                          position: wideMatch.position,
+                          hits: nextHits,
+                        };
+                      }
+                    } else {
+                      this.reacquireCandidate = {
+                        frameIdx: this.currentFrameIdx,
+                        position: wideMatch.position,
+                        hits: 1,
+                      };
+                    }
                   } else {
                     this.reacquireCandidate = {
                       frameIdx: this.currentFrameIdx,
                       position: wideMatch.position,
+                      hits: 1,
                     };
                   }
                 } else {
                   this.reacquireCandidate = {
                     frameIdx: this.currentFrameIdx,
                     position: wideMatch.position,
+                    hits: 1,
                   };
                 }
-              } else {
-                this.reacquireCandidate = {
-                  frameIdx: this.currentFrameIdx,
-                  position: wideMatch.position,
-                };
+              } else if (
+                this.reacquireCandidate &&
+                this.currentFrameIdx - this.reacquireCandidate.frameIdx > 2
+              ) {
+                this.reacquireCandidate = null;
               }
-            } else if (
-              this.reacquireCandidate &&
-              this.currentFrameIdx - this.reacquireCandidate.frameIdx > 2
-            ) {
-              this.reacquireCandidate = null;
             }
           }
         }
       } else {
         this.processedFrames++;
         this.lockedFrames++;
+        this.framesSinceWideSnap = 1;
       }
 
       this.lineSyncEnds[this.currentFrameIdx] = actualSyncEnd;
@@ -1803,6 +2197,13 @@ function getBaseSyncEnd(
   return frame.anchorSample + f * nominalLineSamples * (1 + frame.slantPpm * 1e-6);
 }
 
+function getChronOrder(frame: DecodedFrame, f: number): number {
+  if (frame.lineChronOrder && f < frame.lineChronOrder.length) {
+    return frame.lineChronOrder[f];
+  }
+  return f;
+}
+
 /**
  * Evaluates objective horizontal sync pulse alignment energy across `frame.rawFrequencies`
  * for a candidate `(slantPpm, phaseMs)` in the unified `redrawDecodedFrame()` coordinate space.
@@ -1831,7 +2232,10 @@ function evaluateSyncAlignmentScore(
   let evaluated = 0;
 
   for (let f = 0; f < totalFrames; f += step) {
-    const syncEnd = Math.round(getBaseSyncEnd(frame, f, nominalLineSamples) + phaseSamples + f * deltaPerFrame);
+    const chronF = getChronOrder(frame, f);
+    const syncEnd = Math.round(
+      getBaseSyncEnd(frame, f, nominalLineSamples) + phaseSamples + chronF * deltaPerFrame,
+    );
     if (syncEnd - w < 0 || syncEnd + e >= rawFrequencies.length) continue;
 
     let syncSum = 0;
@@ -1839,7 +2243,7 @@ function evaluateSyncAlignmentScore(
     for (let i = syncEnd - w; i < syncEnd; i++) {
       const freq = rawFrequencies[i];
       syncSum += syncAffinity(freq, syncTarget);
-      if (Math.abs(freq - syncTarget) <= 165) inBand++;
+      if (Math.abs(freq - syncTarget) <= 150) inBand++;
     }
 
     let postSum = 0;
@@ -1855,10 +2259,40 @@ function evaluateSyncAlignmentScore(
 }
 
 /**
+ * Circularly shifts RGBA pixel rows vertically without introducing black borders:
+ * `dstRow[y] = srcRow[((y + verticalShiftRows) % height + height) % height]`.
+ * Applied as the final post-decode step so chronological Slant and Robot 36
+ * even/odd chroma decoding are completely unaffected.
+ */
+export function rollImageRowsCircular(
+  image: ImageBuffer,
+  verticalShiftRows: number,
+): ImageBuffer {
+  const { width, height, data } = image;
+  if (width <= 0 || height <= 1) {
+    return { width, height, data: new Uint8ClampedArray(data) };
+  }
+  const shift = ((Math.trunc(verticalShiftRows) % height) + height) % height;
+  if (shift === 0) {
+    return { width, height, data: new Uint8ClampedArray(data) };
+  }
+
+  const rowBytes = width * 4;
+  const splitByte = shift * rowBytes;
+  const tailRowsBytes = (height - shift) * rowBytes;
+  const rolled = new Uint8ClampedArray(data.length);
+  rolled.set(data.subarray(splitByte), 0);
+  rolled.set(data.subarray(0, splitByte), tailRowsBytes);
+
+  return { width, height, data: rolled };
+}
+
+/**
  * Lossless post-decode redraw from retained raw frequency buffer with custom
- * Slant (ppm) and Horizontal Phase (ms) adjustments.
- * Anchors to `frame.lineSyncEnds` when present so applying default/manual phase offsets
- * preserves live-synced per-line alignment across OS audio jitter or mid-frame dropouts.
+ * Slant (ppm), Horizontal Phase (ms), and optional Vertical Roll (circular row shift).
+ * Anchors to `frame.lineSyncEnds` and `frame.lineChronOrder` when present so applying
+ * default/manual phase & slant offsets preserves live-synced per-line alignment and
+ * straightens wrapped Free-run manual captures cleanly.
  */
 export function redrawDecodedFrame(
   frame: DecodedFrame,
@@ -1882,7 +2316,8 @@ export function redrawDecodedFrame(
 
   for (let f = 0; f < totalFrames; f++) {
     const baseSync = getBaseSyncEnd(frame, f, nominalLineSamples);
-    const syncEnd = baseSync + phaseSamples + f * deltaPerFrame;
+    const chronF = getChronOrder(frame, f);
+    const syncEnd = baseSync + phaseSamples + chronF * deltaPerFrame;
     renderer.decodeFrame(
       mode,
       rawFrequencies,
@@ -1896,6 +2331,16 @@ export function redrawDecodedFrame(
     );
   }
 
+  // Strictly apply circular vertical row roll LAST after full RGBA scanline decode
+  // so Robot 36 even/odd chroma pairing and chronological Slant remain untouched.
+  const vShift = adjustments.verticalShiftRows ?? 0;
+  if (vShift !== 0 && mode.height > 1) {
+    const normalizedShift = ((Math.trunc(vShift) % mode.height) + mode.height) % mode.height;
+    if (normalizedShift !== 0) {
+      return rollImageRowsCircular(out, normalizedShift);
+    }
+  }
+
   return out;
 }
 
@@ -1906,8 +2351,8 @@ export function redrawDecodedFrame(
  * Guardrails:
  * - Uses full-frame discontinuity-aware segmented regression (never trailing-48-line only).
  * - Refuses to extrapolate extreme slant/phase when sync coverage or inlier consensus is low.
- * - Clamps slant/phase within safe bounds and verifies objective sync alignment energy
- *   so Auto Slant can never degrade an already well-aligned frame.
+ * - Clamps slant/phase within safe bounds (or full +-52% line width for unsynced Free-run captures)
+ *   and verifies objective sync alignment energy so Auto Slant can never degrade an aligned frame.
  */
 export function estimateAutoSlant(
   frame: DecodedFrame,
@@ -1922,37 +2367,55 @@ export function estimateAutoSlant(
     return safeFallback;
   }
 
+  const isUnsyncedFreeRun = !frame.visDetected && frame.syncQuality === 0;
   const minRequiredPoints = Math.max(12, Math.floor(totalFrames * 0.25));
   let points: ReadonlyArray<readonly [number, number]> = frame.lockedSyncs;
 
-  // If live decode had low sync count, perform a disciplined offline sync pass across rawFrequencies
+  // If live decode had low/no sync count (e.g. unsynced Free-run Manual Capture),
+  // perform a disciplined offline sync pass across rawFrequencies in chronological order.
   if (points.length < minRequiredPoints) {
     const collected: Array<[number, number]> = [];
     const syncSamples = mode.syncMs * spms;
     const edgeSamples = Math.max(4, Math.round(2.0 * spms));
     const winHalf = Math.min(30 * spms, nominalLineSamples * 0.08);
     let estLine = nominalLineSamples * (1 + frame.slantPpm * 1e-6);
-    let cursor = getBaseSyncEnd(frame, 0, nominalLineSamples);
-    let misses = 0;
 
-    for (let f = 0; f < totalFrames; f++) {
-      const searchHalf = misses >= 4 ? Math.min(nominalLineSamples * 0.45, 70 * spms) : winHalf;
+    // Traverse visual frames in chronological order (handles wrapped Free-run captures cleanly)
+    const orderedFrames = Array.from({ length: totalFrames }, (_, idx) => idx).sort(
+      (a, b) => getChronOrder(frame, a) - getChronOrder(frame, b),
+    );
+    let cursor = getBaseSyncEnd(frame, orderedFrames[0], nominalLineSamples);
+    let misses = isUnsyncedFreeRun ? 4 : 0;
+
+    for (let k = 0; k < orderedFrames.length; k++) {
+      const f = orderedFrames[k];
+      const basePos = getBaseSyncEnd(frame, f, nominalLineSamples);
+      const searchCenter = collected.length > 0 ? cursor : basePos;
+      const searchHalf =
+        misses >= 4
+          ? nominalLineSamples * 0.52
+          : winHalf;
       const m = findSyncPulseInWindow(
         rawFrequencies,
         rawFrequencies.length,
-        cursor - searchHalf,
-        cursor + searchHalf,
+        searchCenter - searchHalf,
+        searchCenter + searchHalf,
         syncSamples,
         edgeSamples,
         frequencyOffsetHz,
-        0.52,
-        0.6,
-        0.18,
+        isUnsyncedFreeRun ? 0.58 : 0.52,
+        isUnsyncedFreeRun ? 0.65 : 0.6,
+        0.2,
+        isUnsyncedFreeRun ? 85 : 115,
       );
       if (m.found) {
         collected.push([f, m.position]);
         misses = 0;
-        const s = estimateSlopeRegression(collected, nominalLineSamples, estLine, spms, {
+        const chronPts: Array<[number, number]> = collected.map(([vf, p]) => [
+          getChronOrder(frame, vf),
+          p,
+        ]);
+        const s = estimateSlopeRegression(chronPts, nominalLineSamples, estLine, spms, {
           global: false,
           maxPpm: MAX_REALTIME_SLANT_PPM,
         });
@@ -1960,7 +2423,7 @@ export function estimateAutoSlant(
         cursor = m.position + estLine;
       } else {
         misses++;
-        cursor += estLine;
+        cursor = searchCenter + estLine;
       }
     }
     if (collected.length > points.length) {
@@ -1973,22 +2436,21 @@ export function estimateAutoSlant(
     return safeFallback;
   }
 
-  let minF = Infinity;
-  let maxF = -Infinity;
+  let minC = Infinity;
+  let maxC = -Infinity;
   for (const [fIdx] of points) {
-    if (fIdx < minF) minF = fIdx;
-    if (fIdx > maxF) maxF = fIdx;
+    const c = getChronOrder(frame, fIdx);
+    if (c < minC) minC = c;
+    if (c > maxC) maxC = c;
   }
-  const spanRatio = (maxF - minF) / Math.max(1, totalFrames - 1);
+  const spanRatio = (maxC - minC) / Math.max(1, totalFrames - 1);
   if (spanRatio < 0.35) {
     return safeFallback;
   }
 
-  // Fit residual `(fIdx, pos - baseSyncEnd(fIdx))` directly in `redrawDecodedFrame()` coordinates.
-  // Because `baseSyncEnd(fIdx)` already tracks any mid-frame audio step/re-lock, residuals cancel
-  // out step discontinuities cleanly while still exposing any true linear slant or phase error.
+  // Fit residual `(chronF, pos - baseSyncEnd(fIdx))` directly in `redrawDecodedFrame()` coordinates.
   const residuals: Array<[number, number]> = points.map(([fIdx, pos]) => [
-    fIdx,
+    getChronOrder(frame, fIdx),
     pos - getBaseSyncEnd(frame, fIdx, nominalLineSamples),
   ]);
 
@@ -2021,25 +2483,35 @@ export function estimateAutoSlant(
   );
   const clampedDeltaPerFrame = nominalLineSamples * ((candSlantPpm - frame.slantPpm) * 1e-6);
 
-  // Median residual intercept over inliers -> relative phase correction (never extrapolated from line 0 tail!)
+  // Median residual intercept over inliers -> relative phase correction
   const intercepts: number[] = [];
-  for (const [fIdx, resid] of resFit.inliers) {
-    intercepts.push(resid - fIdx * clampedDeltaPerFrame);
+  for (const [chronF, resid] of resFit.inliers) {
+    intercepts.push(resid - chronF * clampedDeltaPerFrame);
   }
   if (intercepts.length === 0) {
     return safeFallback;
   }
   intercepts.sort((a, b) => a - b);
-  const rawPhaseMs = intercepts[intercepts.length >> 1] / spms;
+  let rawPhaseMs = intercepts[intercepts.length >> 1] / spms;
 
-  // Guardrail 3: Clamp phase offset to safe bounds (prevents pulling sync/green bar into frame)
-  const maxPhaseMs = Math.min(8.0, mode.frameMs * 0.05);
+  // Wrap phase into [-frameMs/2, +frameMs/2] for unsynced Free-run captures
+  if (isUnsyncedFreeRun) {
+    const halfFrame = mode.frameMs * 0.5;
+    while (rawPhaseMs > halfFrame) rawPhaseMs -= mode.frameMs;
+    while (rawPhaseMs < -halfFrame) rawPhaseMs += mode.frameMs;
+  }
+
+  // Guardrail 3: Clamp phase offset to safe bounds
+  const maxPhaseMs = isUnsyncedFreeRun
+    ? mode.frameMs * 0.52
+    : Math.min(8.0, mode.frameMs * 0.05);
   const candPhaseMs = Math.max(-maxPhaseMs, Math.min(maxPhaseMs, rawPhaseMs));
 
   // Guardrail 4: Objective anti-regression check on raw sync pulses
   const baselineScore = evaluateSyncAlignmentScore(frame, frame.slantPpm, 0);
   const candidateScore = evaluateSyncAlignmentScore(frame, candSlantPpm, candPhaseMs);
-  if (candidateScore < baselineScore + 0.005) {
+  const requiredGain = isUnsyncedFreeRun ? 0.05 : 0.005;
+  if (candidateScore < baselineScore + requiredGain) {
     return safeFallback;
   }
 

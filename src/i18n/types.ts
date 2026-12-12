@@ -188,12 +188,17 @@ export interface Messages {
     readonly resetZero: string;
     readonly slantLabel: string;
     readonly phaseLabel: string;
+    readonly verticalRollLabel: string;
+    readonly verticalRollUnit: string;
     readonly slantLeftAria: string;
     readonly slantSliderAria: string;
     readonly slantRightAria: string;
     readonly phaseLeftAria: string;
     readonly phaseSliderAria: string;
     readonly phaseRightAria: string;
+    readonly verticalRollDownAria: string;
+    readonly verticalRollSliderAria: string;
+    readonly verticalRollUpAria: string;
     readonly inputGainLabel: string;
     readonly audioInputAria: string;
     readonly defaultMicOption: string;
@@ -234,6 +239,7 @@ export interface Messages {
     readonly resetZero: string;
     readonly slantLabel: string;
     readonly phaseLabel: string;
+    readonly verticalRollLabel: string;
     readonly forceAspect43: string;
     readonly shareOrSave: string;
     readonly downloadPng: string;

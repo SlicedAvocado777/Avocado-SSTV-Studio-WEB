@@ -278,6 +278,7 @@ export class SstvWorkerClient {
 
   autoSlant(
     frameId: string,
+    verticalShiftRows = 0,
   ): Promise<{ slantPpm: number; phaseMs: number; image: ImageBuffer }> {
     const requestId = this.nextRequestId++;
     return new Promise((resolve, reject) => {
@@ -285,7 +286,7 @@ export class SstvWorkerClient {
         resolve: resolve as (v: unknown) => void,
         reject,
       });
-      this.post({ type: 'autoSlant', requestId, frameId });
+      this.post({ type: 'autoSlant', requestId, frameId, verticalShiftRows });
     });
   }
 

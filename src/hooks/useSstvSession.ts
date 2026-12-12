@@ -21,6 +21,7 @@ export interface CapturedGalleryItem {
   readonly syncQuality: number;
   readonly slantPpm: number;
   readonly phaseMs: number;
+  readonly verticalShiftRows: number;
   readonly frequencyOffsetHz: number;
   readonly visDetected: boolean;
   readonly visParityOk: boolean | null;
@@ -170,6 +171,7 @@ export function useSstvSession(isMobile: boolean) {
       syncQuality: frame.syncQuality,
       slantPpm: frame.slantPpm,
       phaseMs: frame.phaseMs,
+      verticalShiftRows: 0,
       frequencyOffsetHz: frame.frequencyOffsetHz,
       visDetected: frame.visDetected,
       visParityOk: frame.visParityOk,
@@ -285,8 +287,12 @@ export function useSstvSession(isMobile: boolean) {
     (fallbackCanvas: HTMLCanvasElement | null) => {
       const engine = engineRef.current;
       if (!engine) return;
-      // If actively receiving, ask Worker to finalize frame; else snapshot live canvas
-      if (rxStatus.state === 'receiving') {
+      // If actively receiving OR scanning in Free-run with decoded lines, capture from Worker
+      // so rawFrequencies are preserved for lossless post-capture Slant & Horizontal Phase rescue!
+      if (
+        rxStatus.state === 'receiving' ||
+        (rxStatus.state === 'freerun' && rxStatus.currentLine > 0)
+      ) {
         engine.stopAndCaptureRx();
         return;
       }
@@ -313,6 +319,7 @@ export function useSstvSession(isMobile: boolean) {
         syncQuality: rxStatus.syncQuality,
         slantPpm: rxStatus.slantPpm,
         phaseMs: 0,
+        verticalShiftRows: 0,
         frequencyOffsetHz: rxStatus.frequencyOffsetHz,
         visDetected: rxStatus.visDetected,
         visParityOk: rxStatus.visParityOk,
@@ -325,17 +332,23 @@ export function useSstvSession(isMobile: boolean) {
   );
 
   const updateCapturedItemImage = useCallback(
-    (frameId: string, image: ImageBuffer, slantPpm: number, phaseMs: number) => {
+    (
+      frameId: string,
+      image: ImageBuffer,
+      slantPpm: number,
+      phaseMs: number,
+      verticalShiftRows = 0,
+    ) => {
       const previewUrl = imageBufferToDataUrl(image);
       setPendingConfirm((prev) =>
         prev && prev.frameId === frameId
-          ? { ...prev, image, previewUrl, slantPpm, phaseMs }
+          ? { ...prev, image, previewUrl, slantPpm, phaseMs, verticalShiftRows }
           : prev,
       );
       setGallery((prev) =>
         prev.map((item) =>
           item.frameId === frameId
-            ? { ...item, image, previewUrl, slantPpm, phaseMs }
+            ? { ...item, image, previewUrl, slantPpm, phaseMs, verticalShiftRows }
             : item,
         ),
       );

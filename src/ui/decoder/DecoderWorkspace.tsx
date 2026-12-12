@@ -56,6 +56,7 @@ interface DecoderWorkspaceProps {
     image: CapturedGalleryItem['image'],
     slantPpm: number,
     phaseMs: number,
+    verticalShiftRows: number,
   ) => void;
   readonly onDiscardGalleryItem: (frameId: string) => void;
   readonly onManualCapture: (canvas: HTMLCanvasElement | null) => void;
@@ -264,6 +265,7 @@ export function DecoderWorkspace({
           syncQuality: frame.syncQuality,
           slantPpm: frame.slantPpm,
           phaseMs: frame.phaseMs,
+          verticalShiftRows: 0,
           frequencyOffsetHz: frame.frequencyOffsetHz,
           visDetected: frame.visDetected,
           visParityOk: frame.visParityOk,
@@ -320,6 +322,19 @@ export function DecoderWorkspace({
   const isSimultaneous = !isMobile && workspaceMode === 'simultaneous';
   const latestCaptured = gallery[0] ?? null;
   const canInlineRescue = Boolean(latestCaptured && !latestCaptured.frameId.startsWith('manual-'));
+  const inlinePhaseLimitMs = latestCaptured
+    ? Math.max(250, Math.ceil(latestCaptured.mode.frameMs * 0.55))
+    : 250;
+  const inlineVerticalRollHalf = latestCaptured
+    ? Math.floor(latestCaptured.image.height / 2)
+    : 120;
+
+  const wrapInlineVerticalRoll = (value: number, height: number): number => {
+    if (height <= 1) return 0;
+    const mod = ((Math.trunc(value) % height) + height) % height;
+    const half = Math.floor(height / 2);
+    return mod > half ? mod - height : mod;
+  };
 
   const paintImageToLiveCanvas = (img: CapturedGalleryItem['image']) => {
     const canvas = liveCanvasRef.current;
@@ -335,15 +350,26 @@ export function DecoderWorkspace({
     );
   };
 
-  const applyInlineRedraw = async (nextSlant: number, nextPhase: number) => {
+  const applyInlineRedraw = async (
+    nextSlant: number,
+    nextPhase: number,
+    nextVerticalShift: number,
+  ) => {
     if (!latestCaptured || !canInlineRescue) return;
     setInlineRedrawing(true);
     try {
       const redrawn = await engine.redrawFrame(latestCaptured.frameId, {
         slantPpm: nextSlant,
         phaseMs: nextPhase,
+        verticalShiftRows: nextVerticalShift,
       });
-      onUpdateGalleryItem(latestCaptured.frameId, redrawn, nextSlant, nextPhase);
+      onUpdateGalleryItem(
+        latestCaptured.frameId,
+        redrawn,
+        nextSlant,
+        nextPhase,
+        nextVerticalShift,
+      );
       paintImageToLiveCanvas(redrawn);
     } catch {
       onToast(t.decoder.toastNotInRedrawCache);
@@ -356,10 +382,17 @@ export function DecoderWorkspace({
     if (!latestCaptured || !canInlineRescue) return;
     setInlineRedrawing(true);
     try {
-      const res = await engine.autoSlantFrame(latestCaptured.frameId);
+      const keepVerticalShift = Math.round(latestCaptured.verticalShiftRows);
+      const res = await engine.autoSlantFrame(latestCaptured.frameId, keepVerticalShift);
       const roundedSlant = Math.round(res.slantPpm);
       const roundedPhase = Number(res.phaseMs.toFixed(1));
-      onUpdateGalleryItem(latestCaptured.frameId, res.image, roundedSlant, roundedPhase);
+      onUpdateGalleryItem(
+        latestCaptured.frameId,
+        res.image,
+        roundedSlant,
+        roundedPhase,
+        keepVerticalShift,
+      );
       paintImageToLiveCanvas(res.image);
       onToast(
         formatMessage(t.decoder.toastAutoSlantDone, {
@@ -589,7 +622,7 @@ export function DecoderWorkspace({
               <button
                 type="button"
                 disabled={inlineRedrawing}
-                onClick={() => void applyInlineRedraw(0, 0)}
+                onClick={() => void applyInlineRedraw(0, 0, 0)}
                 className="flex h-8 items-center gap-1 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2 text-[11px] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
               >
                 {t.decoder.resetZero}
@@ -616,6 +649,7 @@ export function DecoderWorkspace({
                     void applyInlineRedraw(
                       Math.max(-5000, Math.round(latestCaptured.slantPpm) - 2),
                       Number(latestCaptured.phaseMs.toFixed(1)),
+                      Math.round(latestCaptured.verticalShiftRows),
                     )
                   }
                   className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)]"
@@ -633,6 +667,7 @@ export function DecoderWorkspace({
                     void applyInlineRedraw(
                       Number(e.target.value),
                       Number(latestCaptured.phaseMs.toFixed(1)),
+                      Math.round(latestCaptured.verticalShiftRows),
                     )
                   }
                   className="min-w-0 flex-1"
@@ -644,6 +679,7 @@ export function DecoderWorkspace({
                     void applyInlineRedraw(
                       Math.min(5000, Math.round(latestCaptured.slantPpm) + 2),
                       Number(latestCaptured.phaseMs.toFixed(1)),
+                      Math.round(latestCaptured.verticalShiftRows),
                     )
                   }
                   className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)]"
@@ -670,7 +706,8 @@ export function DecoderWorkspace({
                   onClick={() =>
                     void applyInlineRedraw(
                       Math.round(latestCaptured.slantPpm),
-                      Number(Math.max(-250, latestCaptured.phaseMs - 0.1).toFixed(1)),
+                      Number(Math.max(-inlinePhaseLimitMs, latestCaptured.phaseMs - 0.1).toFixed(1)),
+                      Math.round(latestCaptured.verticalShiftRows),
                     )
                   }
                   className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)]"
@@ -680,14 +717,15 @@ export function DecoderWorkspace({
                 <input
                   aria-label={t.decoder.phaseSliderAria}
                   type="range"
-                  min={-250}
-                  max={250}
+                  min={-inlinePhaseLimitMs}
+                  max={inlinePhaseLimitMs}
                   step={0.1}
                   value={Number(latestCaptured.phaseMs.toFixed(1))}
                   onChange={(e) =>
                     void applyInlineRedraw(
                       Math.round(latestCaptured.slantPpm),
                       Number(e.target.value),
+                      Math.round(latestCaptured.verticalShiftRows),
                     )
                   }
                   className="min-w-0 flex-1"
@@ -698,7 +736,8 @@ export function DecoderWorkspace({
                   onClick={() =>
                     void applyInlineRedraw(
                       Math.round(latestCaptured.slantPpm),
-                      Number(Math.min(250, latestCaptured.phaseMs + 0.1).toFixed(1)),
+                      Number(Math.min(inlinePhaseLimitMs, latestCaptured.phaseMs + 0.1).toFixed(1)),
+                      Math.round(latestCaptured.verticalShiftRows),
                     )
                   }
                   className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)]"
@@ -706,6 +745,70 @@ export function DecoderWorkspace({
                   <ChevronRight size={15} strokeWidth={1.5} />
                 </button>
               </div>
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex justify-between text-[11px] tabular-nums">
+              <span className="text-[var(--ink-secondary)]">{t.decoder.verticalRollLabel}</span>
+              <span className="text-[var(--ink-primary)]">
+                {Math.round(latestCaptured.verticalShiftRows) > 0
+                  ? `+${Math.round(latestCaptured.verticalShiftRows)}`
+                  : Math.round(latestCaptured.verticalShiftRows)}{' '}
+                {t.decoder.verticalRollUnit}
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label={t.decoder.verticalRollDownAria}
+                onClick={() =>
+                  void applyInlineRedraw(
+                    Math.round(latestCaptured.slantPpm),
+                    Number(latestCaptured.phaseMs.toFixed(1)),
+                    wrapInlineVerticalRoll(
+                      Math.round(latestCaptured.verticalShiftRows) - 1,
+                      latestCaptured.image.height,
+                    ),
+                  )
+                }
+                className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)]"
+              >
+                <ChevronDown size={15} strokeWidth={1.5} />
+              </button>
+              <input
+                aria-label={t.decoder.verticalRollSliderAria}
+                type="range"
+                min={-inlineVerticalRollHalf}
+                max={inlineVerticalRollHalf}
+                step={1}
+                value={Math.round(latestCaptured.verticalShiftRows)}
+                onChange={(e) =>
+                  void applyInlineRedraw(
+                    Math.round(latestCaptured.slantPpm),
+                    Number(latestCaptured.phaseMs.toFixed(1)),
+                    Number(e.target.value),
+                  )
+                }
+                className="min-w-0 flex-1"
+              />
+              <button
+                type="button"
+                aria-label={t.decoder.verticalRollUpAria}
+                onClick={() =>
+                  void applyInlineRedraw(
+                    Math.round(latestCaptured.slantPpm),
+                    Number(latestCaptured.phaseMs.toFixed(1)),
+                    wrapInlineVerticalRoll(
+                      Math.round(latestCaptured.verticalShiftRows) + 1,
+                      latestCaptured.image.height,
+                    ),
+                  )
+                }
+                className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)]"
+              >
+                <ChevronUp size={15} strokeWidth={1.5} />
+              </button>
             </div>
           </div>
         </div>

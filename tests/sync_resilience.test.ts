@@ -7,8 +7,9 @@ import {
   getDefaultPhaseOffsetMs,
   getModeById,
   redrawDecodedFrame,
+  rollImageRowsCircular,
 } from '../src/dsp';
-import type { DecodedFrame } from '../src/dsp';
+import type { DecodedFrame, ImageBuffer } from '../src/dsp';
 import { addAwgn, compareImages, generateTestPattern, resampleLinear } from './helpers';
 
 describe('Real-Time Auto Sync, Dynamic Slant, Flywheel & Lossless Redraw', () => {
@@ -513,5 +514,224 @@ describe('Real-Time Auto Sync, Dynamic Slant, Flywheel & Lossless Redraw', () =>
     expect(preMetrics.mae).toBeLessThanOrEqual(15);
     expect(postMetrics.mae).toBeLessThanOrEqual(15);
     expect(postRedrawMetrics.mae).toBeLessThanOrEqual(15);
+  });
+
+  it('maintains straight horizontal sync (no multi-line false sync blocks or slant wander) under weak -50 dB fading signal', () => {
+    const sampleRate = 48000;
+    const mode = getModeById('robot36')!;
+
+    // Build worst-case anime/portrait-like test image with tall vertical dark-to-bright edges
+    // (1500 Hz dark pillars adjacent to 2300 Hz bright areas) that previously baited false 2-line wide locks
+    const refImg = generateTestPattern(mode.width, mode.height);
+    for (let y = 10; y < mode.height - 10; y++) {
+      for (let x = 70; x < 96; x++) {
+        const o = (y * mode.width + x) * 4;
+        refImg.data[o] = 12;
+        refImg.data[o + 1] = 10;
+        refImg.data[o + 2] = 18;
+      }
+      for (let x = 96; x < 140; x++) {
+        const o = (y * mode.width + x) * 4;
+        refImg.data[o] = 242;
+        refImg.data[o + 1] = 236;
+        refImg.data[o + 2] = 245;
+      }
+    }
+
+    const tx = encodeSstv(refImg, mode, { sampleRate, includeVis: true, amplitude: 0.004 });
+
+    for (const baseSnrDb of [4.5, 0.5]) {
+      const weakNoisy = new Float32Array(tx.samples.length);
+      const visEndSample = Math.round(0.95 * sampleRate);
+      let seed = 0x77ea4519 ^ Math.round(baseSnrDb * 100);
+      const gaussian = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        const u1 = Math.max(1e-7, seed / 0xffffffff);
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        const u2 = seed / 0xffffffff;
+        return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+      };
+
+      const sigRms = 0.004 / Math.SQRT2;
+      const noiseStd = sigRms / Math.pow(10, baseSnrDb / 20);
+      const visNoiseStd = sigRms / Math.pow(10, 7.5 / 20);
+      for (let i = 0; i < tx.samples.length; i++) {
+        // Deep fading dips (-3 dB below baseSnrDb) force frequent VIS-Lock <-> Flywheel transitions
+        const fade =
+          i < visEndSample
+            ? 1.0
+            : 0.78 + 0.35 * Math.cos((2 * Math.PI * (i - visEndSample)) / (sampleRate * 3.6));
+        const nScale = i < visEndSample ? visNoiseStd : noiseStd;
+        weakNoisy[i] = tx.samples[i] * fade + gaussian() * nScale;
+      }
+
+      const frame = decodeSstvOffline(weakNoisy, sampleRate, { chunkSize: 2048 });
+      expect(frame).not.toBeNull();
+      expect(frame!.visDetected).toBe(true);
+      expect(frame!.mode.id).toBe('robot36');
+      expect(frame!.lineSyncEnds?.length).toBe(mode.height);
+
+      // 1. Verify NO line ever jumps onto a false sync block (every line stays within +-3.0 ms!)
+      const spms = frame!.internalSampleRate / 1000;
+      const nominalLineSamples = mode.frameMs * spms;
+      const anchor = frame!.lineSyncEnds![0];
+      let maxSyncErrMs = 0;
+      for (let f = 0; f < mode.height; f++) {
+        const expected = anchor + f * nominalLineSamples;
+        const errMs = Math.abs(frame!.lineSyncEnds![f] - expected) / spms;
+        if (errMs > maxSyncErrMs) maxSyncErrMs = errMs;
+      }
+
+      // 2. Verify live slant never wanders off to +600 ppm even when SyncQ drops to ~40-65%
+      const metrics = compareImages(refImg, frame!.image);
+      console.info(
+        `[Weak -50dB SNR=${baseSnrDb}dB R36] MaxSyncErr=${maxSyncErrMs.toFixed(2)}ms Slant=${frame!.slantPpm.toFixed(1)}ppm SyncQ=${(frame!.syncQuality * 100).toFixed(1)}% MAE=${metrics.mae.toFixed(2)}`,
+      );
+
+      expect(maxSyncErrMs).toBeLessThanOrEqual(3.0);
+      expect(Math.abs(frame!.slantPpm)).toBeLessThan(90);
+      if (baseSnrDb >= 4.0) {
+        expect(metrics.mae).toBeLessThanOrEqual(32);
+      }
+    }
+  });
+
+  it('captures full rawFrequencies on Free-run Manual Capture (missed VIS) and rescues both Slant and Horizontal Phase', () => {
+    const sampleRate = 48000;
+    const mode = getModeById('robot36')!;
+    const refImg = generateTestPattern(mode.width, mode.height);
+    // Encode WITHOUT VIS header and apply +900 ppm clock drift
+    const txNoVis = encodeSstv(refImg, mode, { sampleRate, includeVis: false });
+    const drifted = resampleLinear(txNoVis.samples, 1.0009);
+
+    // Prepend 4.255s of silence (~28.37 lines -> forces arbitrary horizontal offset AND vertical Free-run wrap!)
+    const leadSamples = Math.round(4.255 * sampleRate);
+    const tailSamples = Math.round(0.25 * sampleRate);
+    const stream = new Float32Array(leadSamples + drifted.length + tailSamples);
+    stream.set(drifted, leadSamples);
+
+    const capturedFrames: DecodedFrame[] = [];
+    const decoder = new SstvDecoder({
+      sampleRate,
+      autoVis: true,
+      freeRunMode: mode,
+      callbacks: {
+        onFrameComplete: (f) => capturedFrames.push(f),
+      },
+    });
+
+    for (let i = 0; i < stream.length; i += 2048) {
+      decoder.processSamples(stream.subarray(i, Math.min(stream.length, i + 2048)));
+    }
+    expect(decoder.getStatus().state).toBe('freerun');
+    expect(capturedFrames.length).toBe(0);
+
+    // User clicks "Manual Capture" while monitoring in Free-run
+    const captured = decoder.stopAndCapture();
+    expect(captured).not.toBeNull();
+    expect(capturedFrames.length).toBe(1);
+    // Free-run keeps running seamlessly after snapshot
+    expect(decoder.getStatus().state).toBe('freerun');
+    expect(captured!.visDetected).toBe(false);
+    expect(captured!.rawFrequencies.length).toBeGreaterThan(sampleRate * 5);
+    expect(captured!.lineSyncEnds?.length).toBe(mode.height);
+    expect(captured!.lineChronOrder?.length).toBe(mode.height);
+
+    // Run one-click Auto Slant + lossless redraw on the missed-VIS Free-run capture
+    const autoEst = estimateAutoSlant(captured!);
+    const rescued = redrawDecodedFrame(captured!, autoEst);
+
+    // Since Free-run wrapped vertically by ~28 rows, find the vertical circular row shift
+    // that aligns rescued with refImg and verify horizontal + slant recovery is razor-sharp!
+    let bestShift = 0;
+    let bestMae = Infinity;
+    for (let shift = 0; shift < mode.height; shift++) {
+      // Compare 30 sampled rows across full image height for fast shift lookup
+      let errSum = 0;
+      let count = 0;
+      for (let y = 10; y < mode.height - 10; y += 8) {
+        const refRow = y;
+        const capRow = (y + shift) % mode.height;
+        for (let x = 20; x < mode.width - 20; x += 4) {
+          const ro = (refRow * mode.width + x) * 4;
+          const co = (capRow * mode.width + x) * 4;
+          errSum +=
+            Math.abs(refImg.data[ro] - rescued.data[co]) +
+            Math.abs(refImg.data[ro + 1] - rescued.data[co + 1]) +
+            Math.abs(refImg.data[ro + 2] - rescued.data[co + 2]);
+          count += 3;
+        }
+      }
+      const mae = errSum / count;
+      if (mae < bestMae) {
+        bestMae = mae;
+        bestShift = shift;
+      }
+    }
+
+    // Apply Vertical Roll directly via redrawDecodedFrame() and confirm end-to-end unrolling
+    // preserves Slant and Robot 36 even/odd chroma fidelity!
+    const unrolled = redrawDecodedFrame(captured!, {
+      slantPpm: autoEst.slantPpm,
+      phaseMs: autoEst.phaseMs,
+      verticalShiftRows: bestShift,
+    });
+    const fullMetrics = compareImages(
+      refImg,
+      unrolled,
+      { startRow: 4, endRow: mode.height - 4 },
+    );
+
+    // Negative equivalent shift (bestShift - height) must produce bit-identical pixels
+    const unrolledNeg = redrawDecodedFrame(captured!, {
+      slantPpm: autoEst.slantPpm,
+      phaseMs: autoEst.phaseMs,
+      verticalShiftRows: bestShift - mode.height,
+    });
+    expect(unrolledNeg.data).toEqual(unrolled.data);
+
+    console.info(
+      `[Free-run Manual Capture Rescue] EstSlant=${autoEst.slantPpm.toFixed(1)}ppm Phase=${autoEst.phaseMs.toFixed(2)}ms WrapShift=${bestShift} FullMAE=${fullMetrics.mae.toFixed(2)}`,
+    );
+
+    expect(Math.abs(autoEst.slantPpm - 900)).toBeLessThan(120);
+    expect(fullMetrics.mae).toBeLessThanOrEqual(15);
+  });
+
+  it('performs exact circular vertical row roll for positive, negative, and wrap-around shifts without black borders', () => {
+    const width = 16;
+    const height = 24;
+    const srcData = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const o = (y * width + x) * 4;
+        // Distinct non-zero RGBA fingerprint per (x, y)
+        srcData[o] = 10 + y * 9;
+        srcData[o + 1] = 20 + x * 11;
+        srcData[o + 2] = 30 + ((y * 7 + x * 3) % 200);
+        srcData[o + 3] = 255;
+      }
+    }
+    const src: ImageBuffer = { width, height, data: srcData };
+
+    const shifts = [0, 1, -1, 7, -7, 12, -12, height - 1, -(height - 1), height, -height, height + 5, -(height + 5)];
+    for (const shift of shifts) {
+      const rolled = rollImageRowsCircular(src, shift);
+      expect(rolled.width).toBe(width);
+      expect(rolled.height).toBe(height);
+      expect(rolled.data.length).toBe(srcData.length);
+
+      for (let y = 0; y < height; y++) {
+        const srcY = (((y + shift) % height) + height) % height;
+        for (let x = 0; x < width; x++) {
+          const dstOff = (y * width + x) * 4;
+          const srcOff = (srcY * width + x) * 4;
+          expect(rolled.data[dstOff]).toBe(srcData[srcOff]);
+          expect(rolled.data[dstOff + 1]).toBe(srcData[srcOff + 1]);
+          expect(rolled.data[dstOff + 2]).toBe(srcData[srcOff + 2]);
+          expect(rolled.data[dstOff + 3]).toBe(255);
+        }
+      }
+    }
   });
 });

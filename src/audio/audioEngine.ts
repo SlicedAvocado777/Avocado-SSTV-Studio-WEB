@@ -175,7 +175,7 @@ export class SstvAudioEngine {
         this.callbacks.onRxFrameComplete?.({
           frame,
           isTxMonitor: result.isTxMonitor,
-          disposition: result.disposition,
+          disposition: frame.isManualCapture ? 'auto-capture' : result.disposition,
           timestamp: Date.now(),
         });
       },
@@ -919,8 +919,9 @@ export class SstvAudioEngine {
    */
   autoSlantFrame(
     frameId: string,
+    verticalShiftRows = 0,
   ): Promise<{ slantPpm: number; phaseMs: number; image: ImageBuffer }> {
-    return this.worker.autoSlant(frameId);
+    return this.worker.autoSlant(frameId, verticalShiftRows);
   }
 
   evictFrame(frameId: string): void {

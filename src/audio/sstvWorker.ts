@@ -94,6 +94,7 @@ export type WorkerRequest =
       readonly type: 'autoSlant';
       readonly requestId: number;
       readonly frameId: string;
+      readonly verticalShiftRows?: number;
     }
   | {
       readonly type: 'evictFrame';
@@ -121,6 +122,7 @@ export interface SerializedFrameSummary {
   readonly syncQuality: number;
   readonly decodedLines: number;
   readonly isSoftwareLoopback: boolean;
+  readonly isManualCapture?: boolean;
 }
 
 export type WorkerResponse =
@@ -198,6 +200,7 @@ let currentSampleRate = 48000;
 let currentAutoVis = true;
 let currentFreeRunModeId: string | null = null;
 let activeLoopbackFlag = false;
+let activeManualCaptureFlag = false;
 let dirtyStartRow = -1;
 let dirtyEndRow = -1;
 
@@ -210,6 +213,7 @@ function postMsg(msg: WorkerResponse, transfer: Transferable[] = []): void {
 function cacheAndSummarizeFrame(
   frame: DecodedFrame,
   isSoftwareLoopback: boolean,
+  isManualCapture = false,
 ): { summary: SerializedFrameSummary; transfer: Transferable[] } {
   const frameId = `frame-${Date.now()}-${++frameSeq}`;
   frameCache.set(frameId, frame);
@@ -218,9 +222,11 @@ function cacheAndSummarizeFrame(
     if (oldestKey !== undefined) frameCache.delete(oldestKey);
   }
 
-  // Apply default Horizontal Phase offset (~1.8% of frame duration) to push right-edge
-  // green sync/porch artifact outside the crop while keeping 0.0 ms accessible via redraw.
-  const defaultPhaseMs = getDefaultPhaseOffsetMs(frame.mode);
+  // Apply default Horizontal Phase offset (~1.8% of frame duration) for synced frames to push
+  // the right-edge green sync/porch artifact outside the crop, while keeping unsynced Free-run
+  // manual captures at 0.0 ms so they match the live screen until the user adjusts Phase/Slant.
+  const isSyncedFrame = frame.visDetected || frame.syncQuality > 0;
+  const defaultPhaseMs = isSyncedFrame ? getDefaultPhaseOffsetMs(frame.mode) : 0;
   const adjustedImage =
     defaultPhaseMs !== 0
       ? redrawDecodedFrame(frame, { slantPpm: frame.slantPpm, phaseMs: defaultPhaseMs })
@@ -243,6 +249,7 @@ function cacheAndSummarizeFrame(
     syncQuality: frame.syncQuality,
     decodedLines: frame.decodedLines,
     isSoftwareLoopback,
+    isManualCapture,
   };
   return { summary, transfer: [rgbaCopy.buffer] };
 }
@@ -289,7 +296,11 @@ function initRxPipeline(
       },
       onFrameComplete: (frame) => {
         flushDirtyScanPatch();
-        const { summary, transfer } = cacheAndSummarizeFrame(frame, activeLoopbackFlag);
+        const { summary, transfer } = cacheAndSummarizeFrame(
+          frame,
+          activeLoopbackFlag,
+          activeManualCaptureFlag,
+        );
         postMsg({ type: 'rxFrameComplete', frame: summary }, transfer);
       },
     },
@@ -438,7 +449,12 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
 
       case 'rxStopAndCapture': {
         if (rxDecoder) {
-          rxDecoder.stopAndCapture();
+          activeManualCaptureFlag = true;
+          try {
+            rxDecoder.stopAndCapture();
+          } finally {
+            activeManualCaptureFlag = false;
+          }
           postMsg({ type: 'rxStatus', status: rxDecoder.getStatus() });
         }
         break;
@@ -562,6 +578,7 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
         const redrawn = redrawDecodedFrame(cached, {
           slantPpm: est.slantPpm,
           phaseMs: est.phaseMs,
+          verticalShiftRows: msg.verticalShiftRows ?? 0,
         });
         postMsg(
           {

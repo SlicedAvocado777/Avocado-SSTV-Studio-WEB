@@ -168,7 +168,7 @@ export class FmDemodulator {
   readonly inputSampleRate: number;
   readonly decimation: number;
   readonly outputSampleRate: number;
-  readonly centerFreqHz = 1900;
+  readonly centerFreqHz = 1750;
   readonly firLength: number;
   readonly groupDelayOutSamples: number;
 
@@ -188,9 +188,11 @@ export class FmDemodulator {
   private readonly stepIm: number;
   private oscCount = 0;
 
-  // Previous filtered complex sample for conjugate phase difference
+  // Previous filtered complex sample for conjugate phase difference + envelope click suppression
   private prevI = 1;
   private prevQ = 0;
+  private envAvg = 0;
+  private prevFreq = 1750;
   private readonly freqScale: number;
 
   constructor(inputSampleRate: number, options?: { enableDecimation?: boolean }) {
@@ -200,15 +202,15 @@ export class FmDemodulator {
     this.decimation = enableDec ? Math.max(1, Math.floor(inputSampleRate / 11025)) : 1;
     this.outputSampleRate = inputSampleRate / this.decimation;
 
-    // Stage 1: 1000 Hz - 2500 Hz bandpass conditioning (gentle Butterworth corners at 950 & 2550 Hz
-    // so 1100 Hz VIS bit-1 and 2300 Hz white remain flat with minimal phase distortion)
+    // Stage 1: 960 Hz - 2550 Hz bandpass conditioning (centered at 1750 Hz so 1100 Hz VIS bit-1,
+    // 1200 Hz Sync, and 2300 Hz White remain flat with full pixel transition bandwidth)
     this.hpFilter = BiquadFilter.highPass(950, inputSampleRate);
     this.lpFilter = BiquadFilter.lowPass(2550, inputSampleRate);
 
-    // Stage 2: 2.0 ms Kaiser-windowed FIR baseband LPF (cutoff 880 Hz -> passes 1020 - 2780 Hz)
+    // Stage 2: 2.0 ms Kaiser-windowed FIR baseband LPF (cutoff 830 Hz around 1750 Hz -> 920 - 2580 Hz)
     this.firLength = Math.max(9, Math.round(0.002 * inputSampleRate) | 1);
     this.halfLen = (this.firLength - 1) >> 1;
-    this.taps = designKaiserLowPass(880, inputSampleRate, this.firLength, 2.0);
+    this.taps = designKaiserLowPass(830, inputSampleRate, this.firLength, 2.1);
     this.ringI = new Float32Array(this.firLength);
     this.ringQ = new Float32Array(this.firLength);
     this.groupDelayOutSamples = this.halfLen / this.decimation;
@@ -233,6 +235,8 @@ export class FmDemodulator {
     this.oscCount = 0;
     this.prevI = 1;
     this.prevQ = 0;
+    this.envAvg = 0;
+    this.prevFreq = this.centerFreqHz;
   }
 
   /**
@@ -263,6 +267,8 @@ export class FmDemodulator {
     let oCnt = this.oscCount;
     let pI = this.prevI;
     let pQ = this.prevQ;
+    let env = this.envAvg;
+    let lastFreq = this.prevFreq;
 
     for (let i = 0; i < n; i++) {
       // 1. Real bandpass pre-filter (1000 - 2500 Hz)
@@ -313,10 +319,24 @@ export class FmDemodulator {
         pI = accI;
         pQ = accQ;
 
-        let freq = center + dPhi * freqScale;
-        // Clamp extreme noise spikes during silence/fading
-        if (freq < 600) freq = 600;
-        else if (freq > 3000) freq = 3000;
+        let rawFreq = center + dPhi * freqScale;
+        if (rawFreq < 600) rawFreq = 600;
+        else if (rawFreq > 3000) rawFreq = 3000;
+
+        // Envelope-gated FM threshold click suppression:
+        // Completely transparent (conf = 1) when envelope >= 35% of local average,
+        // while muting violent phase-wrap spikes at instantaneous destructive-noise nulls.
+        const mag = Math.hypot(accI, accQ);
+        env = mag > env ? env * 0.9 + mag * 0.1 : env * 0.998 + mag * 0.002;
+        let freq = rawFreq;
+        if (env > 1e-9) {
+          const ratio = mag / (env * 0.35);
+          if (ratio < 1) {
+            const conf = ratio * ratio;
+            freq = lastFreq + conf * (rawFreq - lastFreq);
+          }
+        }
+        lastFreq = freq;
         out[outIdx++] = freq;
       }
 
@@ -330,6 +350,8 @@ export class FmDemodulator {
     this.oscCount = oCnt;
     this.prevI = pI;
     this.prevQ = pQ;
+    this.envAvg = env;
+    this.prevFreq = lastFreq;
 
     return outIdx === out.length ? out : out.subarray(0, outIdx);
   }
