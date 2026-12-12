@@ -110,4 +110,6 @@ export interface DecodedFrame {
   readonly anchorSample: number;
   /** Recorded locked sync positions [frameIndex, samplePos] for auto-slant estimation. */
   readonly lockedSyncs: ReadonlyArray<readonly [number, number]>;
+  /** Exact sync-end sample index used for each decoded scan frame (0..totalFrames-1). */
+  readonly lineSyncEnds?: readonly number[];
 }

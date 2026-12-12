@@ -58,6 +58,8 @@ interface SyncMatchResult {
   readonly found: boolean;
   readonly position: number;
   readonly syncScore: number;
+  readonly inBandRatio: number;
+  readonly postVid: number;
   readonly meanSyncFreq: number;
   readonly postMeanFreq: number;
 }
@@ -65,7 +67,8 @@ interface SyncMatchResult {
 /**
  * Matched-filter horizontal sync pulse detector with sub-sample parabolic peak refinement.
  * Searches for a `syncSamples`-wide 1200 Hz pulse ending at `t` inside `[searchStart, searchEnd]`,
- * followed by a rising edge into porch/video (>= 1350 Hz).
+ * followed by a rising edge into porch/video (>= 1350 Hz), while rejecting broadband FM noise
+ * via an in-band frequency consistency check.
  */
 function findSyncPulseInWindow(
   freqs: Float32Array,
@@ -75,7 +78,9 @@ function findSyncPulseInWindow(
   syncSamples: number,
   edgeSamples: number,
   freqOffsetHz: number,
-  minSyncScore = 0.35,
+  minSyncScore = 0.45,
+  minInBandRatio = 0.55,
+  minPostVid = 0.15,
 ): SyncMatchResult {
   const syncTarget = FREQ_SYNC + freqOffsetHz;
   const edgeThreshold = 1350 + freqOffsetHz;
@@ -85,7 +90,15 @@ function findSyncPulseInWindow(
   const lo = Math.max(w + e, Math.floor(searchStart));
   const hi = Math.min(validLength - e - 1, Math.ceil(searchEnd));
   if (hi <= lo) {
-    return { found: false, position: searchStart, syncScore: -1, meanSyncFreq: 0, postMeanFreq: 0 };
+    return {
+      found: false,
+      position: searchStart,
+      syncScore: -1,
+      inBandRatio: 0,
+      postVid: -1,
+      meanSyncFreq: 0,
+      postMeanFreq: 0,
+    };
   }
 
   // Build local prefix sums for O(1) window evaluation
@@ -95,12 +108,14 @@ function findSyncPulseInWindow(
   const prefSync = new Float64Array(span + 1);
   const prefVid = new Float64Array(span + 1);
   const prefFreq = new Float64Array(span + 1);
+  const prefInBand = new Int32Array(span + 1);
 
   for (let i = 0; i < span; i++) {
     const f = freqs[bufStart + i];
     prefSync[i + 1] = prefSync[i] + syncAffinity(f, syncTarget);
     prefVid[i + 1] = prefVid[i] + videoAffinity(f, edgeThreshold);
     prefFreq[i + 1] = prefFreq[i] + f;
+    prefInBand[i + 1] = prefInBand[i] + (Math.abs(f - syncTarget) <= 165 ? 1 : 0);
   }
 
   const invW = 1 / w;
@@ -109,6 +124,8 @@ function findSyncPulseInWindow(
   let bestT = lo;
   let bestCombined = -Infinity;
   let bestSyncAvg = -1;
+  let bestInBandRatio = 0;
+  let bestPostVid = -1;
   let bestSyncMean = 0;
   let bestPostMean = 0;
 
@@ -119,13 +136,16 @@ function findSyncPulseInWindow(
     const syncAvg = (prefSync[idx] - prefSync[idx - w]) * invW;
     const postVid = (prefVid[idx + e] - prefVid[idx]) * invE;
     const preVid = (prefVid[idx - w] - prefVid[idx - w - e]) * invE;
-    const combined = syncAvg + 0.4 * postVid + 0.15 * preVid;
+    const inBandRatio = (prefInBand[idx] - prefInBand[idx - w]) * invW;
+    const combined = syncAvg + 0.4 * postVid + 0.15 * preVid + 0.25 * inBandRatio;
     scores[t - lo] = combined;
 
     if (combined > bestCombined) {
       bestCombined = combined;
       bestT = t;
       bestSyncAvg = syncAvg;
+      bestInBandRatio = inBandRatio;
+      bestPostVid = postVid;
       bestSyncMean = (prefFreq[idx] - prefFreq[idx - w]) * invW;
       bestPostMean = (prefFreq[idx + e] - prefFreq[idx]) * invE;
     }
@@ -149,6 +169,8 @@ function findSyncPulseInWindow(
 
   const found =
     bestSyncAvg >= minSyncScore &&
+    bestInBandRatio >= minInBandRatio &&
+    bestPostVid >= minPostVid &&
     bestPostMean >= 1330 + freqOffsetHz &&
     Math.abs(bestSyncMean - syncTarget) <= 150;
 
@@ -156,6 +178,8 @@ function findSyncPulseInWindow(
     found,
     position: refinedPos,
     syncScore: bestSyncAvg,
+    inBandRatio: bestInBandRatio,
+    postVid: bestPostVid,
     meanSyncFreq: bestSyncMean,
     postMeanFreq: bestPostMean,
   };
@@ -599,28 +623,92 @@ class ScanlineRenderer {
   }
 }
 
-/**
- * Robust sliding linear regression over `(frameIdx, syncPos)` pairs with
- * outlier rejection. Returns updated samples-per-frame slope or null if insufficient.
- */
-function estimateSlopeRegression(
-  points: ReadonlyArray<readonly [number, number]>,
-  nominalLineSamples: number,
-  currentEst: number,
-): number | null {
-  if (points.length < 3) return null;
-  const recent = points.length > 48 ? points.slice(points.length - 48) : points;
+const MAX_REALTIME_SLANT_PPM = 5000;
 
-  // Compute median pairwise slope (Theil-Sen) for strong outlier immunity
+interface SegmentedSlopeResult {
+  readonly slope: number;
+  readonly inlierCount: number;
+  readonly totalCount: number;
+  readonly residualMad: number;
+  readonly inliers: ReadonlyArray<readonly [number, number]>;
+}
+
+/**
+ * Splits ordered `(frameIdx, pos)` points into continuous segments whenever a phase
+ * step / audio buffer drop / wide re-lock discontinuity exceeds `stepBreakTol`,
+ * preventing cross-discontinuity pairs from biasing slope estimation.
+ */
+function partitionContinuousSegments(
+  points: ReadonlyArray<readonly [number, number]>,
+  refSlope: number,
+  stepBreakTol: number,
+  driftAllowancePerFrame: number,
+): Array<Array<readonly [number, number]>> {
+  if (points.length === 0) return [];
+  const sorted = [...points].sort((a, b) => a[0] - b[0]);
+  const segments: Array<Array<readonly [number, number]>> = [[sorted[0]]];
+
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1];
+    const curr = sorted[i];
+    const df = curr[0] - prev[0];
+    if (df <= 0) continue;
+
+    const expectedDelta = df * refSlope;
+    const jump = Math.abs(curr[1] - prev[1] - expectedDelta);
+    const allowed = stepBreakTol + df * driftAllowancePerFrame;
+    if (jump > allowed) {
+      segments.push([curr]);
+    } else {
+      segments[segments.length - 1].push(curr);
+    }
+  }
+
+  return segments;
+}
+
+/**
+ * Discontinuity-aware Theil-Sen + pooled within-segment demeaned OLS slope estimator.
+ * Only pairs points within the same continuous segment, so a mid-frame audio drop or
+ * sync re-lock (even at the exact midpoint of the image) cannot bias the estimated slope.
+ */
+function estimateSegmentedSlopeDetailed(
+  points: ReadonlyArray<readonly [number, number]>,
+  centerSlope: number,
+  refSlope: number,
+  maxAbsSlopeDev: number,
+  spms: number,
+  options?: { readonly recentLimit?: number },
+): SegmentedSlopeResult | null {
+  if (points.length < 3) return null;
+  const recentLimit = options?.recentLimit;
+  const subset =
+    recentLimit !== undefined && points.length > recentLimit
+      ? points.slice(points.length - recentLimit)
+      : points;
+
+  const stepBreakTol = Math.max(3, 3.5 * spms);
+  const driftAllowancePerFrame = maxAbsSlopeDev * 1.2;
+  const segments = partitionContinuousSegments(
+    subset,
+    refSlope,
+    stepBreakTol,
+    driftAllowancePerFrame,
+  );
+
+  // Collect intra-segment pairwise slopes only (never cross a phase jump / re-lock!)
   const slopes: number[] = [];
-  const step = recent.length > 20 ? 2 : 1;
-  for (let i = 0; i < recent.length; i += step) {
-    for (let j = i + 1; j < recent.length; j += step) {
-      const dx = recent[j][0] - recent[i][0];
-      if (dx >= 2) {
-        const s = (recent[j][1] - recent[i][1]) / dx;
-        if (Math.abs(s - nominalLineSamples) <= nominalLineSamples * 0.015) {
-          slopes.push(s);
+  for (const seg of segments) {
+    if (seg.length < 3) continue;
+    const step = seg.length > 40 ? Math.ceil(seg.length / 32) : seg.length > 20 ? 2 : 1;
+    for (let i = 0; i < seg.length; i += step) {
+      for (let j = i + 1; j < seg.length; j += step) {
+        const dx = seg[j][0] - seg[i][0];
+        if (dx >= 2) {
+          const s = (seg[j][1] - seg[i][1]) / dx;
+          if (Math.abs(s - centerSlope) <= maxAbsSlopeDev) {
+            slopes.push(s);
+          }
         }
       }
     }
@@ -630,33 +718,96 @@ function estimateSlopeRegression(
   slopes.sort((a, b) => a - b);
   const medianSlope = slopes[slopes.length >> 1];
 
-  // Refine with OLS on inliers within 0.3% of medianSlope
-  let sumX = 0;
-  let sumY = 0;
-  let sumXX = 0;
-  let sumXY = 0;
-  let count = 0;
-  const refPt = recent[recent.length >> 1];
-  const inlierTol = Math.max(4, nominalLineSamples * 0.008);
+  // Refine with pooled within-segment demeaned OLS on inliers (invariant to per-segment intercepts!)
+  const inlierTol = Math.max(3, 2.2 * spms);
+  let num = 0;
+  let den = 0;
+  const allInliers: Array<readonly [number, number]> = [];
+  const absResiduals: number[] = [];
 
-  for (let i = 0; i < recent.length; i++) {
-    const [x, y] = recent[i];
-    const pred = refPt[1] + (x - refPt[0]) * medianSlope;
-    if (Math.abs(y - pred) <= inlierTol) {
-      sumX += x;
-      sumY += y;
-      sumXX += x * x;
-      sumXY += x * y;
-      count++;
+  for (const seg of segments) {
+    if (seg.length < 3) continue;
+    const segIntercepts = seg.map(([x, y]) => y - x * medianSlope);
+    segIntercepts.sort((a, b) => a - b);
+    const segMedIntercept = segIntercepts[segIntercepts.length >> 1];
+
+    const segInliers: Array<readonly [number, number]> = [];
+    let meanX = 0;
+    let meanY = 0;
+    for (const pt of seg) {
+      const err = Math.abs(pt[1] - (segMedIntercept + pt[0] * medianSlope));
+      if (err <= inlierTol) {
+        segInliers.push(pt);
+        meanX += pt[0];
+        meanY += pt[1];
+      }
+    }
+    if (segInliers.length < 3) continue;
+    meanX /= segInliers.length;
+    meanY /= segInliers.length;
+
+    for (const [x, y] of segInliers) {
+      const dx = x - meanX;
+      const dy = y - meanY;
+      num += dx * dy;
+      den += dx * dx;
+      allInliers.push([x, y]);
     }
   }
 
-  if (count < 3) return currentEst;
-  const denom = count * sumXX - sumX * sumX;
-  if (Math.abs(denom) < 1e-6) return currentEst;
-  const slope = (count * sumXY - sumX * sumY) / denom;
-  const maxDev = nominalLineSamples * 0.015;
-  return Math.max(nominalLineSamples - maxDev, Math.min(nominalLineSamples + maxDev, slope));
+  const rawSlope = den > 1e-6 && allInliers.length >= 3 ? num / den : medianSlope;
+  const clampedSlope = Math.max(
+    centerSlope - maxAbsSlopeDev,
+    Math.min(centerSlope + maxAbsSlopeDev, rawSlope),
+  );
+
+  // Measure per-segment residual MAD using final refined slope
+  for (const seg of segments) {
+    if (seg.length < 3) continue;
+    const segIntercepts = seg.map(([x, y]) => y - x * clampedSlope);
+    segIntercepts.sort((a, b) => a - b);
+    const segMed = segIntercepts[segIntercepts.length >> 1];
+    for (const [x, y] of seg) {
+      const err = Math.abs(y - (segMed + x * clampedSlope));
+      if (err <= inlierTol) absResiduals.push(err);
+    }
+  }
+  absResiduals.sort((a, b) => a - b);
+  const residualMad =
+    absResiduals.length > 0 ? absResiduals[absResiduals.length >> 1] : Number.POSITIVE_INFINITY;
+
+  return {
+    slope: clampedSlope,
+    inlierCount: allInliers.length,
+    totalCount: subset.length,
+    residualMad,
+    inliers: allInliers,
+  };
+}
+
+/**
+ * Robust segmented slope regression over `(frameIdx, syncPos)` pairs with
+ * discontinuity isolation and outlier rejection.
+ */
+function estimateSlopeRegression(
+  points: ReadonlyArray<readonly [number, number]>,
+  nominalLineSamples: number,
+  currentEst: number,
+  spms: number,
+  options?: { readonly global?: boolean; readonly maxPpm?: number },
+): number | null {
+  const maxPpm = options?.maxPpm ?? MAX_REALTIME_SLANT_PPM;
+  const maxDev = nominalLineSamples * (maxPpm * 1e-6);
+  const res = estimateSegmentedSlopeDetailed(
+    points,
+    nominalLineSamples,
+    currentEst,
+    maxDev,
+    spms,
+    { recentLimit: options?.global ? undefined : 64 },
+  );
+  if (!res || res.inlierCount < 3) return null;
+  return res.slope;
 }
 
 /**
@@ -724,6 +875,9 @@ export class SstvDecoder {
   private lockedFrames = 0;
   private processedFrames = 0;
   private lockedSyncs: Array<[number, number]> = [];
+  private lineSyncEnds: number[] = [];
+  private consecutiveMisses = 0;
+  private reacquireCandidate: { frameIdx: number; position: number } | null = null;
   private manualSearchCursor = 0;
   private lastCompletedFrame: DecodedFrame | null = null;
 
@@ -867,6 +1021,9 @@ export class SstvDecoder {
     this.lockedFrames = 0;
     this.processedFrames = 0;
     this.lockedSyncs = [];
+    this.lineSyncEnds = [];
+    this.consecutiveMisses = 0;
+    this.reacquireCandidate = null;
     this.manualSearchCursor = 0;
     this.lastCompletedFrame = null;
     if (this.freeRunMode) {
@@ -895,6 +1052,9 @@ export class SstvDecoder {
     this.lockedFrames = 0;
     this.processedFrames = 0;
     this.lockedSyncs = [];
+    this.lineSyncEnds = [];
+    this.consecutiveMisses = 0;
+    this.reacquireCandidate = null;
     this.image = {
       width: mode.width,
       height: mode.height,
@@ -941,6 +1101,9 @@ export class SstvDecoder {
     this.lockedFrames = 0;
     this.processedFrames = 0;
     this.lockedSyncs = [];
+    this.lineSyncEnds = [];
+    this.consecutiveMisses = 0;
+    this.reacquireCandidate = null;
     this.manualSearchCursor = 0;
     this.visDetected = false;
     this.visParityOk = null;
@@ -1281,6 +1444,9 @@ export class SstvDecoder {
     this.lockedFrames = 0;
     this.processedFrames = 0;
     this.lockedSyncs = [];
+    this.lineSyncEnds = [];
+    this.consecutiveMisses = 0;
+    this.reacquireCandidate = null;
     this.image = {
       width: mode.width,
       height: mode.height,
@@ -1352,6 +1518,8 @@ export class SstvDecoder {
         edgeSamples,
         this.frequencyOffsetHz,
         0.55,
+        0.6,
+        0.2,
       );
 
       if (!match.found) {
@@ -1374,7 +1542,7 @@ export class SstvDecoder {
       : mode.frameMs - mode.syncMs + 4;
     const winHalf = Math.max(
       8 * spms,
-      Math.min(35 * spms, 0.055 * this.estLineSamples),
+      Math.min(25 * spms, 0.055 * this.estLineSamples),
     );
 
     while (this.currentFrameIdx < this.totalFrames) {
@@ -1385,7 +1553,8 @@ export class SstvDecoder {
       let actualSyncEnd = this.expectedSyncEnd;
 
       // For frame 0 of non-Scottie VIS mode, we already locked on the exact rising edge.
-      // For all subsequent frames (and Scottie frame 0), run narrow-window matched-filter sync lock!
+      // For all subsequent frames (and Scottie frame 0), run matched-filter sync lock
+      // with slew-rate protection and 2-line confirmed wide re-acquisition after deep flywheel.
       const shouldSearchSync = this.currentFrameIdx > 0 || (mode.isScottie && this.visDetected);
 
       if (shouldSearchSync) {
@@ -1397,45 +1566,132 @@ export class SstvDecoder {
           syncSamples,
           edgeSamples,
           this.frequencyOffsetHz,
-          0.35,
+          0.48,
+          0.55,
+          0.15,
         );
 
         this.processedFrames++;
-        if (match.found) {
+        const rawErr = match.position - this.expectedSyncEnd;
+        const suspiciousNoiseHit =
+          match.found && Math.abs(rawErr) > 3.5 * spms && match.syncScore < 0.72;
+
+        if (match.found && !suspiciousNoiseHit) {
           this.syncState = 'locked';
           this.lockedFrames++;
-          this.lockedSyncs.push([this.currentFrameIdx, match.position]);
+          this.consecutiveMisses = 0;
+          this.reacquireCandidate = null;
 
-          // Update dynamic slant via robust sliding regression
-          const newSlope = estimateSlopeRegression(
-            this.lockedSyncs,
-            this.nominalLineSamples,
-            this.estLineSamples,
-          );
-          if (newSlope !== null) {
-            this.estLineSamples = newSlope;
-            this.slantPpm =
-              ((this.estLineSamples - this.nominalLineSamples) / this.nominalLineSamples) * 1e6;
+          const highConf = match.syncScore >= 0.65 && match.inBandRatio >= 0.65;
+          const gain = highConf ? 0.8 : 0.38;
+          const maxSlew = highConf
+            ? Math.min(winHalf, 5.5 * spms)
+            : Math.min(winHalf, 2.5 * spms);
+          const step = Math.max(-maxSlew, Math.min(maxSlew, gain * rawErr));
+          actualSyncEnd = this.expectedSyncEnd + step;
+
+          // Only feed clean, confident locks into slope regression and frequency offset tracking
+          if (match.syncScore >= 0.58 && match.inBandRatio >= 0.62 && Math.abs(rawErr) <= 6.0 * spms) {
+            this.lockedSyncs.push([this.currentFrameIdx, match.position]);
+
+            const newSlope = estimateSlopeRegression(
+              this.lockedSyncs,
+              this.nominalLineSamples,
+              this.estLineSamples,
+              spms,
+              { global: false, maxPpm: MAX_REALTIME_SLANT_PPM },
+            );
+            if (newSlope !== null) {
+              this.estLineSamples = newSlope;
+              this.slantPpm =
+                ((this.estLineSamples - this.nominalLineSamples) / this.nominalLineSamples) * 1e6;
+            }
           }
 
-          // Smooth phase blend: crisper when SNR is strong, smoother under noise
-          const gain = match.syncScore >= 0.65 ? 0.85 : 0.55;
-          actualSyncEnd = this.expectedSyncEnd + gain * (match.position - this.expectedSyncEnd);
-
-          // Gently track slow frequency offset drift
-          const measuredOff = match.meanSyncFreq - FREQ_SYNC;
-          if (Math.abs(measuredOff) <= 120) {
-            this.frequencyOffsetHz = this.frequencyOffsetHz * 0.92 + measuredOff * 0.08;
+          if (highConf && Math.abs(rawErr) <= 3.0 * spms) {
+            const measuredOff = match.meanSyncFreq - FREQ_SYNC;
+            if (Math.abs(measuredOff) <= 120) {
+              this.frequencyOffsetHz = this.frequencyOffsetHz * 0.94 + measuredOff * 0.06;
+            }
           }
         } else {
-          // Flywheel coasting through fadeout / burst noise: preserve estLineSamples untouched!
+          // Flywheel coasting through interference / fadeout: preserve estLineSamples untouched!
           this.syncState = 'flywheel';
           actualSyncEnd = this.expectedSyncEnd;
+          this.consecutiveMisses++;
+
+          // After >= 2 consecutive misses, run full-line wide-window search and require
+          // 2 consecutive line-spaced high-confidence sync pulses before snapping phase.
+          if (this.consecutiveMisses >= 2) {
+            const wideLo = this.expectedSyncEnd - 0.52 * this.estLineSamples;
+            const wideHi = Math.min(
+              this.frameFreqLen - edgeSamples - 2,
+              this.expectedSyncEnd + 0.52 * this.estLineSamples,
+            );
+            const wideMatch = findSyncPulseInWindow(
+              this.frameFreqs,
+              this.frameFreqLen,
+              wideLo,
+              wideHi,
+              syncSamples,
+              edgeSamples,
+              this.frequencyOffsetHz,
+              0.62,
+              0.68,
+              0.25,
+            );
+
+            if (wideMatch.found) {
+              const prevCand = this.reacquireCandidate;
+              if (prevCand !== null) {
+                const df = this.currentFrameIdx - prevCand.frameIdx;
+                if (df >= 1 && df <= 2) {
+                  const expectedDelta = df * this.estLineSamples;
+                  const spacingErr = Math.abs(
+                    wideMatch.position - prevCand.position - expectedDelta,
+                  );
+                  const tol = Math.max(2.5 * spms, 0.015 * this.estLineSamples);
+                  if (spacingErr <= tol) {
+                    // 2-line confirmed real sync pulse: snap phase cleanly back to true sync!
+                    actualSyncEnd = wideMatch.position;
+                    this.syncState = 'locked';
+                    this.lockedFrames++;
+                    this.consecutiveMisses = 0;
+                    this.reacquireCandidate = null;
+                    this.lockedSyncs.push([prevCand.frameIdx, prevCand.position]);
+                    this.lockedSyncs.push([this.currentFrameIdx, wideMatch.position]);
+                  } else {
+                    this.reacquireCandidate = {
+                      frameIdx: this.currentFrameIdx,
+                      position: wideMatch.position,
+                    };
+                  }
+                } else {
+                  this.reacquireCandidate = {
+                    frameIdx: this.currentFrameIdx,
+                    position: wideMatch.position,
+                  };
+                }
+              } else {
+                this.reacquireCandidate = {
+                  frameIdx: this.currentFrameIdx,
+                  position: wideMatch.position,
+                };
+              }
+            } else if (
+              this.reacquireCandidate &&
+              this.currentFrameIdx - this.reacquireCandidate.frameIdx > 2
+            ) {
+              this.reacquireCandidate = null;
+            }
+          }
         }
       } else {
         this.processedFrames++;
         this.lockedFrames++;
       }
+
+      this.lineSyncEnds[this.currentFrameIdx] = actualSyncEnd;
 
       const timeScale = this.estLineSamples / this.nominalLineSamples;
       const lastRow = this.renderer.decodeFrame(
@@ -1466,6 +1722,38 @@ export class SstvDecoder {
     const mode = this.mode!;
     const image = this.image!;
     const trimmedFreqs = this.frameFreqs.slice(0, this.frameFreqLen);
+    const spms = this.internalSampleRate / 1000;
+
+    // Estimate global segmented slant across the whole frame instead of only the trailing 48 lines
+    let finalSlantPpm = this.slantPpm;
+    if (this.lockedSyncs.length >= 6) {
+      const globalSlope = estimateSlopeRegression(
+        this.lockedSyncs,
+        this.nominalLineSamples,
+        this.estLineSamples,
+        spms,
+        { global: true, maxPpm: MAX_REALTIME_SLANT_PPM },
+      );
+      if (globalSlope !== null) {
+        finalSlantPpm =
+          ((globalSlope - this.nominalLineSamples) / this.nominalLineSamples) * 1e6;
+      }
+    }
+
+    // Pad lineSyncEnds if frame was stopped early via stopAndCapture()
+    const totalFrames = this.totalFrames;
+    const lineSyncEnds = new Array<number>(totalFrames);
+    const fallbackStep = this.nominalLineSamples * (1 + finalSlantPpm * 1e-6);
+    for (let f = 0; f < totalFrames; f++) {
+      if (f < this.lineSyncEnds.length && Number.isFinite(this.lineSyncEnds[f])) {
+        lineSyncEnds[f] = this.lineSyncEnds[f];
+      } else if (f > 0) {
+        lineSyncEnds[f] = lineSyncEnds[f - 1] + fallbackStep;
+      } else {
+        lineSyncEnds[f] = this.anchorSample;
+      }
+    }
+
     const frame: DecodedFrame = {
       mode,
       image: {
@@ -1475,7 +1763,7 @@ export class SstvDecoder {
       },
       visDetected: this.visDetected,
       visParityOk: this.visParityOk,
-      slantPpm: this.slantPpm,
+      slantPpm: finalSlantPpm,
       phaseMs: 0,
       frequencyOffsetHz: this.frequencyOffsetHz,
       syncQuality:
@@ -1485,6 +1773,7 @@ export class SstvDecoder {
       internalSampleRate: this.internalSampleRate,
       anchorSample: this.anchorSample,
       lockedSyncs: [...this.lockedSyncs],
+      lineSyncEnds,
     };
 
     this.lastCompletedFrame = frame;
@@ -1500,14 +1789,82 @@ export class SstvDecoder {
 }
 
 /**
+ * Computes the baseline per-frame sync-end sample position for frame `f`
+ * (using the recorded live-synced trajectory when available).
+ */
+function getBaseSyncEnd(
+  frame: DecodedFrame,
+  f: number,
+  nominalLineSamples: number,
+): number {
+  if (frame.lineSyncEnds && f < frame.lineSyncEnds.length && Number.isFinite(frame.lineSyncEnds[f])) {
+    return frame.lineSyncEnds[f];
+  }
+  return frame.anchorSample + f * nominalLineSamples * (1 + frame.slantPpm * 1e-6);
+}
+
+/**
+ * Evaluates objective horizontal sync pulse alignment energy across `frame.rawFrequencies`
+ * for a candidate `(slantPpm, phaseMs)` in the unified `redrawDecodedFrame()` coordinate space.
+ */
+function evaluateSyncAlignmentScore(
+  frame: DecodedFrame,
+  slantPpm: number,
+  phaseMs: number,
+): number {
+  const { mode, rawFrequencies, internalSampleRate, frequencyOffsetHz } = frame;
+  const totalFrames = getFrameCount(mode);
+  if (totalFrames === 0 || rawFrequencies.length === 0) return -1;
+
+  const spms = internalSampleRate / 1000;
+  const nominalLineSamples = mode.frameMs * spms;
+  const w = Math.max(4, Math.round(mode.syncMs * spms));
+  const e = Math.max(3, Math.round(2.0 * spms));
+  const syncTarget = FREQ_SYNC + frequencyOffsetHz;
+  const edgeThreshold = 1350 + frequencyOffsetHz;
+
+  const deltaPerFrame = nominalLineSamples * ((slantPpm - frame.slantPpm) * 1e-6);
+  const phaseSamples = phaseMs * spms;
+
+  const step = Math.max(1, Math.floor(totalFrames / 80));
+  let totalScore = 0;
+  let evaluated = 0;
+
+  for (let f = 0; f < totalFrames; f += step) {
+    const syncEnd = Math.round(getBaseSyncEnd(frame, f, nominalLineSamples) + phaseSamples + f * deltaPerFrame);
+    if (syncEnd - w < 0 || syncEnd + e >= rawFrequencies.length) continue;
+
+    let syncSum = 0;
+    let inBand = 0;
+    for (let i = syncEnd - w; i < syncEnd; i++) {
+      const freq = rawFrequencies[i];
+      syncSum += syncAffinity(freq, syncTarget);
+      if (Math.abs(freq - syncTarget) <= 165) inBand++;
+    }
+
+    let postSum = 0;
+    for (let i = syncEnd; i < syncEnd + e; i++) {
+      postSum += videoAffinity(rawFrequencies[i], edgeThreshold);
+    }
+
+    totalScore += syncSum / w + 0.4 * (postSum / e) + 0.25 * (inBand / w);
+    evaluated++;
+  }
+
+  return evaluated > 0 ? totalScore / evaluated : -1;
+}
+
+/**
  * Lossless post-decode redraw from retained raw frequency buffer with custom
- * Slant (ppm) and Horizontal Phase (ms) adjustments. Executes in < 5 ms.
+ * Slant (ppm) and Horizontal Phase (ms) adjustments.
+ * Anchors to `frame.lineSyncEnds` when present so applying default/manual phase offsets
+ * preserves live-synced per-line alignment across OS audio jitter or mid-frame dropouts.
  */
 export function redrawDecodedFrame(
   frame: DecodedFrame,
   adjustments: RedrawAdjustments,
 ): ImageBuffer {
-  const { mode, rawFrequencies, internalSampleRate, anchorSample } = frame;
+  const { mode, rawFrequencies, internalSampleRate } = frame;
   const renderer = new ScanlineRenderer();
   const out: ImageBuffer = {
     width: mode.width,
@@ -1515,15 +1872,17 @@ export function redrawDecodedFrame(
     data: new Uint8ClampedArray(mode.width * mode.height * 4),
   };
 
+  const spms = internalSampleRate / 1000;
+  const nominalLineSamples = mode.frameMs * spms;
   const timeScale = 1 + adjustments.slantPpm * 1e-6;
-  const lineSamples = (mode.frameMs / 1000) * internalSampleRate * timeScale;
-  const phaseSamples = (adjustments.phaseMs / 1000) * internalSampleRate;
-  const baseAnchor = anchorSample + phaseSamples;
+  const deltaPerFrame = nominalLineSamples * ((adjustments.slantPpm - frame.slantPpm) * 1e-6);
+  const phaseSamples = adjustments.phaseMs * spms;
   const freqOffset = adjustments.frequencyOffsetHz ?? frame.frequencyOffsetHz;
   const totalFrames = getFrameCount(mode);
 
   for (let f = 0; f < totalFrames; f++) {
-    const syncEnd = baseAnchor + f * lineSamples;
+    const baseSync = getBaseSyncEnd(frame, f, nominalLineSamples);
+    const syncEnd = baseSync + phaseSamples + f * deltaPerFrame;
     renderer.decodeFrame(
       mode,
       rawFrequencies,
@@ -1542,71 +1901,154 @@ export function redrawDecodedFrame(
 
 /**
  * One-click automatic global Slant & Horizontal Phase estimation over a completed frame's
- * raw frequency buffer using robust Theil-Sen / consensus line fitting.
+ * raw frequency buffer in the exact same coordinate space as `redrawDecodedFrame()`.
+ *
+ * Guardrails:
+ * - Uses full-frame discontinuity-aware segmented regression (never trailing-48-line only).
+ * - Refuses to extrapolate extreme slant/phase when sync coverage or inlier consensus is low.
+ * - Clamps slant/phase within safe bounds and verifies objective sync alignment energy
+ *   so Auto Slant can never degrade an already well-aligned frame.
  */
 export function estimateAutoSlant(
   frame: DecodedFrame,
 ): { slantPpm: number; phaseMs: number } {
-  const { mode, rawFrequencies, internalSampleRate, anchorSample, frequencyOffsetHz } = frame;
-  const nominalLineSamples = (mode.frameMs / 1000) * internalSampleRate;
+  const { mode, rawFrequencies, internalSampleRate, frequencyOffsetHz } = frame;
   const spms = internalSampleRate / 1000;
+  const nominalLineSamples = mode.frameMs * spms;
+  const totalFrames = getFrameCount(mode);
+  const safeFallback = { slantPpm: frame.slantPpm, phaseMs: 0 };
 
+  if (totalFrames < 8 || rawFrequencies.length === 0) {
+    return safeFallback;
+  }
+
+  const minRequiredPoints = Math.max(12, Math.floor(totalFrames * 0.25));
   let points: ReadonlyArray<readonly [number, number]> = frame.lockedSyncs;
 
-  // If live decode had very few locks, perform an offline pass across rawFrequencies
-  if (points.length < 4) {
+  // If live decode had low sync count, perform a disciplined offline sync pass across rawFrequencies
+  if (points.length < minRequiredPoints) {
     const collected: Array<[number, number]> = [];
-    const totalFrames = getFrameCount(mode);
     const syncSamples = mode.syncMs * spms;
     const edgeSamples = Math.max(4, Math.round(2.0 * spms));
-    const winHalf = Math.min(40 * spms, nominalLineSamples * 0.08);
-    let estLine = nominalLineSamples;
-    let cursor = anchorSample;
+    const winHalf = Math.min(30 * spms, nominalLineSamples * 0.08);
+    let estLine = nominalLineSamples * (1 + frame.slantPpm * 1e-6);
+    let cursor = getBaseSyncEnd(frame, 0, nominalLineSamples);
+    let misses = 0;
 
     for (let f = 0; f < totalFrames; f++) {
+      const searchHalf = misses >= 4 ? Math.min(nominalLineSamples * 0.45, 70 * spms) : winHalf;
       const m = findSyncPulseInWindow(
         rawFrequencies,
         rawFrequencies.length,
-        cursor - winHalf,
-        cursor + winHalf,
+        cursor - searchHalf,
+        cursor + searchHalf,
         syncSamples,
         edgeSamples,
         frequencyOffsetHz,
-        0.3,
+        0.52,
+        0.6,
+        0.18,
       );
       if (m.found) {
         collected.push([f, m.position]);
-        const s = estimateSlopeRegression(collected, nominalLineSamples, estLine);
+        misses = 0;
+        const s = estimateSlopeRegression(collected, nominalLineSamples, estLine, spms, {
+          global: false,
+          maxPpm: MAX_REALTIME_SLANT_PPM,
+        });
         if (s !== null) estLine = s;
         cursor = m.position + estLine;
       } else {
+        misses++;
         cursor += estLine;
       }
     }
-    points = collected;
+    if (collected.length > points.length) {
+      points = collected;
+    }
   }
 
-  if (points.length < 3) {
-    return { slantPpm: frame.slantPpm, phaseMs: 0 };
+  // Guardrail 1: Minimum sync count & vertical frame span coverage
+  if (points.length < minRequiredPoints) {
+    return safeFallback;
   }
 
-  const slope = estimateSlopeRegression(points, nominalLineSamples, nominalLineSamples);
-  if (slope === null) {
-    return { slantPpm: frame.slantPpm, phaseMs: 0 };
+  let minF = Infinity;
+  let maxF = -Infinity;
+  for (const [fIdx] of points) {
+    if (fIdx < minF) minF = fIdx;
+    if (fIdx > maxF) maxF = fIdx;
+  }
+  const spanRatio = (maxF - minF) / Math.max(1, totalFrames - 1);
+  if (spanRatio < 0.35) {
+    return safeFallback;
   }
 
-  // Compute median intercept to determine optimal phase offset relative to anchorSample
+  // Fit residual `(fIdx, pos - baseSyncEnd(fIdx))` directly in `redrawDecodedFrame()` coordinates.
+  // Because `baseSyncEnd(fIdx)` already tracks any mid-frame audio step/re-lock, residuals cancel
+  // out step discontinuities cleanly while still exposing any true linear slant or phase error.
+  const residuals: Array<[number, number]> = points.map(([fIdx, pos]) => [
+    fIdx,
+    pos - getBaseSyncEnd(frame, fIdx, nominalLineSamples),
+  ]);
+
+  const maxResidualSlopeDev = nominalLineSamples * (MAX_REALTIME_SLANT_PPM * 1e-6);
+  const resFit = estimateSegmentedSlopeDetailed(
+    residuals,
+    0,
+    0,
+    maxResidualSlopeDev,
+    spms,
+  );
+  if (!resFit) {
+    return safeFallback;
+  }
+
+  // Guardrail 2: Require strong inlier consensus and tight residual MAD
+  const inlierRatio = resFit.inlierCount / Math.max(1, resFit.totalCount);
+  if (
+    resFit.inlierCount < minRequiredPoints ||
+    inlierRatio < 0.55 ||
+    resFit.residualMad > 2.5 * spms
+  ) {
+    return safeFallback;
+  }
+
+  const deltaSlantPpm = (resFit.slope / nominalLineSamples) * 1e6;
+  const candSlantPpm = Math.max(
+    -MAX_REALTIME_SLANT_PPM,
+    Math.min(MAX_REALTIME_SLANT_PPM, frame.slantPpm + deltaSlantPpm),
+  );
+  const clampedDeltaPerFrame = nominalLineSamples * ((candSlantPpm - frame.slantPpm) * 1e-6);
+
+  // Median residual intercept over inliers -> relative phase correction (never extrapolated from line 0 tail!)
   const intercepts: number[] = [];
-  for (const [fIdx, pos] of points) {
-    intercepts.push(pos - fIdx * slope);
+  for (const [fIdx, resid] of resFit.inliers) {
+    intercepts.push(resid - fIdx * clampedDeltaPerFrame);
+  }
+  if (intercepts.length === 0) {
+    return safeFallback;
   }
   intercepts.sort((a, b) => a - b);
-  const optimalAnchor = intercepts[intercepts.length >> 1];
+  const rawPhaseMs = intercepts[intercepts.length >> 1] / spms;
 
-  const slantPpm = ((slope - nominalLineSamples) / nominalLineSamples) * 1e6;
-  const phaseMs = (optimalAnchor - anchorSample) / spms;
+  // Guardrail 3: Clamp phase offset to safe bounds (prevents pulling sync/green bar into frame)
+  const maxPhaseMs = Math.min(8.0, mode.frameMs * 0.05);
+  const candPhaseMs = Math.max(-maxPhaseMs, Math.min(maxPhaseMs, rawPhaseMs));
 
-  return { slantPpm, phaseMs };
+  // Guardrail 4: Objective anti-regression check on raw sync pulses
+  const baselineScore = evaluateSyncAlignmentScore(frame, frame.slantPpm, 0);
+  const candidateScore = evaluateSyncAlignmentScore(frame, candSlantPpm, candPhaseMs);
+  if (candidateScore < baselineScore + 0.005) {
+    return safeFallback;
+  }
+
+  // Skip negligible adjustments that don't meaningfully improve alignment
+  if (Math.abs(candSlantPpm - frame.slantPpm) < 8 && Math.abs(candPhaseMs) < 0.15) {
+    return safeFallback;
+  }
+
+  return { slantPpm: candSlantPpm, phaseMs: candPhaseMs };
 }
 
 /**
