@@ -168,6 +168,7 @@ export class SstvAudioEngine {
   private txSource: AudioBufferSourceNode | null = null;
   private txSources: AudioBufferSourceNode[] = [];
   private txGainNode: GainNode | null = null;
+  private txVolume = 0.5;
 
   // Delta-interval RX dropout monitor (immune to long-term crystal ppm drift)
   private rxTimingHistory: Array<{ wallMs: number; sampleCount: number }> = [];
@@ -706,6 +707,28 @@ export class SstvAudioEngine {
     });
   }
 
+  getTxVolume(): number {
+    return this.txVolume;
+  }
+
+  /**
+   * Adjusts live TX speaker playback gain (`0..1`, default `0.5` = 50% on every page load).
+   * Updates active playback smoothly in real time without affecting exported WAV amplitude.
+   */
+  setTxVolume(volume: number): void {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 0.5));
+    this.txVolume = clamped;
+    if (this.txGainNode && this.ctx) {
+      const now = this.ctx.currentTime;
+      try {
+        this.txGainNode.gain.cancelScheduledValues(now);
+        this.txGainNode.gain.setTargetAtTime(clamped, now, 0.015);
+      } catch {
+        this.txGainNode.gain.value = clamped;
+      }
+    }
+  }
+
   /**
    * Plays encoded SSTV PCM out through speakers with live scanline progress callbacks
    * aligned to the real hardware audio clock (compensating baseLatency + outputLatency).
@@ -722,7 +745,7 @@ export class SstvAudioEngine {
 
     const includeVis = options?.includeVis ?? true;
     const includeVox = options?.includeVox ?? false;
-    const volume = options?.volume ?? 0.9;
+    const volume = options?.volume ?? this.txVolume;
     this.txHeaderMs =
       (includeVox ? 800 : 0) + (includeVis ? 910 : 0) + (mode.isScottie ? mode.syncMs : 0);
     this.txDurationMs =
@@ -845,7 +868,7 @@ export class SstvAudioEngine {
     const timing = resolveWefaxTiming(meta.timingPreset);
     const lineMs = getWefaxLineMs(meta.lpm);
     const phasingLines = Math.max(0, Math.round((timing.phasingSec * 1000) / lineMs));
-    const volume = meta.volume ?? 0.9;
+    const volume = meta.volume ?? this.txVolume;
     const isColor = meta.color ?? false;
 
     this.txHeaderMs = timing.startSec * 1000 + phasingLines * lineMs;

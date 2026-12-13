@@ -3,6 +3,7 @@ import type { MouseEvent } from 'react';
 import type { WefaxScanLinePatch } from '../../audio';
 import { WEFAX_MAX_LINES } from '../../dsp';
 import type { ImageBuffer } from '../../dsp';
+import type { LivePreviewMode } from '../../settings';
 import { mapClientPointToImageCoords } from './canvasCoords';
 
 const BLOCK_ROWS = 256;
@@ -17,6 +18,7 @@ interface WefaxLiveCanvasProps {
   readonly width: number;
   readonly currentLine: number;
   readonly autoScroll: boolean;
+  readonly previewMode: LivePreviewMode;
   readonly tapAlignActive: boolean;
   readonly maxHeightCss: string;
   readonly badgeText: string | null;
@@ -42,6 +44,7 @@ export const WefaxLiveCanvas = forwardRef<WefaxLiveCanvasHandle, WefaxLiveCanvas
       width,
       currentLine,
       autoScroll,
+      previewMode,
       tapAlignActive,
       maxHeightCss,
       badgeText,
@@ -57,8 +60,23 @@ export const WefaxLiveCanvas = forwardRef<WefaxLiveCanvasHandle, WefaxLiveCanvas
   ) {
     const scrollBoxRef = useRef<HTMLDivElement | null>(null);
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const shiftScratchRef = useRef<HTMLCanvasElement | null>(null);
     const autoScrollRef = useRef(autoScroll);
     autoScrollRef.current = autoScroll;
+    const previewModeRef = useRef<LivePreviewMode>(previewMode);
+    previewModeRef.current = previewMode;
+
+    const getShiftScratch = (w: number, h: number): HTMLCanvasElement => {
+      if (!shiftScratchRef.current) {
+        shiftScratchRef.current = document.createElement('canvas');
+      }
+      const scratch = shiftScratchRef.current;
+      if (scratch.width !== w || scratch.height !== h) {
+        scratch.width = w;
+        scratch.height = h;
+      }
+      return scratch;
+    };
 
     const resetBackingCanvas = (targetW: number) => {
       const canvas = canvasRef.current;
@@ -71,11 +89,16 @@ export const WefaxLiveCanvas = forwardRef<WefaxLiveCanvasHandle, WefaxLiveCanvas
         ctx.fillRect(0, 0, canvas.width, canvas.height);
       }
       if (scrollBoxRef.current) {
-        scrollBoxRef.current.scrollTop = 0;
+        scrollBoxRef.current.scrollTop =
+          previewModeRef.current === 'waterfall-up' ? scrollBoxRef.current.scrollHeight : 0;
       }
     };
 
-    const ensureCanvasBlockHeight = (targetW: number, neededRows: number) => {
+    const ensureCanvasBlockHeight = (
+      targetW: number,
+      neededRows: number,
+      anchorBottom = false,
+    ) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       const safeNeeded = Math.min(WEFAX_MAX_LINES, Math.max(BLOCK_ROWS, neededRows));
@@ -104,7 +127,7 @@ export const WefaxLiveCanvas = forwardRef<WefaxLiveCanvasHandle, WefaxLiveCanvas
       if (ctx) {
         ctx.fillStyle = CANVAS_BG;
         ctx.fillRect(0, 0, canvas.width, nextH);
-        ctx.drawImage(snapshot, 0, 0);
+        ctx.drawImage(snapshot, 0, anchorBottom ? nextH - prevH : 0);
       }
     };
 
@@ -143,18 +166,15 @@ export const WefaxLiveCanvas = forwardRef<WefaxLiveCanvasHandle, WefaxLiveCanvas
       });
     }, [subscribeCanvasReset]);
 
-    // Incremental local putImageData for incoming WEFAX grayscale patches
+    // Incremental local putImageData for incoming WEFAX patches (supports Scanline, Waterfall Up & Down)
     useEffect(() => {
       return subscribeScanPatch((patch) => {
         const canvas = canvasRef.current;
         if (!canvas || patch.rowCount <= 0 || patch.width <= 0) return;
 
+        const mode = previewModeRef.current;
         const neededRows = patch.startRow + patch.rowCount;
-        if (patch.isFullRedraw) {
-          ensureCanvasBlockHeight(patch.width, neededRows);
-        } else {
-          ensureCanvasBlockHeight(patch.width, neededRows);
-        }
+        ensureCanvasBlockHeight(patch.width, neededRows, mode === 'waterfall-up');
 
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
@@ -181,17 +201,49 @@ export const WefaxLiveCanvas = forwardRef<WefaxLiveCanvasHandle, WefaxLiveCanvas
         } else {
           return;
         }
-        ctx.putImageData(new ImageData(rgba, patch.width, patch.rowCount), 0, patch.startRow);
 
-        // Smoothly follow latest scanline ONLY when needed
-        if (autoScrollRef.current && scrollBoxRef.current && canvas.height > 0) {
-          const box = scrollBoxRef.current;
-          const renderedH = canvas.clientHeight;
-          const latestY = ((patch.startRow + patch.rowCount) / canvas.height) * renderedH;
-          const desiredBottom = latestY + 24;
-          if (desiredBottom > box.scrollTop + box.clientHeight) {
-            box.scrollTop = Math.max(0, desiredBottom - box.clientHeight);
+        if (mode === 'scanline') {
+          ctx.putImageData(new ImageData(rgba, patch.width, patch.rowCount), 0, patch.startRow);
+          if (autoScrollRef.current && scrollBoxRef.current && canvas.height > 0) {
+            const box = scrollBoxRef.current;
+            const renderedH = canvas.clientHeight;
+            const latestY = ((patch.startRow + patch.rowCount) / canvas.height) * renderedH;
+            const desiredBottom = latestY + 24;
+            if (desiredBottom > box.scrollTop + box.clientHeight) {
+              box.scrollTop = Math.max(0, desiredBottom - box.clientHeight);
+            }
           }
+          return;
+        }
+
+        const w = canvas.width;
+        const h = canvas.height;
+
+        // mode === 'waterfall-up': newest scanlines enter from bottom and push older rows upward
+        if (patch.isFullRedraw) {
+          ctx.fillStyle = CANVAS_BG;
+          ctx.fillRect(0, 0, w, h);
+          const yDst = Math.max(0, h - patch.rowCount);
+          ctx.putImageData(new ImageData(rgba, patch.width, patch.rowCount), 0, yDst);
+        } else {
+          const shift = Math.min(h, patch.rowCount);
+          if (shift < h) {
+            const scratch = getShiftScratch(w, h);
+            const sctx = scratch.getContext('2d');
+            if (sctx) {
+              sctx.drawImage(canvas, 0, 0);
+              ctx.fillStyle = CANVAS_BG;
+              ctx.fillRect(0, 0, w, h);
+              ctx.drawImage(scratch, 0, shift, w, h - shift, 0, 0, w, h - shift);
+            }
+          }
+          const srcRowOffset = patch.rowCount - shift;
+          const patchSlice =
+            srcRowOffset > 0 ? rgba.subarray(srcRowOffset * w * 4) : rgba;
+          ctx.putImageData(new ImageData(new Uint8ClampedArray(patchSlice), w, shift), 0, h - shift);
+        }
+        if (autoScrollRef.current && scrollBoxRef.current) {
+          scrollBoxRef.current.scrollTop = scrollBoxRef.current.scrollHeight;
         }
       });
     }, [subscribeScanPatch]);

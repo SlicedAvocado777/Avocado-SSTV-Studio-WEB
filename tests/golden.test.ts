@@ -51,8 +51,11 @@ describe('External Golden WAV Cross-Validation (pySSTV -> Self Rx)', () => {
       expect(frame!.image.width).toBe(tc.expectedWidth);
       expect(frame!.image.height).toBe(tc.expectedHeight);
 
+      // External pySSTV/Pillow grayscale fixtures use BT.601 luma
+      const grayscaleMode = tc.grayscale ? 'bt601' : undefined;
       const metrics = compareImages(refImage, frame!.image, {
         grayscaleOnly: tc.grayscale,
+        grayscaleMode,
       });
 
       // Verify top 3 rows and bottom third have no VIS/start-sync misalignment or accumulated slant
@@ -60,12 +63,14 @@ describe('External Golden WAV Cross-Validation (pySSTV -> Self Rx)', () => {
         startRow: 0,
         endRow: 3,
         grayscaleOnly: tc.grayscale,
+        grayscaleMode,
       });
       const bottomStart = Math.floor(tc.expectedHeight * 0.65);
       const bottomMetrics = compareImages(refImage, frame!.image, {
         startRow: bottomStart,
         endRow: tc.expectedHeight,
         grayscaleOnly: tc.grayscale,
+        grayscaleMode,
       });
 
       console.info(

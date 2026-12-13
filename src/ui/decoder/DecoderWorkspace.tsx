@@ -6,6 +6,7 @@ import {
   ChevronRight,
   ChevronUp,
   Crosshair,
+  Download,
   FileAudio,
   Mic,
   MicOff,
@@ -49,9 +50,14 @@ import { groupModesByFamily } from '../composer/types';
 import {
   buildWefaxDisplayMode,
   imageBufferToThumbnailUrl,
+  triggerImageDownload,
 } from '../../hooks/useSstvSession';
 import type { CapturedGalleryItem } from '../../hooks/useSstvSession';
 import { formatMessage, useI18n } from '../../i18n';
+import {
+  ensurePixelWatermarkFontLoaded,
+  useWatermarkSettings,
+} from '../../settings';
 import { CoalescedRedrawScheduler } from './redrawScheduler';
 import { SpectrumWaterfall } from './SpectrumWaterfall';
 import { WefaxLiveCanvas } from './WefaxLiveCanvas';
@@ -159,6 +165,7 @@ export function DecoderWorkspace({
   onToast,
 }: DecoderWorkspaceProps) {
   const { t } = useI18n();
+  const { settings: watermarkSettings } = useWatermarkSettings();
   const isWefax = protocol === 'wefax';
   const modeGroups = useMemo(() => groupModesByFamily(t.modeFamilies), [t.modeFamilies]);
   const [fallbackModeId, setFallbackModeId] = useState('robot36');
@@ -175,6 +182,10 @@ export function DecoderWorkspace({
   const [wefaxTapAlignActive, setWefaxTapAlignActive] = useState(false);
 
   const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sstvShiftScratchRef = useRef<HTMLCanvasElement | null>(null);
+  const sstvWaterfallLastEndRowRef = useRef(-1);
+  const livePreviewModeRef = useRef(watermarkSettings.livePreviewMode);
+  livePreviewModeRef.current = watermarkSettings.livePreviewMode;
   const wefaxCanvasRef = useRef<WefaxLiveCanvasHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -198,10 +209,17 @@ export function DecoderWorkspace({
   }, []);
 
   // Reset & clear live canvas whenever Free-run starts or VIS formal decode preempts!
+  // In Waterfall modes (Robot 36 style), preserve the rolling canvas when dimensions match so
+  // incoming frames flow continuously upward/downward without an abrupt blank flash.
   useEffect(() => {
     return subscribeLiveCanvasReset((w, h) => {
+      sstvWaterfallLastEndRowRef.current = -1;
       const canvas = liveCanvasRef.current;
       if (!canvas) return;
+      const isWaterfall = livePreviewModeRef.current !== 'scanline';
+      if (isWaterfall && canvas.width === w && canvas.height === h) {
+        return;
+      }
       canvas.width = w;
       canvas.height = h;
       const ctx = canvas.getContext('2d');
@@ -213,22 +231,79 @@ export function DecoderWorkspace({
   }, [subscribeLiveCanvasReset]);
 
   // Paint incremental scanline patches directly onto live canvas at 0 React overhead
+  // (supports Scanline, Waterfall Up, and Waterfall Down preview modes)
   useEffect(() => {
     return subscribeScanPatch((patch) => {
       const canvas = liveCanvasRef.current;
-      if (!canvas) return;
+      if (!canvas || patch.width <= 0 || patch.height <= 0 || patch.rowCount <= 0) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
       if (canvas.width !== patch.width || canvas.height !== patch.height) {
         canvas.width = patch.width;
         canvas.height = patch.height;
+        sstvWaterfallLastEndRowRef.current = -1;
+        ctx.fillStyle = '#232220';
+        ctx.fillRect(0, 0, patch.width, patch.height);
       }
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      const imgData = new ImageData(
-        new Uint8ClampedArray(patch.rgba),
-        patch.width,
-        patch.rowCount,
+
+      const mode = livePreviewModeRef.current;
+      if (mode === 'scanline') {
+        sstvWaterfallLastEndRowRef.current = patch.startRow + patch.rowCount - 1;
+        const imgData = new ImageData(
+          new Uint8ClampedArray(patch.rgba),
+          patch.width,
+          patch.rowCount,
+        );
+        ctx.putImageData(imgData, 0, patch.startRow);
+        return;
+      }
+
+      const w = patch.width;
+      const h = patch.height;
+      const endRow = patch.startRow + patch.rowCount - 1;
+      const prevEndRow = sstvWaterfallLastEndRowRef.current;
+
+      // Compute strictly how many BRAND-NEW rows arrived.
+      // Robot 36 Color (YUV 4:2:0) retroactively re-emits the previous row along with the new row
+      // (startRow <= prevEndRow < endRow): shifting only by `newRows` while painting all `paintRows`
+      // keeps exact 1:1 vertical proportions AND updates the previous row's chroma in place!
+      let newRows: number;
+      if (prevEndRow < 0 || patch.startRow > prevEndRow || endRow < prevEndRow) {
+        // Fresh frame, contiguous non-overlapping patch (e.g. PD 2-line), or Free-run wrap-around
+        newRows = patch.rowCount;
+      } else {
+        newRows = endRow - prevEndRow;
+      }
+      sstvWaterfallLastEndRowRef.current = endRow;
+
+      const shift = Math.min(h, Math.max(0, newRows));
+      const paintRows = Math.min(h, patch.rowCount);
+
+      if (!sstvShiftScratchRef.current) {
+        sstvShiftScratchRef.current = document.createElement('canvas');
+      }
+      const scratch = sstvShiftScratchRef.current;
+      if (scratch.width !== w || scratch.height !== h) {
+        scratch.width = w;
+        scratch.height = h;
+      }
+      const sctx = scratch.getContext('2d');
+
+      const srcRowOffset = patch.rowCount - paintRows;
+      const slice =
+        srcRowOffset > 0 ? patch.rgba.subarray(srcRowOffset * w * 4) : patch.rgba;
+
+      // mode === 'waterfall-up': newest scanlines enter from bottom and push previous rows upward
+      if (sctx && shift > 0 && shift < h) {
+        sctx.drawImage(canvas, 0, 0);
+        ctx.drawImage(scratch, 0, shift, w, h - shift, 0, 0, w, h - shift);
+      }
+      ctx.putImageData(
+        new ImageData(new Uint8ClampedArray(slice), w, paintRows),
+        0,
+        h - paintRows,
       );
-      ctx.putImageData(imgData, 0, patch.startRow);
     });
   }, [subscribeScanPatch]);
 
@@ -765,6 +840,7 @@ export function DecoderWorkspace({
         width={wefaxStatus.width || getWefaxWidth(wefaxIoc)}
         currentLine={wefaxStatus.currentLine}
         autoScroll={wefaxAutoScroll}
+        previewMode={watermarkSettings.livePreviewMode}
         tapAlignActive={wefaxTapAlignActive}
         maxHeightCss={maxCanvasHeight}
         badgeText={
@@ -1536,14 +1612,43 @@ export function DecoderWorkspace({
                         {(item.syncQuality * 100).toFixed(0)}%
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      aria-label={t.decoder.discardFrameAria}
-                      onClick={() => onDiscardGalleryItem(item.frameId)}
-                      className="flex h-7 w-7 shrink-0 items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--accent-terracotta-text)]"
-                    >
-                      <Trash2 size={12} strokeWidth={1.4} />
-                    </button>
+                    <div className="flex shrink-0 items-center">
+                      <button
+                        type="button"
+                        aria-label={t.decoder.downloadFrameAria}
+                        onClick={() => {
+                          const runDownload = () => {
+                            const res = triggerImageDownload(item, 'png', false, watermarkSettings);
+                            if (res.clamped) {
+                              onToast(
+                                formatMessage(t.modal.toastUpscaleClamped, {
+                                  requested: res.requestedFactor,
+                                  effective: res.effectiveFactor,
+                                }),
+                              );
+                            } else {
+                              onToast(t.modal.toastPngDownloaded);
+                            }
+                          };
+                          if (watermarkSettings.enabled && watermarkSettings.fontStyle === 'pixel') {
+                            void ensurePixelWatermarkFontLoaded().then(runDownload);
+                          } else {
+                            runDownload();
+                          }
+                        }}
+                        className="flex h-7 w-7 shrink-0 items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                      >
+                        <Download size={12} strokeWidth={1.4} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t.decoder.discardFrameAria}
+                        onClick={() => onDiscardGalleryItem(item.frameId)}
+                        className="flex h-7 w-7 shrink-0 items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--accent-terracotta-text)]"
+                      >
+                        <Trash2 size={12} strokeWidth={1.4} />
+                      </button>
+                    </div>
                   </div>
                 </div>
               ))}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ImageBuffer, ResampleMethod, SstvModeSpec } from '../../dsp';
 import {
   RESAMPLE_METHOD_OPTIONS,
+  applyOklabGrayscaleRgba,
   preprocessWefaxLuminance,
   resampleImage,
   rgbToLuminance,
@@ -98,6 +99,8 @@ export function SharpenPreviewPanel({
           rgba[i + 2] = finalLum;
         }
       }
+    } else if (grayscalePreview) {
+      applyOklabGrayscaleRgba(rgba);
     }
     const imgData = new ImageData(rgba, sharpened.width, sharpened.height);
     ctx.putImageData(imgData, 0, 0);
@@ -132,7 +135,7 @@ export function SharpenPreviewPanel({
     }
     renderPreview(downscaledRef.current, sharpenStrength, holdingOriginal);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sharpenStrength, holdingOriginal, isWefax, wefaxColor, wefaxHighContrast, wefaxInvertImage]);
+  }, [sharpenStrength, holdingOriginal, isWefax, wefaxColor, wefaxHighContrast, wefaxInvertImage, grayscalePreview]);
 
   const activeMethodText = t.resample[resampleMethod];
 
@@ -181,7 +184,6 @@ export function SharpenPreviewPanel({
           className="block max-h-[300px] max-w-full h-auto w-auto object-contain"
           style={{
             aspectRatio: `${outAspect}`,
-            filter: !isWefax && grayscalePreview ? 'grayscale(100%)' : undefined,
           }}
         />
         <div className="pointer-events-none absolute right-2 top-2 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2 py-0.5 text-[10px] tracking-wider text-[var(--ink-primary)]">

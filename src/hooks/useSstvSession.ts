@@ -24,6 +24,13 @@ import type {
   WefaxSplitPhase,
 } from '../dsp';
 import { formatMessage, useI18n } from '../i18n';
+import {
+  buildExportFilename,
+  ensurePixelWatermarkFontLoaded,
+  renderExportDataUrl,
+  useWatermarkSettings,
+} from '../settings';
+import type { ExportCanvasResult, WatermarkMetadata, WatermarkSettings } from '../settings';
 
 export interface WefaxCaptureMeta {
   readonly ioc: WefaxIoc;
@@ -139,60 +146,67 @@ export function imageBufferToThumbnailUrl(image: ImageBuffer, maxDim = 360): str
   return sharedThumbDstCanvas.toDataURL('image/jpeg', 0.88);
 }
 
+export function resolveProtocolUpscaleFactor(
+  protocol: RadioProtocol | undefined,
+  settings?: WatermarkSettings,
+): number {
+  if (!settings) return 1;
+  const cfg = protocol === 'wefax' ? settings.wefaxUpscale : settings.sstvUpscale;
+  return cfg.enabled ? cfg.factor : 1;
+}
+
 export function imageBufferToDataUrl(
   image: ImageBuffer,
-  options?: { format?: 'image/png' | 'image/jpeg'; quality?: number; forceAspect43?: boolean },
+  options?: {
+    format?: 'image/png' | 'image/jpeg';
+    quality?: number;
+    forceAspect43?: boolean;
+    upscaleFactor?: number;
+    watermark?: {
+      readonly settings: WatermarkSettings;
+      readonly meta: WatermarkMetadata;
+    } | null;
+  },
 ): string {
-  const canvas = document.createElement('canvas');
-  canvas.width = image.width;
-  canvas.height = image.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return '';
-  const imgData = new ImageData(
-    new Uint8ClampedArray(image.data),
-    image.width,
-    image.height,
-  );
-  ctx.putImageData(imgData, 0, 0);
-
-  if (options?.forceAspect43) {
-    const targetH = Math.round((image.width * 3) / 4);
-    if (targetH !== image.height) {
-      const scaled = document.createElement('canvas');
-      scaled.width = image.width;
-      scaled.height = targetH;
-      const sctx = scaled.getContext('2d');
-      if (sctx) {
-        sctx.imageSmoothingEnabled = true;
-        sctx.imageSmoothingQuality = 'high';
-        sctx.drawImage(canvas, 0, 0, scaled.width, scaled.height);
-        return scaled.toDataURL(options.format ?? 'image/png', options.quality);
-      }
-    }
-  }
-
-  return canvas.toDataURL(options?.format ?? 'image/png', options?.quality);
+  return renderExportDataUrl(image, options).dataUrl;
 }
 
 export function triggerImageDownload(
   item: { protocol?: RadioProtocol; mode: SstvModeSpec; image: ImageBuffer; timestamp: number },
   format: 'png' | 'jpg' = 'png',
   forceAspect43 = false,
-): void {
+  watermarkSettings?: WatermarkSettings,
+): ExportCanvasResult {
   const mime = format === 'jpg' ? 'image/jpeg' : 'image/png';
-  const url = imageBufferToDataUrl(item.image, {
+  const upscaleFactor = resolveProtocolUpscaleFactor(item.protocol, watermarkSettings);
+  const res = renderExportDataUrl(item.image, {
     format: mime,
     quality: format === 'jpg' ? 0.92 : undefined,
     forceAspect43: item.protocol === 'wefax' ? false : forceAspect43,
+    upscaleFactor,
+    watermark: watermarkSettings
+      ? {
+          settings: watermarkSettings,
+          meta: {
+            modeName: item.mode.name,
+            timestamp: item.timestamp,
+          },
+        }
+      : null,
   });
-  const ts = new Date(item.timestamp).toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const a = document.createElement('a');
-  a.href = url;
-  const prefix = item.protocol === 'wefax' ? 'wefax' : 'sstv';
-  a.download = `${prefix}-${item.mode.shortName.toLowerCase()}-${ts}.${format}`;
+  a.href = res.dataUrl;
+  a.download = buildExportFilename({
+    prefix: item.protocol === 'wefax' ? 'wefax' : 'sstv',
+    modeTag: item.mode.shortName,
+    timestamp: item.timestamp,
+    ext: format,
+    order: watermarkSettings?.filenameOrder,
+  });
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
+  return res;
 }
 
 const INITIAL_LIFECYCLE: AudioLifecycleState = {
@@ -248,6 +262,7 @@ const INITIAL_WEFAX_STATUS: WefaxDecoderStatus = {
 
 export function useSstvSession(isMobile: boolean) {
   const { t } = useI18n();
+  const { settings: watermarkSettings } = useWatermarkSettings();
   const [protocol, setProtocolState] = useState<RadioProtocol>('sstv');
   const [workspaceMode, setWorkspaceModeState] = useState<WorkspaceMode>('decode');
   const [audioState, setAudioState] = useState<AudioLifecycleState>(INITIAL_LIFECYCLE);
@@ -275,6 +290,8 @@ export function useSstvSession(isMobile: boolean) {
 
   const autoSaveRef = useRef(autoSave);
   autoSaveRef.current = autoSave;
+  const watermarkSettingsRef = useRef(watermarkSettings);
+  watermarkSettingsRef.current = watermarkSettings;
 
   // Subscriber refs for zero-React-overhead 60fps canvas updates
   const spectrumListenersRef = useRef(new Set<(frame: SpectrumFrame) => void>());
@@ -326,9 +343,25 @@ export function useSstvSession(isMobile: boolean) {
     setPendingConfirm(item);
 
     if (autoSaveRef.current) {
-      triggerImageDownload(item, 'png', false);
+      const wm = watermarkSettingsRef.current;
+      const runAutoDownload = () => {
+        const res = triggerImageDownload(item, 'png', false, wm);
+        if (res.clamped) {
+          showToast(
+            formatMessage(t.modal.toastUpscaleClamped, {
+              requested: res.requestedFactor,
+              effective: res.effectiveFactor,
+            }),
+          );
+        }
+      };
+      if (wm.enabled && wm.fontStyle === 'pixel') {
+        void ensurePixelWatermarkFontLoaded().then(runAutoDownload);
+      } else {
+        runAutoDownload();
+      }
     }
-  }, []);
+  }, [showToast, t.modal.toastUpscaleClamped]);
 
   const handleCompletedWefaxCapture = useCallback((event: CompletedWefaxCaptureEvent) => {
     const { frame, isTxMonitor, disposition, timestamp } = event;
@@ -366,9 +399,25 @@ export function useSstvSession(isMobile: boolean) {
     setPendingConfirm(item);
 
     if (autoSaveRef.current) {
-      triggerImageDownload(item, 'png', false);
+      const wm = watermarkSettingsRef.current;
+      const runAutoDownload = () => {
+        const res = triggerImageDownload(item, 'png', false, wm);
+        if (res.clamped) {
+          showToast(
+            formatMessage(t.modal.toastUpscaleClamped, {
+              requested: res.requestedFactor,
+              effective: res.effectiveFactor,
+            }),
+          );
+        }
+      };
+      if (wm.enabled && wm.fontStyle === 'pixel') {
+        void ensurePixelWatermarkFontLoaded().then(runAutoDownload);
+      } else {
+        runAutoDownload();
+      }
     }
-  }, []);
+  }, [showToast, t.modal.toastUpscaleClamped]);
 
   if (!engineRef.current) {
     engineRef.current = new SstvAudioEngine({

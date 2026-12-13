@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { decodeWav, encodeWav, sharpenImage } from '../src/dsp';
+import {
+  applyOklabGrayscaleRgba,
+  decodeWav,
+  decodeWefaxOffline,
+  encodeWav,
+  encodeWefax,
+  rgbToBt601Luminance,
+  rgbToLuminance,
+  rgbToOklabGrayscale,
+  rgbToOklabL,
+  sharpenImage,
+} from '../src/dsp';
 import type { ImageBuffer } from '../src/dsp';
 
 function createEdgeImage(width: number, height: number): ImageBuffer {
@@ -104,6 +115,102 @@ describe('WAV Encoder & Decoder Round-Trip', () => {
         maxErr = Math.max(maxErr, Math.abs(pcm[i] - decoded.samples[i]));
       }
       expect(maxErr).toBeLessThan(1e-4);
+    }
+  });
+});
+
+describe('OKLab Color -> B&W Perceptual Conversion', () => {
+  it('preserves exact grayscale identity (v, v, v) -> v for all 0..255', () => {
+    for (let v = 0; v <= 255; v++) {
+      expect(rgbToOklabGrayscale(v, v, v)).toBe(v);
+      expect(rgbToLuminance(v, v, v)).toBe(v);
+      // Verify the continuous OKLab formula itself agrees with identity on neutral grays
+      const L = rgbToOklabL(v, v, v);
+      const lin = L * L * L;
+      const srgb = (lin <= 0.0031308 ? 12.92 * lin : 1.055 * Math.pow(lin, 1 / 2.4) - 0.055) * 255;
+      expect(Math.abs(srgb - v)).toBeLessThan(0.05);
+    }
+  });
+
+  it('matches Björn Ottosson OKLab perceptual lightness on primary and secondary sRGB colors', () => {
+    // Exact analytical sRGB values for Björn Ottosson oklab(L, 0, 0) -> linear (L^3) -> sRGB
+    const expected: ReadonlyArray<readonly [string, number, number, number, number]> = [
+      ['Red', 255, 0, 0, 136.36],
+      ['Green', 0, 255, 0, 210.86],
+      ['Blue', 0, 0, 255, 85.68],
+      ['Yellow', 255, 255, 0, 244.28],
+      ['Cyan', 0, 255, 255, 223.57],
+      ['Magenta', 255, 0, 255, 158.74],
+    ];
+    for (const [name, r, g, b, target] of expected) {
+      const actual = rgbToOklabGrayscale(r, g, b);
+      expect(Math.abs(actual - target), `${name}: got ${actual.toFixed(2)}`).toBeLessThan(0.1);
+    }
+
+    // Saturated blue & red must stay substantially brighter than legacy gamma BT.601
+    expect(rgbToLuminance(0, 0, 255) - rgbToBt601Luminance(0, 0, 255)).toBeGreaterThan(55);
+    expect(rgbToLuminance(255, 0, 0) - rgbToBt601Luminance(255, 0, 0)).toBeGreaterThan(55);
+  });
+
+  it('converts RGBA buffers in-place with alpha preserved', () => {
+    const rgba = new Uint8ClampedArray([
+      255, 0, 0, 200,
+      0, 0, 255, 128,
+      128, 128, 128, 255,
+    ]);
+    applyOklabGrayscaleRgba(rgba);
+
+    expect(rgba[0]).toBe(rgba[1]);
+    expect(rgba[1]).toBe(rgba[2]);
+    expect(rgba[0]).toBe(136);
+    expect(rgba[3]).toBe(200);
+
+    expect(rgba[4]).toBe(rgba[5]);
+    expect(rgba[5]).toBe(rgba[6]);
+    expect(rgba[4]).toBe(86);
+    expect(rgba[7]).toBe(128);
+
+    expect(rgba[8]).toBe(128);
+    expect(rgba[9]).toBe(128);
+    expect(rgba[10]).toBe(128);
+    expect(rgba[11]).toBe(255);
+  });
+
+  it('encodes color input into OKLab perceptual grayscale in Monochrome WEFAX', () => {
+    const width = 905; // IOC 288
+    const height = 24;
+    const data = new Uint8ClampedArray(width * height * 4);
+    const stripes: ReadonlyArray<readonly [number, number, number]> = [
+      [255, 0, 0],
+      [0, 255, 0],
+      [0, 0, 255],
+    ];
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const stripe = stripes[Math.min(2, Math.floor((x * 3) / width))];
+        const o = (y * width + x) * 4;
+        data[o] = stripe[0];
+        data[o + 1] = stripe[1];
+        data[o + 2] = stripe[2];
+        data[o + 3] = 255;
+      }
+    }
+
+    const encoded = encodeWefax(
+      { width, height, data },
+      { ioc: 288, lpm: 120, color: false, timingPreset: 'fast', sampleRate: 48000 },
+    );
+    const frame = decodeWefaxOffline(encoded.samples, 48000, { lpm: 120 });
+    expect(frame).not.toBeNull();
+
+    // Sample interior of each stripe (middle row) and compare to OKLab vs BT.601
+    const midY = Math.floor(frame!.height / 2);
+    const sampleXs = [Math.floor(width / 6), Math.floor(width / 2), Math.floor((width * 5) / 6)];
+    for (let i = 0; i < 3; i++) {
+      const [r, g, b] = stripes[i];
+      const decodedGray = frame!.grayscale[midY * width + sampleXs[i]];
+      const oklabExpected = rgbToOklabGrayscale(r, g, b);
+      expect(Math.abs(decodedGray - oklabExpected)).toBeLessThanOrEqual(5);
     }
   });
 });

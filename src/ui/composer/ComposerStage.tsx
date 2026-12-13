@@ -6,6 +6,7 @@ import {
   useState,
 } from 'react';
 import Konva from 'konva';
+import { applyOklabGrayscaleRgba } from '../../dsp';
 import type { ImageBuffer, SstvModeSpec } from '../../dsp';
 import { formatMessage, useI18n } from '../../i18n';
 import { getLogicalArtboardSize } from './types';
@@ -98,6 +99,10 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
     const guideGroupRef = useRef<Konva.Group | null>(null);
     const transformerRef = useRef<Konva.Transformer | null>(null);
     const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+    const grayscaleImageCacheRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
+    const grayscalePreviewRef = useRef(grayscalePreview);
+    grayscalePreviewRef.current = grayscalePreview;
+    const isExportingRef = useRef(false);
     const [imageVersion, setImageVersion] = useState(0);
     const [containerWidth, setContainerWidth] = useState(480);
     const [viewportHeight, setViewportHeight] = useState(
@@ -318,6 +323,28 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
       const uiLayer = new Konva.Layer();
       const guideGroup = new Konva.Group({ listening: false });
 
+      // Cap contentLayer DPR at 2x so live OKLab grayscale preview stays crisp & fast on 3x phones
+      if (typeof window !== 'undefined' && window.devicePixelRatio > 2) {
+        contentLayer.getCanvas().setPixelRatio(2);
+      }
+
+      // True OKLab perceptual grayscale post-pass on the artboard content canvas
+      // (keeps uiLayer selection handles & snap guides crisp and colored, and skipped during export)
+      contentLayer.on('draw', () => {
+        if (!grayscalePreviewRef.current || isExportingRef.current) return;
+        const nativeCanvas = contentLayer.getNativeCanvasElement();
+        if (!nativeCanvas || nativeCanvas.width <= 0 || nativeCanvas.height <= 0) return;
+        const nativeCtx = nativeCanvas.getContext('2d');
+        if (!nativeCtx) return;
+        try {
+          const imgData = nativeCtx.getImageData(0, 0, nativeCanvas.width, nativeCanvas.height);
+          applyOklabGrayscaleRgba(imgData.data);
+          nativeCtx.putImageData(imgData, 0, 0);
+        } catch {
+          // Ignore tainted canvas errors if any cross-origin image lacks CORS headers
+        }
+      });
+
       const transformer = new Konva.Transformer({
         keepRatio: true,
         rotateEnabled: true,
@@ -527,9 +554,34 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
           const htmlImg = imageCacheRef.current.get(layer.src);
           if (!htmlImg) continue;
 
+          let imageSource: HTMLImageElement | HTMLCanvasElement = htmlImg;
+          if (layer.grayscale) {
+            const cachedGray = grayscaleImageCacheRef.current.get(layer.src);
+            if (cachedGray) {
+              imageSource = cachedGray;
+            } else {
+              const w = htmlImg.naturalWidth || htmlImg.width;
+              const h = htmlImg.naturalHeight || htmlImg.height;
+              if (w > 0 && h > 0) {
+                const off = document.createElement('canvas');
+                off.width = w;
+                off.height = h;
+                const octx = off.getContext('2d');
+                if (octx) {
+                  octx.drawImage(htmlImg, 0, 0, w, h);
+                  const imgData = octx.getImageData(0, 0, w, h);
+                  applyOklabGrayscaleRgba(imgData.data);
+                  octx.putImageData(imgData, 0, 0);
+                  grayscaleImageCacheRef.current.set(layer.src, off);
+                  imageSource = off;
+                }
+              }
+            }
+          }
+
           const node = new Konva.Image({
             id: layer.id,
-            image: htmlImg,
+            image: imageSource,
             x: layer.x,
             y: layer.y,
             width: layer.width,
@@ -682,6 +734,11 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [layers, backgroundColor, logical.width, logical.height, selectedId, imageVersion]);
 
+    // Re-draw artboard whenever OKLab grayscale preview toggles
+    useEffect(() => {
+      contentLayerRef.current?.draw();
+    }, [grayscalePreview]);
+
     // Expose crisp high-resolution logical artboard export (downscaled downstream by resampleImage)
     useImperativeHandle(
       ref,
@@ -691,28 +748,32 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
           if (!contentLayer) return null;
 
           const prevScale = { x: contentLayer.scaleX(), y: contentLayer.scaleY() };
-          contentLayer.scale({ x: 1, y: 1 });
-          contentLayer.draw();
+          isExportingRef.current = true;
+          try {
+            contentLayer.scale({ x: 1, y: 1 });
+            contentLayer.draw();
 
-          const canvas = contentLayer.toCanvas({
-            x: 0,
-            y: 0,
-            width: logical.width,
-            height: logical.height,
-            pixelRatio: 1,
-          });
+            const canvas = contentLayer.toCanvas({
+              x: 0,
+              y: 0,
+              width: logical.width,
+              height: logical.height,
+              pixelRatio: 1,
+            });
 
-          contentLayer.scale(prevScale);
-          contentLayer.batchDraw();
-
-          const ctx = canvas.getContext('2d');
-          if (!ctx) return null;
-          const imgData = ctx.getImageData(0, 0, logical.width, logical.height);
-          return {
-            width: logical.width,
-            height: logical.height,
-            data: new Uint8ClampedArray(imgData.data),
-          };
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return null;
+            const imgData = ctx.getImageData(0, 0, logical.width, logical.height);
+            return {
+              width: logical.width,
+              height: logical.height,
+              data: new Uint8ClampedArray(imgData.data),
+            };
+          } finally {
+            isExportingRef.current = false;
+            contentLayer.scale(prevScale);
+            contentLayer.batchDraw();
+          }
         },
       }),
       [logical.width, logical.height],
@@ -725,7 +786,6 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
         : null;
 
     const filterParts: string[] = [];
-    if (grayscalePreview) filterParts.push('grayscale(100%)');
     if (highContrastPreview) filterParts.push('contrast(1.45)');
     if (invertPreview) filterParts.push('invert(100%)');
     const stageFilter = filterParts.length > 0 ? filterParts.join(' ') : undefined;

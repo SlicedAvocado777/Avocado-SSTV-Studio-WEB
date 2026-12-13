@@ -38,6 +38,7 @@ export interface ImageLayer extends BaseLayer {
   readonly height: number;
   readonly flipX: boolean;
   readonly flipY: boolean;
+  readonly grayscale?: boolean;
   readonly isTestPattern?: boolean;
 }
 

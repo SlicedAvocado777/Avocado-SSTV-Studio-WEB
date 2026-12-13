@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "Cubic 11";
+  src: url("./assets/fonts/Cubic_11.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 /*
  * Japanese Minimalism Design Tokens (Light & Sumi Dark)
  * Strictly NO pure #000000, NO pure #FFFFFF, NO gradients, NO glow, NO glassmorphism, NO shadow-lg.

@@ -1,3 +1,4 @@
+import { rgbToBt601Luminance, rgbToLuminance } from '../src/dsp';
 import type { ImageBuffer } from '../src/dsp';
 
 /**
@@ -88,6 +89,7 @@ export function compareImages(
     endRow?: number;
     excludeRows?: readonly [number, number];
     grayscaleOnly?: boolean;
+    grayscaleMode?: 'oklab' | 'bt601';
   },
 ): ImageMetrics {
   if (ref.width !== actual.width || ref.height !== actual.height) {
@@ -99,6 +101,7 @@ export function compareImages(
   const endRow = options?.endRow ?? ref.height;
   const exclude = options?.excludeRows;
   const gray = options?.grayscaleOnly ?? false;
+  const grayFn = options?.grayscaleMode === 'bt601' ? rgbToBt601Luminance : rgbToLuminance;
 
   let sumAbs = 0;
   let sumSq = 0;
@@ -110,9 +113,8 @@ export function compareImages(
     for (let x = 0; x < ref.width; x++) {
       const o = rowOff + x * 4;
       if (gray) {
-        const refL = 0.299 * ref.data[o] + 0.587 * ref.data[o + 1] + 0.114 * ref.data[o + 2];
-        const actL =
-          0.299 * actual.data[o] + 0.587 * actual.data[o + 1] + 0.114 * actual.data[o + 2];
+        const refL = grayFn(ref.data[o], ref.data[o + 1], ref.data[o + 2]);
+        const actL = grayFn(actual.data[o], actual.data[o + 1], actual.data[o + 2]);
         const diff = Math.abs(refL - actL);
         sumAbs += diff;
         sumSq += diff * diff;

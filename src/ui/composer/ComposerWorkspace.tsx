@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Contrast,
   Copy,
   Download,
   Eye,
@@ -21,6 +22,9 @@ import {
   Type,
   Undo2,
   Unlock,
+  Volume1,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type { RadioProtocol, SstvAudioEngine, TxPlaybackState, WorkspaceMode } from '../../audio';
@@ -38,6 +42,7 @@ import {
 } from '../../dsp';
 import type { ResampleMethod, WefaxIoc, WefaxLpm, WefaxModeId, WefaxTimingPreset } from '../../dsp';
 import { formatMessage, useI18n } from '../../i18n';
+import { buildExportFilename, useWatermarkSettings } from '../../settings';
 import { ComposerStage } from './ComposerStage';
 import type { ComposerStageHandle } from './ComposerStage';
 import { SharpenPreviewPanel } from './SharpenPreviewPanel';
@@ -100,6 +105,7 @@ export function ComposerWorkspace({
   onToast,
 }: ComposerWorkspaceProps) {
   const { t } = useI18n();
+  const { settings: globalSettings } = useWatermarkSettings();
   const isWefax = protocol === 'wefax';
   const modeGroups = useMemo(() => groupModesByFamily(t.modeFamilies), [t.modeFamilies]);
   const [modeId, setModeId] = useState('robot36');
@@ -146,6 +152,31 @@ export function ComposerWorkspace({
 
   const [backgroundColor, setBackgroundColor] = useState('#232220');
   const [grayscalePreview, setGrayscalePreview] = useState(false);
+  const [txVolume, setTxVolume] = useState(0.5);
+  const [txVolumeOpen, setTxVolumeOpen] = useState(false);
+  const txVolumeRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    engine.setTxVolume(txVolume);
+  }, [engine, txVolume]);
+
+  useEffect(() => {
+    if (!txVolumeOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (txVolumeRef.current && !txVolumeRef.current.contains(e.target as Node)) {
+        setTxVolumeOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTxVolumeOpen(false);
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [txVolumeOpen]);
   const [keepAspectRatio, setKeepAspectRatio] = useState(true);
   const [resampleMethod, setResampleMethod] = useState<ResampleMethod>(DEFAULT_RESAMPLE_METHOD);
   const [sharpenStrength, setSharpenStrength] = useState(0);
@@ -676,10 +707,15 @@ export function ComposerWorkspace({
         if (!result.wavBytes) return;
         const blob = new Blob([result.wavBytes.buffer as ArrayBuffer], { type: 'audio/wav' });
         const url = URL.createObjectURL(blob);
-        const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `wefax-ioc${result.ioc}${result.color ? 'c' : ''}-${result.lpm}lpm-${ts}.wav`;
+        a.download = buildExportFilename({
+          prefix: 'wefax',
+          modeTag: `ioc${result.ioc}${result.color ? 'c' : ''}-${result.lpm}lpm`,
+          timestamp: Date.now(),
+          ext: 'wav',
+          order: globalSettings.filenameOrder,
+        });
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -706,10 +742,15 @@ export function ComposerWorkspace({
       if (!result.wavBytes) return;
       const blob = new Blob([result.wavBytes.buffer as ArrayBuffer], { type: 'audio/wav' });
       const url = URL.createObjectURL(blob);
-      const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `sstv-${mode.shortName.toLowerCase()}-${ts}.wav`;
+      a.download = buildExportFilename({
+        prefix: 'sstv',
+        modeTag: mode.shortName,
+        timestamp: Date.now(),
+        ext: 'wav',
+        order: globalSettings.filenameOrder,
+      });
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -850,6 +891,19 @@ export function ComposerWorkspace({
               {t.composer.flipVertical}
             </button>
           </div>
+          <button
+            type="button"
+            aria-pressed={Boolean(selectedLayer.grayscale)}
+            onClick={() => updateLayer(selectedLayer.id, { grayscale: !selectedLayer.grayscale })}
+            className={`touch-target flex w-full items-center justify-center gap-1.5 rounded-[2px] border text-xs transition-colors ${
+              selectedLayer.grayscale
+                ? 'border-[var(--ink-primary)] bg-[var(--ink-primary)] text-[var(--bg-paper)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]'
+            }`}
+          >
+            <Contrast size={14} strokeWidth={1.4} />
+            {t.composer.layerBwToggle}
+          </button>
         </div>
       )}
 
@@ -925,6 +979,7 @@ export function ComposerWorkspace({
                     <div className="text-[10px] text-[var(--ink-secondary)]">
                       {layer.type === 'image' ? t.composer.layerTypeImage : t.composer.layerTypeText}{' '}
                       · {Math.round(layer.opacity * 100)}%
+                      {layer.type === 'image' && layer.grayscale ? ' · B&W' : ''}
                     </div>
                   </div>
                   <div className="flex items-center gap-0.5">
@@ -1418,6 +1473,60 @@ export function ComposerWorkspace({
             </>
           )}
         </button>
+
+        {/* Live TX Speaker Playback Volume Button & Popover Slider (default 50% on every load) */}
+        <div ref={txVolumeRef} className="relative">
+          <button
+            type="button"
+            aria-label={t.composer.txVolumeAria}
+            aria-expanded={txVolumeOpen}
+            onClick={() => setTxVolumeOpen((open) => !open)}
+            className={`touch-target flex items-center justify-center gap-1.5 rounded-[2px] border px-3 text-xs tabular-nums transition-colors ${
+              txVolumeOpen
+                ? 'border-[var(--ink-primary)] bg-[var(--bg-linen)] text-[var(--ink-primary)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]'
+            }`}
+          >
+            {txVolume <= 0.001 ? (
+              <VolumeX size={14} strokeWidth={1.5} className="shrink-0" />
+            ) : txVolume <= 0.5 ? (
+              <Volume1 size={14} strokeWidth={1.5} className="shrink-0" />
+            ) : (
+              <Volume2 size={14} strokeWidth={1.5} className="shrink-0" />
+            )}
+            <span>{Math.round(txVolume * 100)}%</span>
+          </button>
+
+          {txVolumeOpen && (
+            <div className="absolute bottom-full right-0 z-40 mb-1.5 w-56 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] p-3 fade-in-subtle">
+              <div className="mb-1.5 flex items-center justify-between gap-2 text-xs tabular-nums">
+                <span className="text-[var(--ink-secondary)]">{t.composer.txVolumeLabel}</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-[var(--ink-primary)]">
+                    {Math.round(txVolume * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTxVolume((v) => (v > 0.001 ? 0 : 0.5))}
+                    className="text-[11px] text-[var(--ink-secondary)] underline hover:text-[var(--ink-primary)]"
+                  >
+                    {txVolume > 0.001 ? t.composer.txVolumeMute : '50%'}
+                  </button>
+                </div>
+              </div>
+              <input
+                type="range"
+                aria-label={t.composer.txVolumeAria}
+                min={0}
+                max={100}
+                step={1}
+                value={Math.round(txVolume * 100)}
+                onChange={(e) => setTxVolume(Number(e.target.value) / 100)}
+                className="w-full"
+              />
+            </div>
+          )}
+        </div>
 
         <button
           type="button"

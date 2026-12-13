@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Scissors,
   Send,
+  Settings,
   Share2,
   Sparkles,
   Trash2,
@@ -20,11 +21,25 @@ import type { SstvAudioEngine } from '../../audio';
 import { wefaxPixelXToPhaseMs } from '../../dsp';
 import type { ImageBuffer, WefaxColorLineShift, WefaxSplitPhase } from '../../dsp';
 import {
-  imageBufferToDataUrl,
+  resolveProtocolUpscaleFactor,
   triggerImageDownload,
 } from '../../hooks/useSstvSession';
 import type { CapturedGalleryItem } from '../../hooks/useSstvSession';
 import { formatMessage, useI18n } from '../../i18n';
+import {
+  EXPORT_UPSCALE_FACTORS,
+  buildExportFilename,
+  ensurePixelWatermarkFontLoaded,
+  estimateExportDimensions,
+  renderExportDataUrl,
+  renderImageWithWatermarkToCanvas,
+  useWatermarkSettings,
+} from '../../settings';
+import type {
+  ExportUpscaleFactor,
+  WatermarkRenderResult,
+  WatermarkSettings,
+} from '../../settings';
 import { mapClientPointToImageCoords } from './canvasCoords';
 import { CoalescedRedrawScheduler } from './redrawScheduler';
 
@@ -75,19 +90,34 @@ function canShareFiles(): boolean {
   }
 }
 
-function paintPreviewCanvas(canvas: HTMLCanvasElement | null, img: ImageBuffer): void {
-  if (!canvas || img.width <= 0 || img.height <= 0) return;
-  if (canvas.width !== img.width || canvas.height !== img.height) {
-    canvas.width = img.width;
-    canvas.height = img.height;
-  }
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  ctx.putImageData(
-    new ImageData(new Uint8ClampedArray(img.data), img.width, img.height),
-    0,
-    0,
-  );
+function paintPreviewCanvas(
+  canvas: HTMLCanvasElement | null,
+  img: ImageBuffer,
+  options: {
+    readonly forceAspect43: boolean;
+    readonly upscaleFactor: number;
+    readonly referenceImageWidth: number;
+    readonly referenceImageHeight: number;
+    readonly watermarkSettings: WatermarkSettings;
+    readonly modeName: string;
+    readonly timestamp: number;
+  },
+): WatermarkRenderResult | null {
+  if (!canvas || img.width <= 0 || img.height <= 0) return null;
+  return renderImageWithWatermarkToCanvas(canvas, img, {
+    forceAspect43: options.forceAspect43,
+    upscaleFactor: options.upscaleFactor,
+    maxPreviewPixels: 2_500_000,
+    referenceImageWidth: options.referenceImageWidth,
+    referenceImageHeight: options.referenceImageHeight,
+    watermark: {
+      settings: options.watermarkSettings,
+      meta: {
+        modeName: options.modeName,
+        timestamp: options.timestamp,
+      },
+    },
+  });
 }
 
 export function CaptureConfirmModal({
@@ -100,6 +130,12 @@ export function CaptureConfirmModal({
   onToast,
 }: CaptureConfirmModalProps) {
   const { t } = useI18n();
+  const {
+    settings: watermarkSettings,
+    pixelFontReady,
+    updateSettings: updateWatermarkSettings,
+    openSettingsModal,
+  } = useWatermarkSettings();
   const [slantPpm, setSlantPpm] = useState(Math.round(item.slantPpm));
   const [phaseMs, setPhaseMs] = useState(Number(item.phaseMs.toFixed(1)));
   const [verticalShiftRows, setVerticalShiftRows] = useState(Math.round(item.verticalShiftRows));
@@ -108,8 +144,22 @@ export function CaptureConfirmModal({
     item.colorLineShift ?? 0,
   );
   const [forceAspect43, setForceAspect43] = useState(false);
+  const [previewScaling, setPreviewScaling] = useState<'smooth' | 'pixel'>('smooth');
   const [isAutoSlanting, setIsAutoSlanting] = useState(false);
   const [previewPickMode, setPreviewPickMode] = useState<'none' | 'align' | 'tear'>('none');
+  const [previewLayout, setPreviewLayout] = useState<{
+    readonly imageWidth: number;
+    readonly imageHeight: number;
+    readonly imageOffsetY: number;
+    readonly totalWidth: number;
+    readonly totalHeight: number;
+  }>({
+    imageWidth: item.image.width,
+    imageHeight: item.image.height,
+    imageOffsetY: 0,
+    totalWidth: item.image.width,
+    totalHeight: item.image.height,
+  });
   const shareSupported = canShareFiles();
 
   const isWefax = item.protocol === 'wefax';
@@ -118,6 +168,50 @@ export function CaptureConfirmModal({
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const activeFrameIdRef = useRef(item.frameId);
   const latestCommittedImageRef = useRef<ImageBuffer>(item.image);
+  const latestPaintedImageRef = useRef<ImageBuffer>(item.image);
+  const activeUpscaleFactor = resolveProtocolUpscaleFactor(item.protocol, watermarkSettings);
+  const renderConfigRef = useRef({
+    forceAspect43: !isWefax && forceAspect43,
+    upscaleFactor: activeUpscaleFactor,
+    referenceImageWidth: item.image.width,
+    referenceImageHeight: item.image.height,
+    watermarkSettings,
+    modeName: item.mode.name,
+    timestamp: item.timestamp,
+  });
+  renderConfigRef.current = {
+    forceAspect43: !isWefax && forceAspect43,
+    upscaleFactor: activeUpscaleFactor,
+    referenceImageWidth: item.image.width,
+    referenceImageHeight: item.image.height,
+    watermarkSettings,
+    modeName: item.mode.name,
+    timestamp: item.timestamp,
+  };
+
+  const renderPreview = (img: ImageBuffer) => {
+    latestPaintedImageRef.current = img;
+    const res = paintPreviewCanvas(previewCanvasRef.current, img, renderConfigRef.current);
+    if (res) {
+      setPreviewLayout((prev) =>
+        prev.imageWidth === res.imageWidth &&
+        prev.imageHeight === res.imageHeight &&
+        prev.imageOffsetY === res.imageOffsetY &&
+        prev.totalWidth === res.totalWidth &&
+        prev.totalHeight === res.totalHeight
+          ? prev
+          : {
+              imageWidth: res.imageWidth,
+              imageHeight: res.imageHeight,
+              imageOffsetY: res.imageOffsetY,
+              totalWidth: res.totalWidth,
+              totalHeight: res.totalHeight,
+            },
+      );
+    }
+  };
+  const renderPreviewRef = useRef(renderPreview);
+  renderPreviewRef.current = renderPreview;
   const callbacksRef = useRef({
     engine,
     onUpdateItem,
@@ -155,12 +249,12 @@ export function CaptureConfirmModal({
       },
       onPreviewResult: (result, params) => {
         if (params.frameId !== activeFrameIdRef.current) return;
-        paintPreviewCanvas(previewCanvasRef.current, result);
+        renderPreviewRef.current(result);
       },
       onFullResult: (result, params) => {
         if (params.frameId !== activeFrameIdRef.current) return;
         latestCommittedImageRef.current = result;
-        paintPreviewCanvas(previewCanvasRef.current, result);
+        renderPreviewRef.current(result);
         callbacksRef.current.onUpdateItem(
           params.frameId,
           result,
@@ -189,7 +283,7 @@ export function CaptureConfirmModal({
     activeFrameIdRef.current = item.frameId;
     schedulerRef.current?.reset();
     latestCommittedImageRef.current = item.image;
-    paintPreviewCanvas(previewCanvasRef.current, item.image);
+    renderPreviewRef.current(item.image);
     setSlantPpm(Math.round(item.slantPpm));
     setPhaseMs(Number(item.phaseMs.toFixed(1)));
     setVerticalShiftRows(Math.round(item.verticalShiftRows));
@@ -198,6 +292,11 @@ export function CaptureConfirmModal({
     setPreviewPickMode('none');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.frameId]);
+
+  // Immediately repaint preview canvas whenever watermark settings, pixel font readiness, or 4:3 aspect toggle changes
+  useEffect(() => {
+    renderPreviewRef.current(latestPaintedImageRef.current);
+  }, [watermarkSettings, pixelFontReady, forceAspect43, item.mode.name, item.timestamp]);
 
   const canLosslessRedraw = !item.frameId.startsWith('manual-');
   const phaseLimitMs = isWefax
@@ -240,14 +339,28 @@ export function CaptureConfirmModal({
   const handleModalPreviewClick = (e: MouseEvent<HTMLCanvasElement>) => {
     if (!isWefax || previewPickMode === 'none' || !item.wefaxMeta) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const mapped = mapClientPointToImageCoords(
+    const mappedFull = mapClientPointToImageCoords(
       e.clientX,
       e.clientY,
       rect,
-      item.image.width,
-      item.image.height,
+      previewLayout.totalWidth,
+      previewLayout.totalHeight,
     );
-    if (!mapped.inside) return;
+    // Ignore taps inside the top or bottom watermark bar
+    if (
+      !mappedFull.inside ||
+      mappedFull.y < previewLayout.imageOffsetY ||
+      mappedFull.y > previewLayout.imageOffsetY + previewLayout.imageHeight
+    ) {
+      return;
+    }
+
+    const mapped = {
+      x: (mappedFull.x / Math.max(1, previewLayout.imageWidth)) * item.image.width,
+      y:
+        ((mappedFull.y - previewLayout.imageOffsetY) / Math.max(1, previewLayout.imageHeight)) *
+        item.image.height,
+    };
 
     if (previewPickMode === 'tear') {
       const row = Math.max(1, Math.min(item.image.height - 1, Math.round(mapped.y)));
@@ -315,7 +428,7 @@ export function CaptureConfirmModal({
         const roundedSlant = Math.round(res.slantPpm);
         setSlantPpm(roundedSlant);
         latestCommittedImageRef.current = res.image;
-        paintPreviewCanvas(previewCanvasRef.current, res.image);
+        renderPreviewRef.current(res.image);
         onUpdateItem(item.frameId, res.image, roundedSlant, phaseMs, 0, splitPhase, colorLineShift);
         onToast(
           res.applied
@@ -333,7 +446,7 @@ export function CaptureConfirmModal({
       setSlantPpm(roundedSlant);
       setPhaseMs(roundedPhase);
       latestCommittedImageRef.current = res.image;
-      paintPreviewCanvas(previewCanvasRef.current, res.image);
+      renderPreviewRef.current(res.image);
       onUpdateItem(item.frameId, res.image, roundedSlant, roundedPhase, verticalShiftRows);
       onToast(
         formatMessage(t.decoder.toastAutoSlantDone, {
@@ -358,31 +471,94 @@ export function CaptureConfirmModal({
     scheduleRedraw(0, 0, 0, null, false, 0);
   };
 
+  const activeUpscaleKey = isWefax ? 'wefaxUpscale' : 'sstvUpscale';
+  const activeUpscale = isWefax ? watermarkSettings.wefaxUpscale : watermarkSettings.sstvUpscale;
+  const baseExportImageH =
+    !isWefax && forceAspect43
+      ? Math.max(1, Math.round((item.image.width * 3) / 4))
+      : item.image.height;
+  const effectiveUpscalePreview = activeUpscale.enabled
+    ? estimateExportDimensions(
+        item.image.width,
+        baseExportImageH,
+        activeUpscale.factor,
+        {
+          settings: watermarkSettings,
+          meta: {
+            modeName: item.mode.name,
+            timestamp: item.timestamp,
+          },
+        },
+      )
+    : null;
+
+  const notifyExportUpscaleClamp = (clamped: boolean, requested: number, effective: number) => {
+    if (!clamped) return;
+    onToast(
+      formatMessage(t.modal.toastUpscaleClamped, {
+        requested,
+        effective,
+      }),
+    );
+  };
+
   const handleDownload = async (format: 'png' | 'jpg') => {
+    if (watermarkSettings.enabled && watermarkSettings.fontStyle === 'pixel') {
+      await ensurePixelWatermarkFontLoaded();
+    }
     const fullImage = await ensureLatestFullImage();
-    triggerImageDownload({ ...item, image: fullImage }, format, forceAspect43);
-    onToast(format === 'png' ? t.modal.toastPngDownloaded : t.modal.toastJpgDownloaded);
+    const res = triggerImageDownload(
+      { ...item, image: fullImage },
+      format,
+      forceAspect43,
+      watermarkSettings,
+    );
+    if (res.clamped) {
+      notifyExportUpscaleClamp(true, res.requestedFactor, res.effectiveFactor);
+    } else {
+      onToast(format === 'png' ? t.modal.toastPngDownloaded : t.modal.toastJpgDownloaded);
+    }
   };
 
   const handleWebShare = async () => {
     try {
+      if (watermarkSettings.enabled && watermarkSettings.fontStyle === 'pixel') {
+        await ensurePixelWatermarkFontLoaded();
+      }
       const fullImage = await ensureLatestFullImage();
-      const dataUrl = imageBufferToDataUrl(fullImage, {
+      const exported = renderExportDataUrl(fullImage, {
         format: 'image/png',
         forceAspect43: isWefax ? false : forceAspect43,
+        upscaleFactor: resolveProtocolUpscaleFactor(item.protocol, watermarkSettings),
+        watermark: {
+          settings: watermarkSettings,
+          meta: {
+            modeName: item.mode.name,
+            timestamp: item.timestamp,
+          },
+        },
       });
-      const resp = await fetch(dataUrl);
+      const resp = await fetch(exported.dataUrl);
       const blob = await resp.blob();
-      const ts = new Date(item.timestamp).toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      const prefix = isWefax ? 'wefax' : 'sstv';
-      const file = new File([blob], `${prefix}-${item.mode.shortName.toLowerCase()}-${ts}.png`, {
+      const filename = buildExportFilename({
+        prefix: isWefax ? 'wefax' : 'sstv',
+        modeTag: item.mode.shortName,
+        timestamp: item.timestamp,
+        ext: 'png',
+        order: watermarkSettings.filenameOrder,
+      });
+      const file = new File([blob], filename, {
         type: 'image/png',
       });
       await navigator.share({
         title: item.mode.name,
         files: [file],
       });
-      onToast(t.modal.toastShareOpened);
+      if (exported.clamped) {
+        notifyExportUpscaleClamp(true, exported.requestedFactor, exported.effectiveFactor);
+      } else {
+        onToast(t.modal.toastShareOpened);
+      }
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
       onToast(t.modal.toastShareFailed);
@@ -391,15 +567,30 @@ export function CaptureConfirmModal({
 
   const handleCopyImage = async () => {
     try {
+      if (watermarkSettings.enabled && watermarkSettings.fontStyle === 'pixel') {
+        await ensurePixelWatermarkFontLoaded();
+      }
       const fullImage = await ensureLatestFullImage();
-      const dataUrl = imageBufferToDataUrl(fullImage, {
+      const exported = renderExportDataUrl(fullImage, {
         format: 'image/png',
         forceAspect43: isWefax ? false : forceAspect43,
+        upscaleFactor: resolveProtocolUpscaleFactor(item.protocol, watermarkSettings),
+        watermark: {
+          settings: watermarkSettings,
+          meta: {
+            modeName: item.mode.name,
+            timestamp: item.timestamp,
+          },
+        },
       });
-      const resp = await fetch(dataUrl);
+      const resp = await fetch(exported.dataUrl);
       const blob = await resp.blob();
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      onToast(t.modal.toastCopied);
+      if (exported.clamped) {
+        notifyExportUpscaleClamp(true, exported.requestedFactor, exported.effectiveFactor);
+      } else {
+        onToast(t.modal.toastCopied);
+      }
     } catch {
       onToast(t.modal.toastCopyFailed);
     }
@@ -410,94 +601,176 @@ export function CaptureConfirmModal({
     onSendToComposer({ ...item, image: fullImage });
   };
 
+  const previewAspect = previewLayout.totalWidth / Math.max(1, previewLayout.totalHeight);
+  const isTallWefax = isWefax && previewLayout.totalHeight > previewLayout.totalWidth * 0.85;
+
+  const renderScalingSwitch = () => (
+    <div
+      role="group"
+      aria-label={t.modal.previewScaleAria}
+      className="inline-flex shrink-0 rounded-[2px] border border-[var(--border-hairline)] text-[11px]"
+    >
+      <button
+        type="button"
+        aria-pressed={previewScaling === 'smooth'}
+        onClick={() => setPreviewScaling('smooth')}
+        className={`min-h-[30px] px-2.5 transition-colors ${
+          previewScaling === 'smooth'
+            ? 'bg-[var(--ink-primary)] text-[var(--bg-paper)]'
+            : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+        }`}
+      >
+        {t.modal.previewScaleSmooth}
+      </button>
+      <button
+        type="button"
+        aria-pressed={previewScaling === 'pixel'}
+        onClick={() => setPreviewScaling('pixel')}
+        className={`min-h-[30px] px-2.5 transition-colors ${
+          previewScaling === 'pixel'
+            ? 'bg-[var(--ink-primary)] text-[var(--bg-paper)]'
+            : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+        }`}
+      >
+        {t.modal.previewScalePixel}
+      </button>
+    </div>
+  );
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={t.modal.dialogAria}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--backdrop-scrim)] p-4 fade-in-subtle"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--backdrop-scrim)] p-3 sm:p-4 fade-in-subtle"
     >
-      <div className="max-h-[92dvh] w-full max-w-[680px] overflow-y-auto border border-[var(--border-hairline)] bg-[var(--bg-paper)] p-5 sm:p-6">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-[var(--border-hairline)] pb-4">
-          <div>
-            <p className="text-[11px] uppercase tracking-[0.16em] text-[var(--ink-secondary)]">
-              {t.modal.eyebrow}
-            </p>
-            <h3 className="font-editorial text-lg text-[var(--ink-primary)]">
-              {item.mode.name} ({item.image.width}×{item.image.height})
-            </h3>
-            <p className="mt-0.5 text-xs text-[var(--ink-secondary)] tabular-nums">
-              {new Date(item.timestamp).toLocaleTimeString()} ·{' '}
-              {isWefax && item.wefaxMeta ? (
-                <>
-                  {item.wefaxMeta.phasingLocked ? t.wefax.modalPhasingLocked : t.modal.modeManual}
-                  {' · '}
-                  {item.wefaxMeta.aptStartDetected ? 'Auto APT' : t.modal.modeManual}
-                </>
-              ) : (
-                <>
-                  {formatMessage(t.modal.syncLockRate, {
-                    pct: (item.syncQuality * 100).toFixed(0),
-                  })}{' '}
-                  · {item.visDetected ? t.modal.modeAutoVis : t.modal.modeManual}
-                </>
-              )}
-            </p>
+      <div className="max-h-[92dvh] w-full max-w-[680px] overflow-y-auto border border-[var(--border-hairline)] bg-[var(--bg-paper)] p-4 sm:p-6 md:grid md:max-h-[90dvh] md:max-w-[1240px] md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:overflow-hidden md:p-0">
+        {/* Left Column (Desktop 60%): Title + Large Decoded Preview (scrollable for tall WEFAX charts) */}
+        <div className="md:flex md:min-h-0 md:flex-col md:border-r md:border-[var(--border-hairline)] md:p-6">
+          {/* Header */}
+          <div className="flex items-start justify-between gap-3 border-b border-[var(--border-hairline)] pb-3.5 md:pb-4">
+            <div className="min-w-0">
+              <p className="text-[11px] uppercase tracking-[0.16em] text-[var(--ink-secondary)]">
+                {t.modal.eyebrow}
+              </p>
+              <h3 className="font-editorial truncate text-lg text-[var(--ink-primary)]">
+                {item.mode.name} ({item.image.width}×{item.image.height})
+              </h3>
+              <p className="mt-0.5 text-xs text-[var(--ink-secondary)] tabular-nums">
+                {new Date(item.timestamp).toLocaleTimeString()} ·{' '}
+                {isWefax && item.wefaxMeta ? (
+                  <>
+                    {item.wefaxMeta.phasingLocked ? t.wefax.modalPhasingLocked : t.modal.modeManual}
+                    {' · '}
+                    {item.wefaxMeta.aptStartDetected ? 'Auto APT' : t.modal.modeManual}
+                  </>
+                ) : (
+                  <>
+                    {formatMessage(t.modal.syncLockRate, {
+                      pct: (item.syncQuality * 100).toFixed(0),
+                    })}{' '}
+                    · {item.visDetected ? t.modal.modeAutoVis : t.modal.modeManual}
+                  </>
+                )}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <div className="hidden md:block">{renderScalingSwitch()}</div>
+              <button
+                type="button"
+                aria-label={t.modal.closeAria}
+                onClick={onClose}
+                className="touch-target flex items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] md:hidden"
+              >
+                <X size={18} strokeWidth={1.5} />
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            aria-label={t.modal.closeAria}
-            onClick={onClose}
-            className="touch-target flex items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-          >
-            <X size={18} strokeWidth={1.5} />
-          </button>
-        </div>
 
-        {/* Direct Canvas Preview (zero PNG encode/decode overhead during slider dragging) */}
-        {isWefax && previewPickMode !== 'none' && (
-          <div className="mt-4 border border-[var(--accent-moss)] bg-[var(--bg-linen)] px-3 py-1.5 text-xs text-[var(--accent-moss-text)]">
-            {previewPickMode === 'tear' ? t.wefax.tearPickHint : t.wefax.tapAlignHint}
-          </div>
-        )}
-        <div className="my-5 flex justify-center border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)] p-2">
-          <div className="relative inline-flex max-w-full justify-center">
-            <canvas
-              ref={previewCanvasRef}
-              role="img"
-              aria-label={formatMessage(t.modal.decodedAlt, { mode: item.mode.name })}
-              onClick={handleModalPreviewClick}
-              className={`block max-h-[340px] max-w-full h-auto w-auto object-contain ${
-                isWefax && previewPickMode !== 'none' ? 'cursor-crosshair' : ''
-              }`}
-              style={
-                !isWefax && forceAspect43
-                  ? { aspectRatio: '4 / 3' }
-                  : isWefax
-                    ? { aspectRatio: `${item.image.width} / ${item.image.height}` }
-                    : undefined
-              }
-            />
-            {isWefax && splitPhase && item.image.height > 0 && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 h-[1px] bg-[var(--accent-terracotta)]"
+          {/* Mobile compact preview scaling toggle */}
+          <div className="mt-3 flex justify-end md:hidden">{renderScalingSwitch()}</div>
+
+          {/* Direct Canvas Preview (zero PNG encode/decode overhead during slider dragging) */}
+          {isWefax && previewPickMode !== 'none' && (
+            <div className="mt-3 border border-[var(--accent-moss)] bg-[var(--bg-linen)] px-3 py-1.5 text-xs text-[var(--accent-moss-text)]">
+              {previewPickMode === 'tear' ? t.wefax.tearPickHint : t.wefax.tapAlignHint}
+            </div>
+          )}
+          <div
+            className={`my-3 flex justify-center border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)] p-2 md:mb-0 md:mt-4 md:min-h-0 md:flex-1 md:overflow-y-auto md:p-3 ${
+              isTallWefax
+                ? 'max-h-[46dvh] items-start overflow-y-auto md:max-h-none md:items-start'
+                : 'items-center'
+            }`}
+          >
+            <div
+              className="relative [--preview-max-h:340px] md:[--preview-max-h:calc(90dvh-185px)]"
+              style={{
+                width: '100%',
+                maxWidth: isTallWefax
+                  ? '100%'
+                  : `min(100%, calc(var(--preview-max-h) * ${previewAspect.toFixed(5)}))`,
+              }}
+            >
+              <canvas
+                ref={previewCanvasRef}
+                role="img"
+                aria-label={formatMessage(t.modal.decodedAlt, { mode: item.mode.name })}
+                onClick={handleModalPreviewClick}
+                className={`block h-auto w-full ${
+                  isWefax && previewPickMode !== 'none' ? 'cursor-crosshair' : ''
+                }`}
                 style={{
-                  top: `${Math.min(100, Math.max(0, (splitPhase.startRow / item.image.height) * 100))}%`,
+                  aspectRatio: `${previewLayout.totalWidth} / ${previewLayout.totalHeight}`,
+                  imageRendering: previewScaling === 'pixel' ? 'pixelated' : 'auto',
                 }}
               />
-            )}
+              {isWefax && splitPhase && item.image.height > 0 && previewLayout.totalHeight > 0 && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 h-[1px] bg-[var(--accent-terracotta)]"
+                  style={{
+                    top: `${Math.min(
+                      100,
+                      Math.max(
+                        0,
+                        ((previewLayout.imageOffsetY +
+                          (splitPhase.startRow / item.image.height) * previewLayout.imageHeight) /
+                          previewLayout.totalHeight) *
+                          100,
+                      ),
+                    )}%`,
+                  }}
+                />
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Lossless Post-Decode Slant & Phase Rescue Controls */}
-        {canLosslessRedraw && (
-          <div className="mb-5 space-y-3 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-medium tracking-wider text-[var(--ink-primary)]">
-                {t.modal.rescueTitle}
-              </span>
+        {/* Right Column (Desktop 40%): Independent Scrollable Controls, Watermark & Export Actions */}
+        <div className="md:flex md:min-h-0 md:flex-col md:overflow-y-auto md:p-6">
+          {/* Desktop Close Header */}
+          <div className="mb-4 hidden items-center justify-between border-b border-[var(--border-hairline)] pb-3.5 md:flex">
+            <span className="text-xs font-medium uppercase tracking-[0.14em] text-[var(--ink-secondary)]">
+              {t.modal.rescueTitle}
+            </span>
+            <button
+              type="button"
+              aria-label={t.modal.closeAria}
+              onClick={onClose}
+              className="touch-target -mr-2 flex items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+            >
+              <X size={18} strokeWidth={1.5} />
+            </button>
+          </div>
+
+          {/* Lossless Post-Decode Slant & Phase Rescue Controls */}
+          {canLosslessRedraw && (
+            <div className="mb-4 space-y-3 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium tracking-wider text-[var(--ink-primary)] md:hidden">
+                  {t.modal.rescueTitle}
+                </span>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -558,7 +831,7 @@ export function CaptureConfirmModal({
               </div>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-1">
               <div className="space-y-1.5">
                 <div className="flex justify-between text-xs tabular-nums">
                   <label htmlFor="rescue-slant" className="text-[var(--ink-secondary)]">
@@ -855,71 +1128,179 @@ export function CaptureConfirmModal({
           </div>
         )}
 
-        {/* Action Buttons (>= 44px touch targets) */}
-        <div className="flex flex-wrap gap-2">
+        {/* Export Integer Upscale (Nearest-Neighbor, Export-Only, Synced Per Protocol: SSTV vs WEFAX) */}
+        <div className="mb-3 space-y-1.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] px-3.5 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="touch-target flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-primary)]">
+              <input
+                type="checkbox"
+                checked={activeUpscale.enabled}
+                onChange={(e) =>
+                  updateWatermarkSettings({
+                    [activeUpscaleKey]: { ...activeUpscale, enabled: e.target.checked },
+                  })
+                }
+                className="accent-[var(--accent-moss)]"
+              />
+              <span>{t.modal.exportUpscaleLabel}</span>
+            </label>
+            <div
+              className={`grid grid-cols-3 rounded-[2px] border border-[var(--border-hairline)] font-mono text-xs transition-opacity ${
+                activeUpscale.enabled ? 'opacity-100' : 'opacity-40'
+              }`}
+            >
+              {EXPORT_UPSCALE_FACTORS.map((factor: ExportUpscaleFactor) => (
+                <button
+                  key={factor}
+                  type="button"
+                  disabled={!activeUpscale.enabled}
+                  onClick={() =>
+                    updateWatermarkSettings({
+                      [activeUpscaleKey]: { ...activeUpscale, factor },
+                    })
+                  }
+                  className={`min-h-[34px] min-w-[42px] px-2 disabled:cursor-not-allowed ${
+                    activeUpscale.enabled && activeUpscale.factor === factor
+                      ? 'bg-[var(--ink-primary)] text-[var(--bg-paper)]'
+                      : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  {factor}×
+                </button>
+              ))}
+            </div>
+          </div>
+          {effectiveUpscalePreview && (
+            <div className="flex items-center justify-between text-[11px] text-[var(--ink-secondary)] tabular-nums">
+              <span>{t.modal.exportUpscaleDimsLabel}</span>
+              <span className="font-mono">
+                {effectiveUpscalePreview.width}×{effectiveUpscalePreview.height} px
+                {effectiveUpscalePreview.clamped
+                  ? ` (${effectiveUpscalePreview.effectiveFactor}× max)`
+                  : ''}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Watermark Toggle & Advanced Settings Entry (two-way synced with global gear settings) */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border border-[var(--border-hairline)] bg-[var(--bg-linen)] px-3.5 py-2">
+          <label className="touch-target flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-primary)]">
+            <input
+              type="checkbox"
+              checked={watermarkSettings.enabled}
+              onChange={(e) => updateWatermarkSettings({ enabled: e.target.checked })}
+              className="accent-[var(--accent-moss)]"
+            />
+            <span>{t.modal.addWatermark}</span>
+          </label>
+          <button
+            type="button"
+            disabled={!watermarkSettings.enabled}
+            onClick={() =>
+              openSettingsModal({
+                modeName: item.mode.name,
+                timestamp: item.timestamp,
+                previewWidth: item.image.width,
+                previewHeight: baseExportImageH,
+                protocol: item.protocol,
+              })
+            }
+            className={`touch-target flex items-center gap-1.5 rounded-[2px] border px-3 text-xs transition-opacity ${
+              watermarkSettings.enabled
+                ? 'border-[var(--ink-primary)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]'
+                : 'cursor-not-allowed border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-secondary)] opacity-40'
+            }`}
+          >
+            <Settings size={13} strokeWidth={1.5} />
+            <span>{t.modal.watermarkSettingsBtn}</span>
+          </button>
+        </div>
+
+        {/* Action Buttons (>= 44px touch targets)
+            Desktop: Row 1 = Download PNG (70%) + Download JPG (30%), Row 2 = remaining actions. */}
+        <div className="flex flex-col gap-2 md:mt-auto md:pt-2">
           {shareSupported && (
             <button
               type="button"
               onClick={() => void handleWebShare()}
-              className="touch-target flex flex-1 items-center justify-center gap-2 rounded-[2px] border border-[var(--accent-moss)] bg-[var(--accent-moss)] px-4 text-xs tracking-wider text-[var(--accent-on-solid)] hover:opacity-90"
+              className="touch-target flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-[2px] border border-[var(--accent-moss)] bg-[var(--accent-moss)] px-4 text-xs tracking-wider text-[var(--accent-on-solid)] hover:opacity-90 md:hidden"
             >
-              <Share2 size={14} strokeWidth={1.5} />
+              <Share2 size={14} strokeWidth={1.5} className="shrink-0" />
               {t.modal.shareOrSave}
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => void handleDownload('png')}
-            className={`touch-target flex items-center justify-center gap-1.5 rounded-[2px] border px-4 text-xs tracking-wider ${
-              shareSupported
-                ? 'border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]'
-                : 'flex-1 border-[var(--accent-moss)] bg-[var(--accent-moss)] text-[var(--accent-on-solid)] hover:opacity-90'
-            }`}
-          >
-            <Download size={14} strokeWidth={1.5} />
-            {t.modal.downloadPng}
-          </button>
+          {/* Row 1: Download PNG & Download JPG in 7:3 ratio */}
+          <div className="grid grid-cols-[7fr_3fr] gap-2">
+            <button
+              type="button"
+              onClick={() => void handleDownload('png')}
+              className={`touch-target flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border px-3 text-xs tracking-wider ${
+                shareSupported
+                  ? 'border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)] md:border-[var(--accent-moss)] md:bg-[var(--accent-moss)] md:text-[var(--accent-on-solid)] md:hover:opacity-90'
+                  : 'border-[var(--accent-moss)] bg-[var(--accent-moss)] text-[var(--accent-on-solid)] hover:opacity-90'
+              }`}
+            >
+              <Download size={14} strokeWidth={1.5} className="shrink-0" />
+              <span>{t.modal.downloadPng}</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => void handleDownload('jpg')}
-            className="touch-target flex items-center justify-center gap-1.5 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3.5 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
-          >
-            <Download size={14} strokeWidth={1.5} />
-            {t.modal.downloadJpg}
-          </button>
+            <button
+              type="button"
+              onClick={() => void handleDownload('jpg')}
+              className="touch-target flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
+            >
+              <Download size={14} strokeWidth={1.5} className="shrink-0" />
+              <span>{t.modal.downloadJpg}</span>
+            </button>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => void handleCopyImage()}
-            className="touch-target flex items-center justify-center gap-1.5 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3.5 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
-          >
-            <Copy size={14} strokeWidth={1.5} />
-            {t.modal.copy}
-          </button>
+          {/* Row 2: Secondary & utility actions */}
+          <div className="flex flex-wrap gap-2">
+            {shareSupported && (
+              <button
+                type="button"
+                onClick={() => void handleWebShare()}
+                className="touch-target hidden flex-1 min-w-fit items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)] md:flex"
+              >
+                <Share2 size={14} strokeWidth={1.5} className="shrink-0" />
+                {t.modal.shareOrSave}
+              </button>
+            )}
 
-          <button
-            type="button"
-            onClick={() => void handleSendToComposer()}
-            className="touch-target flex items-center justify-center gap-1.5 rounded-[2px] border border-[var(--ink-primary)] bg-[var(--bg-paper)] px-3.5 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
-          >
-            <Send size={14} strokeWidth={1.5} />
-            {t.modal.sendToComposer}
-          </button>
+            <button
+              type="button"
+              onClick={() => void handleCopyImage()}
+              className="touch-target flex flex-1 min-w-fit items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
+            >
+              <Copy size={14} strokeWidth={1.5} className="shrink-0" />
+              {t.modal.copy}
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              schedulerRef.current?.reset();
-              onDiscard(item.frameId);
-              onToast(t.modal.toastDiscarded);
-            }}
-            className="touch-target flex items-center justify-center gap-1.5 rounded-[2px] border border-[var(--accent-terracotta)] bg-[var(--bg-paper)] px-3.5 text-xs tracking-wider text-[var(--accent-terracotta-text)] hover:bg-[var(--bg-linen)]"
-          >
-            <Trash2 size={14} strokeWidth={1.5} />
-            {t.modal.discard}
-          </button>
+            <button
+              type="button"
+              onClick={() => void handleSendToComposer()}
+              className="touch-target flex flex-1 min-w-fit items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-[var(--ink-primary)] bg-[var(--bg-paper)] px-3 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
+            >
+              <Send size={14} strokeWidth={1.5} className="shrink-0" />
+              {t.modal.sendToComposer}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                schedulerRef.current?.reset();
+                onDiscard(item.frameId);
+                onToast(t.modal.toastDiscarded);
+              }}
+              className="touch-target flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-[var(--accent-terracotta)] bg-[var(--bg-paper)] px-3.5 text-xs tracking-wider text-[var(--accent-terracotta-text)] hover:bg-[var(--bg-linen)]"
+            >
+              <Trash2 size={14} strokeWidth={1.5} className="shrink-0" />
+              {t.modal.discard}
+            </button>
+          </div>
+        </div>
         </div>
       </div>
     </div>

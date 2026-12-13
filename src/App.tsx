@@ -1,6 +1,7 @@
 import { useMobileWorkspace } from './hooks/useMobileWorkspace';
 import { useSstvSession } from './hooks/useSstvSession';
 import { HeaderBar } from './ui/HeaderBar';
+import { SettingsModal } from './ui/SettingsModal';
 import { ComposerWorkspace } from './ui/composer/ComposerWorkspace';
 import { DecoderWorkspace } from './ui/decoder/DecoderWorkspace';
 import { CaptureConfirmModal } from './ui/decoder/CaptureConfirmModal';
@@ -124,6 +125,9 @@ export function App() {
           onToast={session.showToast}
         />
       )}
+
+      {/* Global RX Customization & Watermark Settings Modal */}
+      <SettingsModal />
 
       {/* Subtle Minimalist Toast Notification */}
       {session.toastMessage && (

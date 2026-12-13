@@ -5,11 +5,13 @@ import {
   ChevronDown,
   Monitor,
   Moon,
+  Settings,
   Sun,
   Volume2,
 } from 'lucide-react';
 import type { AudioLifecycleState, WorkspaceMode } from '../audio';
 import { LOCALE_OPTIONS, useI18n } from '../i18n';
+import { useWatermarkSettings } from '../settings';
 import { useTheme } from '../theme';
 import type { ThemePreference } from '../theme';
 
@@ -30,6 +32,7 @@ export function HeaderBar({
 }: HeaderBarProps) {
   const { locale, setLocale, currentLocaleOption, t } = useI18n();
   const { preference, resolvedTheme, setPreference } = useTheme();
+  const { openSettingsModal } = useWatermarkSettings();
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const langMenuRef = useRef<HTMLDivElement | null>(null);
@@ -159,6 +162,20 @@ export function HeaderBar({
         {renderModeNav('hidden items-stretch gap-1 md:flex')}
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+          {/* Desktop Global Settings Button (to the left of Theme Switcher) */}
+          <button
+            type="button"
+            aria-label={t.header.settingsAria}
+            onClick={() => {
+              setLangMenuOpen(false);
+              setThemeMenuOpen(false);
+              openSettingsModal(null);
+            }}
+            className="hidden min-h-[38px] min-w-[38px] items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2 text-[var(--ink-primary)] transition-opacity duration-300 hover:bg-[var(--bg-linen)] md:flex"
+          >
+            <Settings size={14} strokeWidth={1.5} className="shrink-0" />
+          </button>
+
           {/* Theme Switcher (System / Light / Dark) */}
           <div ref={themeMenuRef} className="relative">
             <button
@@ -308,9 +325,26 @@ export function HeaderBar({
         </div>
       </div>
 
-      {/* Mobile / Narrow Viewport Mode Switcher Sub-Row */}
+      {/* Mobile / Narrow Viewport Mode Switcher Sub-Row (3-col grid keeps tabs strictly centered) */}
       <div className="border-t border-[var(--border-hairline)] md:hidden">
-        {renderModeNav('safe-x mx-auto flex max-w-[1080px] items-stretch justify-center gap-2')}
+        <div className="safe-x mx-auto grid max-w-[1080px] grid-cols-[1fr_auto_1fr] items-center">
+          <div aria-hidden="true" />
+          {renderModeNav('flex items-stretch justify-center gap-2')}
+          <div className="flex justify-end">
+            <button
+              type="button"
+              aria-label={t.header.settingsAria}
+              onClick={() => {
+                setLangMenuOpen(false);
+                setThemeMenuOpen(false);
+                openSettingsModal(null);
+              }}
+              className="touch-target flex items-center justify-center text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)]"
+            >
+              <Settings size={16} strokeWidth={1.5} className="shrink-0" />
+            </button>
+          </div>
+        </div>
       </div>
     </header>
   );
