@@ -41,6 +41,11 @@ import type {
   WatermarkSettings,
 } from '../../settings';
 import { mapClientPointToImageCoords } from './canvasCoords';
+import {
+  NumericAdjustInput,
+  formatSignedDecimal,
+  roundToDecimals,
+} from './NumericAdjustInput';
 import { CoalescedRedrawScheduler } from './redrawScheduler';
 import { useBodyScrollLock } from '../useBodyScrollLock';
 
@@ -138,8 +143,8 @@ export function CaptureConfirmModal({
     updateSettings: updateWatermarkSettings,
     openSettingsModal,
   } = useWatermarkSettings();
-  const [slantPpm, setSlantPpm] = useState(Math.round(item.slantPpm));
-  const [phaseMs, setPhaseMs] = useState(Number(item.phaseMs.toFixed(1)));
+  const [slantPpm, setSlantPpm] = useState(roundToDecimals(item.slantPpm, 2));
+  const [phaseMs, setPhaseMs] = useState(roundToDecimals(item.phaseMs, 2));
   const [verticalShiftRows, setVerticalShiftRows] = useState(Math.round(item.verticalShiftRows));
   const [splitPhase, setSplitPhase] = useState<WefaxSplitPhase | null>(item.splitPhase ?? null);
   const [colorLineShift, setColorLineShift] = useState<WefaxColorLineShift>(
@@ -286,8 +291,8 @@ export function CaptureConfirmModal({
     schedulerRef.current?.reset();
     latestCommittedImageRef.current = item.image;
     renderPreviewRef.current(item.image);
-    setSlantPpm(Math.round(item.slantPpm));
-    setPhaseMs(Number(item.phaseMs.toFixed(1)));
+    setSlantPpm(roundToDecimals(item.slantPpm, 2));
+    setPhaseMs(roundToDecimals(item.phaseMs, 2));
     setVerticalShiftRows(Math.round(item.verticalShiftRows));
     setSplitPhase(item.splitPhase ?? null);
     setColorLineShift(item.colorLineShift ?? 0);
@@ -427,7 +432,7 @@ export function CaptureConfirmModal({
           splitPhase,
           colorLineShift,
         );
-        const roundedSlant = Math.round(res.slantPpm);
+        const roundedSlant = roundToDecimals(res.slantPpm, 1);
         setSlantPpm(roundedSlant);
         latestCommittedImageRef.current = res.image;
         renderPreviewRef.current(res.image);
@@ -435,7 +440,7 @@ export function CaptureConfirmModal({
         onToast(
           res.applied
             ? formatMessage(t.wefax.toastAutoSlantDone, {
-                slant: roundedSlant > 0 ? `+${roundedSlant}` : `${roundedSlant}`,
+                slant: formatSignedDecimal(roundedSlant, 0, 1),
               })
             : t.wefax.toastAutoSlantNoChange,
         );
@@ -443,8 +448,8 @@ export function CaptureConfirmModal({
       }
 
       const res = await engine.autoSlantFrame(item.frameId, verticalShiftRows);
-      const roundedSlant = Math.round(res.slantPpm);
-      const roundedPhase = Number(res.phaseMs.toFixed(1));
+      const roundedSlant = roundToDecimals(res.slantPpm, 1);
+      const roundedPhase = roundToDecimals(res.phaseMs, 1);
       setSlantPpm(roundedSlant);
       setPhaseMs(roundedPhase);
       latestCommittedImageRef.current = res.image;
@@ -838,20 +843,33 @@ export function CaptureConfirmModal({
 
             <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-1">
               <div className="space-y-1.5">
-                <div className="flex justify-between text-xs tabular-nums">
-                  <label htmlFor="rescue-slant" className="text-[var(--ink-secondary)]">
+                <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                  <label htmlFor="rescue-slant-input" className="text-[var(--ink-secondary)]">
                     {t.modal.slantLabel}
                   </label>
-                  <span className="text-[var(--ink-primary)]">
-                    {slantPpm > 0 ? `+${slantPpm}` : slantPpm} ppm
-                  </span>
+                  <NumericAdjustInput
+                    id="rescue-slant-input"
+                    ariaLabel={t.modal.slantLabel}
+                    value={slantPpm}
+                    min={-5000}
+                    max={5000}
+                    unit="ppm"
+                    minDecimals={0}
+                    maxDecimals={2}
+                    disabled={isAutoSlanting}
+                    onCommit={(next) => {
+                      setSlantPpm(next);
+                      scheduleRedraw(next, phaseMs, verticalShiftRows, splitPhase, false);
+                    }}
+                  />
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     aria-label={t.decoder.slantLeftAria}
                     onClick={() => {
-                      const next = Math.max(-5000, slantPpm - 2);
+                      const step = isWefax ? 0.2 : 1;
+                      const next = roundToDecimals(Math.max(-5000, slantPpm - step), 2);
                       setSlantPpm(next);
                       scheduleRedraw(next, phaseMs, verticalShiftRows, splitPhase, false);
                     }}
@@ -861,13 +879,14 @@ export function CaptureConfirmModal({
                   </button>
                   <input
                     id="rescue-slant"
+                    aria-label={t.modal.slantLabel}
                     type="range"
                     min={-5000}
                     max={5000}
-                    step={2}
+                    step={0.01}
                     value={slantPpm}
                     onChange={(e) => {
-                      const next = Number(e.target.value);
+                      const next = roundToDecimals(Number(e.target.value), 2);
                       setSlantPpm(next);
                       scheduleRedraw(next, phaseMs, verticalShiftRows, splitPhase, true);
                     }}
@@ -880,7 +899,8 @@ export function CaptureConfirmModal({
                     type="button"
                     aria-label={t.decoder.slantRightAria}
                     onClick={() => {
-                      const next = Math.min(5000, slantPpm + 2);
+                      const step = isWefax ? 0.2 : 1;
+                      const next = roundToDecimals(Math.min(5000, slantPpm + step), 2);
                       setSlantPpm(next);
                       scheduleRedraw(next, phaseMs, verticalShiftRows, splitPhase, false);
                     }}
@@ -892,20 +912,32 @@ export function CaptureConfirmModal({
               </div>
 
               <div className="space-y-1.5">
-                <div className="flex justify-between text-xs tabular-nums">
-                  <label htmlFor="rescue-phase" className="text-[var(--ink-secondary)]">
+                <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                  <label htmlFor="rescue-phase-input" className="text-[var(--ink-secondary)]">
                     {t.modal.phaseLabel}
                   </label>
-                  <span className="text-[var(--ink-primary)]">
-                    {phaseMs > 0 ? `+${phaseMs.toFixed(1)}` : phaseMs.toFixed(1)} ms
-                  </span>
+                  <NumericAdjustInput
+                    id="rescue-phase-input"
+                    ariaLabel={t.modal.phaseLabel}
+                    value={phaseMs}
+                    min={-phaseLimitMs}
+                    max={phaseLimitMs}
+                    unit="ms"
+                    minDecimals={1}
+                    maxDecimals={2}
+                    disabled={isAutoSlanting}
+                    onCommit={(next) => {
+                      setPhaseMs(next);
+                      scheduleRedraw(slantPpm, next, verticalShiftRows, splitPhase, false);
+                    }}
+                  />
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     aria-label={t.decoder.phaseLeftAria}
                     onClick={() => {
-                      const next = Number(Math.max(-phaseLimitMs, phaseMs - 0.1).toFixed(1));
+                      const next = roundToDecimals(Math.max(-phaseLimitMs, phaseMs - 0.1), 2);
                       setPhaseMs(next);
                       scheduleRedraw(slantPpm, next, verticalShiftRows, splitPhase, false);
                     }}
@@ -915,13 +947,14 @@ export function CaptureConfirmModal({
                   </button>
                   <input
                     id="rescue-phase"
+                    aria-label={t.modal.phaseLabel}
                     type="range"
                     min={-phaseLimitMs}
                     max={phaseLimitMs}
-                    step={0.1}
+                    step={0.01}
                     value={phaseMs}
                     onChange={(e) => {
-                      const next = Number(e.target.value);
+                      const next = roundToDecimals(Number(e.target.value), 2);
                       setPhaseMs(next);
                       scheduleRedraw(slantPpm, next, verticalShiftRows, splitPhase, true);
                     }}
@@ -934,7 +967,7 @@ export function CaptureConfirmModal({
                     type="button"
                     aria-label={t.decoder.phaseRightAria}
                     onClick={() => {
-                      const next = Number(Math.min(phaseLimitMs, phaseMs + 0.1).toFixed(1));
+                      const next = roundToDecimals(Math.min(phaseLimitMs, phaseMs + 0.1), 2);
                       setPhaseMs(next);
                       scheduleRedraw(slantPpm, next, verticalShiftRows, splitPhase, false);
                     }}
@@ -980,16 +1013,34 @@ export function CaptureConfirmModal({
             {isWefax && splitPhase && (
               <div className="space-y-1.5 border-t border-[var(--border-hairline)] pt-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
-                  <label htmlFor="rescue-tear-phase" className="text-[var(--accent-terracotta-text)]">
+                  <label
+                    htmlFor="rescue-tear-phase-input"
+                    className="text-[var(--accent-terracotta-text)]"
+                  >
                     {formatMessage(t.wefax.lowerPhaseLabel, { row: splitPhase.startRow })}
                   </label>
                   <div className="flex items-center gap-2">
-                    <span className="text-[var(--ink-primary)]">
-                      {splitPhase.deltaPhaseMs > 0
-                        ? `+${splitPhase.deltaPhaseMs.toFixed(1)}`
-                        : splitPhase.deltaPhaseMs.toFixed(1)}{' '}
-                      ms
-                    </span>
+                    <NumericAdjustInput
+                      id="rescue-tear-phase-input"
+                      ariaLabel={formatMessage(t.wefax.lowerPhaseLabel, {
+                        row: splitPhase.startRow,
+                      })}
+                      value={splitPhase.deltaPhaseMs}
+                      min={-phaseLimitMs}
+                      max={phaseLimitMs}
+                      unit="ms"
+                      minDecimals={1}
+                      maxDecimals={2}
+                      disabled={isAutoSlanting}
+                      onCommit={(nextDelta) => {
+                        const nextSplit: WefaxSplitPhase = {
+                          startRow: splitPhase.startRow,
+                          deltaPhaseMs: nextDelta,
+                        };
+                        setSplitPhase(nextSplit);
+                        scheduleRedraw(slantPpm, phaseMs, 0, nextSplit, false);
+                      }}
+                    />
                     <button
                       type="button"
                       onClick={() => {
@@ -1007,8 +1058,9 @@ export function CaptureConfirmModal({
                     type="button"
                     aria-label={t.decoder.phaseLeftAria}
                     onClick={() => {
-                      const nextDelta = Number(
-                        Math.max(-phaseLimitMs, splitPhase.deltaPhaseMs - 0.5).toFixed(1),
+                      const nextDelta = roundToDecimals(
+                        Math.max(-phaseLimitMs, splitPhase.deltaPhaseMs - 0.2),
+                        2,
                       );
                       const nextSplit: WefaxSplitPhase = {
                         startRow: splitPhase.startRow,
@@ -1023,13 +1075,16 @@ export function CaptureConfirmModal({
                   </button>
                   <input
                     id="rescue-tear-phase"
+                    aria-label={formatMessage(t.wefax.lowerPhaseLabel, {
+                      row: splitPhase.startRow,
+                    })}
                     type="range"
                     min={-phaseLimitMs}
                     max={phaseLimitMs}
-                    step={0.5}
+                    step={0.01}
                     value={splitPhase.deltaPhaseMs}
                     onChange={(e) => {
-                      const nextDelta = Number(e.target.value);
+                      const nextDelta = roundToDecimals(Number(e.target.value), 2);
                       const nextSplit: WefaxSplitPhase = {
                         startRow: splitPhase.startRow,
                         deltaPhaseMs: nextDelta,
@@ -1046,8 +1101,9 @@ export function CaptureConfirmModal({
                     type="button"
                     aria-label={t.decoder.phaseRightAria}
                     onClick={() => {
-                      const nextDelta = Number(
-                        Math.min(phaseLimitMs, splitPhase.deltaPhaseMs + 0.5).toFixed(1),
+                      const nextDelta = roundToDecimals(
+                        Math.min(phaseLimitMs, splitPhase.deltaPhaseMs + 0.2),
+                        2,
                       );
                       const nextSplit: WefaxSplitPhase = {
                         startRow: splitPhase.startRow,
