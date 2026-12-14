@@ -644,9 +644,9 @@ export function CaptureConfirmModal({
       aria-label={t.modal.dialogAria}
       className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--backdrop-scrim)] p-3 sm:p-4 fade-in-subtle"
     >
-      <div className="max-h-[92dvh] w-full max-w-[680px] overflow-y-auto border border-[var(--border-hairline)] bg-[var(--bg-paper)] p-4 sm:p-6 md:grid md:max-h-[90dvh] md:max-w-[1240px] md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:overflow-hidden md:p-0">
+      <div className="max-h-[92dvh] w-full max-w-[680px] overflow-y-auto border border-[var(--border-hairline)] bg-[var(--bg-paper)] p-4 sm:p-6 md:grid md:max-h-[90dvh] md:max-w-[1240px] md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:grid-rows-[minmax(0,1fr)] md:overflow-hidden md:p-0">
         {/* Left Column (Desktop 60%): Title + Large Decoded Preview (scrollable for tall WEFAX charts) */}
-        <div className="md:flex md:min-h-0 md:flex-col md:border-r md:border-[var(--border-hairline)] md:p-6">
+        <div className="md:flex md:max-h-[90dvh] md:min-h-0 md:flex-col md:border-r md:border-[var(--border-hairline)] md:p-6">
           {/* Header */}
           <div className="flex items-start justify-between gap-3 border-b border-[var(--border-hairline)] pb-3.5 md:pb-4">
             <div className="min-w-0">
@@ -698,13 +698,13 @@ export function CaptureConfirmModal({
           )}
           <div
             className={`my-3 flex justify-center border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)] p-2 md:mb-0 md:mt-4 md:min-h-0 md:flex-1 md:overflow-y-auto md:p-3 ${
-              isTallWefax
-                ? 'max-h-[46dvh] items-start overflow-y-auto md:max-h-none md:items-start'
-                : 'items-center'
+              isTallWefax ? 'max-h-[46dvh] items-start overflow-y-auto md:max-h-none' : 'items-start'
             }`}
           >
             <div
-              className="relative [--preview-max-h:340px] md:[--preview-max-h:calc(90dvh-185px)]"
+              className={`relative [--preview-max-h:340px] md:[--preview-max-h:calc(90dvh-185px)] ${
+                isTallWefax ? '' : 'my-auto'
+              }`}
               style={{
                 width: '100%',
                 maxWidth: isTallWefax
@@ -748,7 +748,7 @@ export function CaptureConfirmModal({
         </div>
 
         {/* Right Column (Desktop 40%): Independent Scrollable Controls, Watermark & Export Actions */}
-        <div className="md:flex md:min-h-0 md:flex-col md:overflow-y-auto md:p-6">
+        <div className="md:flex md:max-h-[90dvh] md:min-h-0 md:flex-col md:overflow-y-auto md:p-6">
           {/* Desktop Close Header */}
           <div className="mb-4 hidden items-center justify-between border-b border-[var(--border-hairline)] pb-3.5 md:flex">
             <span className="text-xs font-medium uppercase tracking-[0.14em] text-[var(--ink-secondary)]">
