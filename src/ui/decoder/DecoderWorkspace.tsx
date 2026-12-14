@@ -419,7 +419,7 @@ export function DecoderWorkspace({
 
   const handleAudioFile = async (file: File) => {
     if (fileDecodeSpeed === '1x' && fileMonitorAudio) {
-      engine.ensureAudioContextSync();
+      engine.prepareTxPlaybackSync();
     }
     try {
       const arrayBuf = await file.arrayBuffer();
@@ -544,6 +544,7 @@ export function DecoderWorkspace({
         onToast(formatMessage(t.decoder.toastSimStarted, { name: file.name }));
       }
     } catch (err) {
+      engine.releasePendingTxAudioSession();
       setOfflineProgress(null);
       onToast(err instanceof Error ? err.message : t.decoder.toastFileParseFailed);
     }

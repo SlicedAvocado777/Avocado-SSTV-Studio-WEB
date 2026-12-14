@@ -61,6 +61,7 @@ import type {
   EncodeWefaxJobResult,
 } from './workerClient';
 import { ScreenWakeLockManager } from './wakeLock';
+import { IosAudioSessionController } from './iosAudioSession';
 
 export interface TxPlaybackState {
   readonly isPlaying: boolean;
@@ -143,9 +144,11 @@ export class SstvAudioEngine {
   private readonly callbacks: AudioEngineCallbacks;
   private readonly worker: SstvWorkerClient;
   private readonly wakeLock = new ScreenWakeLockManager();
+  private readonly iosAudioSession = new IosAudioSessionController();
   private readonly txMonitor = new TxAcousticMonitorTracker({ tailGraceMs: 1500 });
 
   private ctx: AudioContext | null = null;
+  private primedCtx: AudioContext | null = null;
   private workletLoadedCtx: AudioContext | null = null;
 
   // Microphone capture graph
@@ -266,6 +269,8 @@ export class SstvAudioEngine {
         // an orphaned AudioBufferSourceNode in an interrupted AudioContext.
         if (this.txPlaying) {
           this.stopTxPlayback();
+        } else if (!this.realtimeMonitorSource) {
+          this.iosAudioSession.endPlayback();
         }
       } else if (document.visibilityState === 'visible') {
         void this.handleVisibilityOrStateChange();
@@ -274,6 +279,8 @@ export class SstvAudioEngine {
     this.boundPageHide = () => {
       if (this.txPlaying) {
         this.stopTxPlayback();
+      } else if (!this.realtimeMonitorSource) {
+        this.iosAudioSession.endPlayback();
       }
     };
     if (typeof document !== 'undefined') {
@@ -294,6 +301,7 @@ export class SstvAudioEngine {
       }
     }
     this.workletLoadedCtx = null;
+    this.primedCtx = null;
     const Ctor = getAudioContextConstructor();
     const fresh = new Ctor({ latencyHint: 'interactive' });
     fresh.onstatechange = () => {
@@ -323,6 +331,9 @@ export class SstvAudioEngine {
       ctx
         .resume()
         .then(() => {
+          if ((ctx.state as AudioInterruptionState) === 'running') {
+            this.primedCtx = ctx;
+          }
           this.needsUserResume = false;
           this.emitLifecycle();
         })
@@ -330,6 +341,24 @@ export class SstvAudioEngine {
           this.needsUserResume = true;
           this.emitLifecycle();
         });
+    }
+
+    // Prime the Web Audio hardware output graph synchronously inside the user gesture
+    // via an inaudible 1-sample buffer (prevents iOS WKWebView silent output when real
+    // AudioBufferSourceNode playback starts asynchronously after Worker encoding).
+    if (this.primedCtx !== ctx) {
+      try {
+        const silentBuf = ctx.createBuffer(1, 1, ctx.sampleRate || 48000);
+        const silentSrc = ctx.createBufferSource();
+        silentSrc.buffer = silentBuf;
+        silentSrc.connect(ctx.destination);
+        silentSrc.start(0);
+        if ((ctx.state as AudioInterruptionState) === 'running') {
+          this.primedCtx = ctx;
+        }
+      } catch {
+        // Non-fatal if AudioContext is temporarily restricted
+      }
     }
 
     if (this.rxWorkerSampleRate !== ctx.sampleRate) {
@@ -353,11 +382,30 @@ export class SstvAudioEngine {
   }
 
   /**
+   * Synchronously prepares iOS/iPadOS Playback audio routing + AudioContext inside the
+   * user click/tap handler BEFORE any async Worker encoding.
+   * Bypasses the iPhone hardware Silent Switch across Safari, Chrome iOS, and Firefox iOS.
+   */
+  prepareTxPlaybackSync(): AudioContext {
+    this.iosAudioSession.beginPlaybackSync();
+    return this.ensureAudioContextSync();
+  }
+
+  /**
+   * Releases the iOS playback keepalive if encoding aborted or failed before audio started.
+   */
+  releasePendingTxAudioSession(): void {
+    if (!this.txPlaying && !this.realtimeMonitorSource) {
+      this.iosAudioSession.endPlayback();
+    }
+  }
+
+  /**
    * Pre-unlocks AudioContext on first user interaction in Encode tab to eliminate
    * cold-start hardware route latency when Transmit is later pressed.
    */
   preUnlockAudioSync(): void {
-    if (this.ctx && this.ctx.state === 'running') return;
+    if (this.ctx && this.ctx.state === 'running' && this.primedCtx === this.ctx) return;
     this.ensureAudioContextSync();
   }
 
@@ -550,6 +598,9 @@ export class SstvAudioEngine {
    * Calls `ensureAudioContextSync()` synchronously before any `await`.
    */
   async startMicCapture(deviceId?: string): Promise<void> {
+    // Switch iOS audio session to 'play-and-record' and pause any silent playback keepalive
+    // BEFORE creating/resuming AudioContext or invoking getUserMedia().
+    this.iosAudioSession.beginMicCapture();
     // Synchronous AudioContext unlock BEFORE any await!
     const ctx = this.ensureAudioContextSync();
     if (deviceId !== undefined) {
@@ -579,6 +630,7 @@ export class SstvAudioEngine {
         audio: audioConstraints,
         video: false,
       });
+      this.iosAudioSession.confirmMicCaptureActive();
 
       if (this.workletLoadedCtx !== ctx) {
         await ctx.audioWorklet.addModule(rxWorkletUrl);
@@ -692,6 +744,7 @@ export class SstvAudioEngine {
       }
       this.micStream = null;
     }
+    this.iosAudioSession.endMicCapture(this.txPlaying || this.realtimeMonitorSource !== null);
     void this.updateWakeLock();
     this.emitLifecycle();
   }
@@ -740,8 +793,8 @@ export class SstvAudioEngine {
     mode: SstvModeSpec,
     options?: { includeVis?: boolean; includeVox?: boolean; volume?: number },
   ): void {
-    const initialCtx = this.ensureAudioContextSync();
-    this.stopTxPlayback();
+    const initialCtx = this.prepareTxPlaybackSync();
+    this.stopTxPlayback({ preserveAudioSession: true });
 
     const includeVis = options?.includeVis ?? true;
     const includeVox = options?.includeVox ?? false;
@@ -862,8 +915,8 @@ export class SstvAudioEngine {
       volume?: number;
     },
   ): void {
-    const initialCtx = this.ensureAudioContextSync();
-    this.stopTxPlayback();
+    const initialCtx = this.prepareTxPlaybackSync();
+    this.stopTxPlayback({ preserveAudioSession: true });
 
     const timing = resolveWefaxTiming(meta.timingPreset);
     const lineMs = getWefaxLineMs(meta.lpm);
@@ -972,9 +1025,15 @@ export class SstvAudioEngine {
       });
   }
 
-  stopTxPlayback(): void {
+  stopTxPlayback(options?: { preserveAudioSession?: boolean }): void {
+    const preserveAudioSession = options?.preserveAudioSession ?? false;
     this.txPlaybackToken++;
-    if (!this.txPlaying && !this.txSource && this.txSources.length === 0) return;
+    if (!this.txPlaying && !this.txSource && this.txSources.length === 0) {
+      if (!preserveAudioSession && !this.realtimeMonitorSource) {
+        this.iosAudioSession.endPlayback();
+      }
+      return;
+    }
 
     const now = this.ctx?.currentTime ?? 0;
     if (this.txGainNode) {
@@ -1007,15 +1066,18 @@ export class SstvAudioEngine {
       this.txGainNode.disconnect();
       this.txGainNode = null;
     }
-    this.finishTxPlayback();
+    this.finishTxPlayback(preserveAudioSession);
   }
 
-  private finishTxPlayback(): void {
+  private finishTxPlayback(preserveAudioSession = false): void {
     const wasPlaying = this.txPlaying;
     this.txPlaying = false;
     this.txAudioStarted = false;
     this.txSources = [];
     this.txSource = null;
+    if (!preserveAudioSession && !this.realtimeMonitorSource) {
+      this.iosAudioSession.endPlayback();
+    }
     if (this.txProgressTimer !== null) {
       window.clearInterval(this.txProgressTimer);
       this.txProgressTimer = null;
@@ -1140,10 +1202,10 @@ export class SstvAudioEngine {
     const isSoftwareLoopback = options?.isSoftwareLoopback ?? false;
 
     if (monitorAudio) {
-      this.ensureAudioContextSync();
+      this.prepareTxPlaybackSync();
     }
 
-    this.stopRealtimeStream();
+    this.stopRealtimeStream({ preserveAudioSession: monitorAudio });
     if (this.micActive) {
       this.stopMicCapture();
     }
@@ -1195,7 +1257,8 @@ export class SstvAudioEngine {
     }, 30);
   }
 
-  stopRealtimeStream(): void {
+  stopRealtimeStream(options?: { preserveAudioSession?: boolean }): void {
+    const preserveAudioSession = options?.preserveAudioSession ?? false;
     this.realtimeActive = false;
     if (this.realtimeTimer !== null) {
       window.clearInterval(this.realtimeTimer);
@@ -1209,6 +1272,9 @@ export class SstvAudioEngine {
       }
       this.realtimeMonitorSource.disconnect();
       this.realtimeMonitorSource = null;
+    }
+    if (!preserveAudioSession && !this.txPlaying) {
+      this.iosAudioSession.endPlayback();
     }
     void this.updateWakeLock();
     this.emitLifecycle();
@@ -1320,10 +1386,10 @@ export class SstvAudioEngine {
     const monitorAudio = options.monitorAudio ?? false;
     const isSoftwareLoopback = options.isSoftwareLoopback ?? false;
     if (monitorAudio) {
-      this.ensureAudioContextSync();
+      this.prepareTxPlaybackSync();
     }
 
-    this.stopRealtimeStream();
+    this.stopRealtimeStream({ preserveAudioSession: monitorAudio });
     if (this.micActive) {
       this.stopMicCapture();
     }
@@ -1449,6 +1515,7 @@ export class SstvAudioEngine {
       window.removeEventListener('pagehide', this.boundPageHide);
     }
     this.wakeLock.dispose();
+    this.iosAudioSession.dispose();
     this.worker.terminate();
     if (this.ctx && this.ctx.state !== 'closed') {
       void this.ctx.close();

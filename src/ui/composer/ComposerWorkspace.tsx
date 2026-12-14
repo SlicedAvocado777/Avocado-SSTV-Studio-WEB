@@ -581,13 +581,13 @@ export function ComposerWorkspace({
     [includeVis, includeVox, isWefax, mode, wefaxColor, wefaxLpm, wefaxOutputLines, wefaxTimingPreset],
   );
 
-  // TX Playback: MUST call ensureAudioContextSync() synchronously BEFORE any await!
+  // TX Playback: MUST prepare iOS Playback audio session + AudioContext synchronously BEFORE any await!
   const handleToggleTransmit = async () => {
     if (txProgress.isPlaying) {
       engine.stopTxPlayback();
       return;
     }
-    const ctx = engine.ensureAudioContextSync();
+    const ctx = engine.prepareTxPlaybackSync();
 
     if (isWefax) {
       const cacheKey = `wefax|${revision}|${wefaxIoc}|${wefaxColor ? 'c' : 'bw'}|${wefaxLpm}|${wefaxOutputLines}|${wefaxTimingPreset}|${wefaxHighContrast}|${wefaxInvertImage}|${resampleMethod}|${sharpenStrength}|${ctx.sampleRate}`;
@@ -604,7 +604,10 @@ export function ComposerWorkspace({
       }
 
       const hiRes = stageRef.current?.exportHighResBuffer();
-      if (!hiRes) return;
+      if (!hiRes) {
+        engine.releasePendingTxAudioSession();
+        return;
+      }
       setIsEncoding(true);
       try {
         const result = await engine.encodeWefaxImage({
@@ -638,6 +641,7 @@ export function ComposerWorkspace({
           timingPreset: wefaxTimingPreset,
         });
       } catch (err) {
+        engine.releasePendingTxAudioSession();
         onToast(err instanceof Error ? err.message : t.composer.toastEncodeFailed);
       } finally {
         setIsEncoding(false);
@@ -656,7 +660,10 @@ export function ComposerWorkspace({
     }
 
     const hiRes = stageRef.current?.exportHighResBuffer();
-    if (!hiRes) return;
+    if (!hiRes) {
+      engine.releasePendingTxAudioSession();
+      return;
+    }
     setIsEncoding(true);
     try {
       const result = await engine.encodeImage({
@@ -679,6 +686,7 @@ export function ComposerWorkspace({
         includeVox,
       });
     } catch (err) {
+      engine.releasePendingTxAudioSession();
       onToast(err instanceof Error ? err.message : t.composer.toastEncodeFailed);
     } finally {
       setIsEncoding(false);
@@ -1559,7 +1567,7 @@ export function ComposerWorkspace({
     <section
       aria-label={t.composer.sectionAria}
       className="flex flex-col gap-5"
-      onPointerDown={() => engine.preUnlockAudioSync()}
+      onClick={() => engine.preUnlockAudioSync()}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
