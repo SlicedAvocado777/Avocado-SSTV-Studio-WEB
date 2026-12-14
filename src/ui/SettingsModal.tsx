@@ -7,6 +7,7 @@ import {
   X,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { useBodyScrollLock } from './useBodyScrollLock';
 import {
   EXPORT_UPSCALE_FACTORS,
   WATERMARK_SEPARATOR_PRESETS,
@@ -51,6 +52,7 @@ export function SettingsModal() {
     previewMeta,
     closeSettingsModal,
   } = useWatermarkSettings();
+  useBodyScrollLock(settingsModalOpen);
 
   // Stable reference timestamp when opened without an active decoded frame
   const [fallbackTimestamp] = useState(() => Date.now());
@@ -180,9 +182,9 @@ export function SettingsModal() {
       onClick={(e) => {
         if (e.target === e.currentTarget) closeSettingsModal();
       }}
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-[var(--backdrop-scrim)] p-4 fade-in-subtle"
+      className="fixed inset-0 z-[60] flex items-center justify-center overflow-hidden overscroll-contain bg-[var(--backdrop-scrim)] p-4 fade-in-subtle"
     >
-      <div className="max-h-[92dvh] w-full max-w-[600px] overflow-y-auto border border-[var(--border-hairline)] bg-[var(--bg-paper)] p-5 sm:p-6">
+      <div className="max-h-[92dvh] w-full max-w-[600px] overflow-y-auto overscroll-contain border border-[var(--border-hairline)] bg-[var(--bg-paper)] p-5 sm:p-6">
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-[var(--border-hairline)] pb-4">
           <div>
