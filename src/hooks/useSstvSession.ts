@@ -42,17 +42,23 @@ export interface WefaxCaptureMeta {
   readonly phasingInverted: boolean;
 }
 
+export type CapturedSourceKind = 'decoded' | 'imported';
+
 export interface CapturedGalleryItem {
   readonly frameId: string;
+  readonly sourceKind?: CapturedSourceKind;
   readonly protocol: RadioProtocol;
   readonly mode: SstvModeSpec;
   readonly wefaxMeta?: WefaxCaptureMeta;
   readonly image: ImageBuffer;
+  /** Immutable original RGBA buffer retained for non-destructive pixel-domain adjustments (imported / fallback frames). */
+  readonly originalImage?: ImageBuffer;
   readonly previewUrl: string;
   readonly timestamp: number;
   readonly syncQuality: number;
   readonly slantPpm: number;
   readonly phaseMs: number;
+  readonly horizontalShiftPx?: number;
   readonly verticalShiftRows: number;
   readonly splitPhase?: WefaxSplitPhase | null;
   readonly colorLineShift?: WefaxColorLineShift;
@@ -60,6 +66,76 @@ export interface CapturedGalleryItem {
   readonly visDetected: boolean;
   readonly visParityOk: boolean | null;
   readonly isTxMonitor: boolean;
+}
+
+export function buildImportedDisplayMode(
+  label: string,
+  width: number,
+  height: number,
+): SstvModeSpec {
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  return {
+    id: 'imported',
+    name: label,
+    shortName: 'IMG',
+    family: 'robot-color',
+    visCode: 0,
+    width: safeW,
+    height: safeH,
+    linesPerFrame: 1,
+    aspectRatio: safeW / safeH,
+    colorEncoding: 'rgb',
+    syncMs: 0,
+    porchMs: 0,
+    separatorMs: 0,
+    separatorPorchMs: 0,
+    channelMs: 0,
+    chromaMs: 0,
+    frameMs: 0,
+  };
+}
+
+const MAX_IMPORT_PIXELS = 6_000_000;
+
+async function decodeImageFileToBuffer(file: File): Promise<ImageBuffer> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Failed to decode image file.'));
+      el.src = objectUrl;
+    });
+    let width = img.naturalWidth || img.width;
+    let height = img.naturalHeight || img.height;
+    if (width <= 0 || height <= 0) {
+      throw new Error('Image has empty dimensions.');
+    }
+    if (width * height > MAX_IMPORT_PIXELS) {
+      const scale = Math.sqrt(MAX_IMPORT_PIXELS / (width * height));
+      width = Math.max(1, Math.round(width * scale));
+      height = Math.max(1, Math.round(height * scale));
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas 2D context unavailable.');
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, width, height);
+    const imgData = ctx.getImageData(0, 0, width, height);
+    return {
+      width: imgData.width,
+      height: imgData.height,
+      data: imgData.data,
+    };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 export function buildWefaxDisplayMode(
@@ -172,7 +248,13 @@ export function imageBufferToDataUrl(
 }
 
 export function triggerImageDownload(
-  item: { protocol?: RadioProtocol; mode: SstvModeSpec; image: ImageBuffer; timestamp: number },
+  item: {
+    sourceKind?: CapturedSourceKind;
+    protocol?: RadioProtocol;
+    mode: SstvModeSpec;
+    image: ImageBuffer;
+    timestamp: number;
+  },
   format: 'png' | 'jpg' = 'png',
   forceAspect43 = false,
   watermarkSettings?: WatermarkSettings,
@@ -197,8 +279,8 @@ export function triggerImageDownload(
   const a = document.createElement('a');
   a.href = res.dataUrl;
   a.download = buildExportFilename({
-    prefix: item.protocol === 'wefax' ? 'wefax' : 'sstv',
-    modeTag: item.mode.shortName,
+    prefix: item.protocol === 'wefax' ? 'wefax' : item.sourceKind === 'imported' ? 'img' : 'sstv',
+    modeTag: item.sourceKind === 'imported' ? item.mode.name : item.mode.shortName,
     timestamp: item.timestamp,
     ext: format,
     order: watermarkSettings?.filenameOrder,
@@ -280,7 +362,8 @@ export function useSstvSession(isMobile: boolean) {
   const [inputDevices, setInputDevices] = useState<AudioInputDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
   const [gallery, setGallery] = useState<CapturedGalleryItem[]>([]);
-  const [pendingConfirm, setPendingConfirm] = useState<CapturedGalleryItem | null>(null);
+  const [activeAdjustItemId, setActiveAdjustItemId] = useState<string | null>(null);
+  const [hasUnreadAdjust, setHasUnreadAdjust] = useState(false);
   const [activeRxDimensions, setActiveRxDimensions] = useState<{ width: number; height: number }>({
     width: 320,
     height: 240,
@@ -292,6 +375,14 @@ export function useSstvSession(isMobile: boolean) {
   autoSaveRef.current = autoSave;
   const watermarkSettingsRef = useRef(watermarkSettings);
   watermarkSettingsRef.current = watermarkSettings;
+  const workspaceModeRef = useRef(workspaceMode);
+  workspaceModeRef.current = workspaceMode;
+  const isMobileRef = useRef(isMobile);
+  isMobileRef.current = isMobile;
+  const activeAdjustItemIdRef = useRef(activeAdjustItemId);
+  activeAdjustItemIdRef.current = activeAdjustItemId;
+  const toastNewFrameMsgRef = useRef(t.adjust.toastNewFrameInQueue);
+  toastNewFrameMsgRef.current = t.adjust.toastNewFrameInQueue;
 
   // Subscriber refs for zero-React-overhead 60fps canvas updates
   const spectrumListenersRef = useRef(new Set<(frame: SpectrumFrame) => void>());
@@ -313,9 +404,51 @@ export function useSstvSession(isMobile: boolean) {
     return () => window.clearTimeout(t);
   }, [toastMessage]);
 
+  const registerDecodedCapture = useCallback(
+    (item: CapturedGalleryItem) => {
+      setGallery((prev) =>
+        prev.some((existing) => existing.frameId === item.frameId)
+          ? prev
+          : [item, ...prev].slice(0, 24),
+      );
+
+      const policy = watermarkSettingsRef.current.postDecodeAutoSwitch;
+      const wantsSwitch =
+        policy === 'always' || (policy === 'manual-only' && !autoSaveRef.current);
+      const curMode = workspaceModeRef.current;
+      const curActiveId = activeAdjustItemIdRef.current;
+
+      // If user is already in the Adjust tab actively editing another image, keep their work
+      // undisturbed — append the newly decoded frame to the queue with an indicator & toast.
+      if (curMode === 'adjust' && curActiveId !== null) {
+        setHasUnreadAdjust(true);
+        showToast(toastNewFrameMsgRef.current);
+        return;
+      }
+
+      if (wantsSwitch) {
+        setActiveAdjustItemId(item.frameId);
+        setHasUnreadAdjust(false);
+        const engine = engineRef.current;
+        if (engine) {
+          const next = engine.applyWorkspaceMode('adjust', isMobileRef.current);
+          setWorkspaceModeState(next);
+        } else {
+          setWorkspaceModeState('adjust');
+        }
+      } else {
+        if (!curActiveId) {
+          setActiveAdjustItemId(item.frameId);
+        }
+        setHasUnreadAdjust(true);
+      }
+    },
+    [showToast],
+  );
+
   const handleCompletedCapture = useCallback((event: CompletedCaptureEvent) => {
     const { frame, isTxMonitor, disposition, timestamp } = event;
-    // TX Monitor frames NEVER auto-capture, NEVER open confirm modal,
+    // TX Monitor frames NEVER auto-capture, NEVER open adjust tab,
     // NEVER join gallery automatically, and NEVER trigger Auto-Save.
     if (disposition === 'monitor-only') {
       return;
@@ -324,6 +457,7 @@ export function useSstvSession(isMobile: boolean) {
     const previewUrl = imageBufferToThumbnailUrl(frame.image);
     const item: CapturedGalleryItem = {
       frameId: frame.frameId,
+      sourceKind: 'decoded',
       protocol: 'sstv',
       mode: frame.mode,
       image: frame.image,
@@ -339,8 +473,7 @@ export function useSstvSession(isMobile: boolean) {
       isTxMonitor,
     };
 
-    setGallery((prev) => [item, ...prev].slice(0, 24));
-    setPendingConfirm(item);
+    registerDecodedCapture(item);
 
     if (autoSaveRef.current) {
       const wm = watermarkSettingsRef.current;
@@ -361,7 +494,7 @@ export function useSstvSession(isMobile: boolean) {
         runAutoDownload();
       }
     }
-  }, [showToast, t.modal.toastUpscaleClamped]);
+  }, [registerDecodedCapture, showToast, t.modal.toastUpscaleClamped]);
 
   const handleCompletedWefaxCapture = useCallback((event: CompletedWefaxCaptureEvent) => {
     const { frame, isTxMonitor, disposition, timestamp } = event;
@@ -370,6 +503,7 @@ export function useSstvSession(isMobile: boolean) {
     const previewUrl = imageBufferToThumbnailUrl(frame.image);
     const item: CapturedGalleryItem = {
       frameId: frame.frameId,
+      sourceKind: 'decoded',
       protocol: 'wefax',
       mode: buildWefaxDisplayMode(frame.ioc, frame.lpm, frame.image.height, frame.color),
       wefaxMeta: {
@@ -395,8 +529,7 @@ export function useSstvSession(isMobile: boolean) {
       isTxMonitor,
     };
 
-    setGallery((prev) => [item, ...prev].slice(0, 24));
-    setPendingConfirm(item);
+    registerDecodedCapture(item);
 
     if (autoSaveRef.current) {
       const wm = watermarkSettingsRef.current;
@@ -417,7 +550,7 @@ export function useSstvSession(isMobile: boolean) {
         runAutoDownload();
       }
     }
-  }, [showToast, t.modal.toastUpscaleClamped]);
+  }, [registerDecodedCapture, showToast, t.modal.toastUpscaleClamped]);
 
   if (!engineRef.current) {
     engineRef.current = new SstvAudioEngine({
@@ -485,6 +618,9 @@ export function useSstvSession(isMobile: boolean) {
       if (!engine) return;
       const next = engine.applyWorkspaceMode(requested, isMobile);
       setWorkspaceModeState(next);
+      if (next === 'adjust') {
+        setHasUnreadAdjust(false);
+      }
     },
     [isMobile],
   );
@@ -602,26 +738,39 @@ export function useSstvSession(isMobile: boolean) {
         height: imgData.height,
         data: imgData.data,
       };
+      const originalImage: ImageBuffer = {
+        width: imgData.width,
+        height: imgData.height,
+        data: new Uint8ClampedArray(imgData.data),
+      };
       const item: CapturedGalleryItem = {
         frameId: `manual-${Date.now()}`,
+        sourceKind: 'decoded',
         protocol: 'sstv',
         mode,
         image,
+        originalImage,
         previewUrl: imageBufferToThumbnailUrl(image),
         timestamp: Date.now(),
         syncQuality: rxStatus.syncQuality,
-        slantPpm: rxStatus.slantPpm,
+        slantPpm: 0,
         phaseMs: 0,
+        horizontalShiftPx: 0,
         verticalShiftRows: 0,
         frequencyOffsetHz: rxStatus.frequencyOffsetHz,
         visDetected: rxStatus.visDetected,
         visParityOk: rxStatus.visParityOk,
         isTxMonitor: audioState.isTxMonitorActive,
       };
-      setGallery((prev) => [item, ...prev].slice(0, 24));
-      setPendingConfirm(item);
+      registerDecodedCapture(item);
     },
-    [audioState.isTxMonitorActive, rxStatus, showToast, t.session.toastNoFrameToCapture],
+    [
+      audioState.isTxMonitorActive,
+      registerDecodedCapture,
+      rxStatus,
+      showToast,
+      t.session.toastNoFrameToCapture,
+    ],
   );
 
   const updateCapturedItemImage = useCallback(
@@ -633,21 +782,8 @@ export function useSstvSession(isMobile: boolean) {
       verticalShiftRows = 0,
       splitPhase?: WefaxSplitPhase | null,
       colorLineShift?: WefaxColorLineShift,
+      horizontalShiftPx?: number,
     ) => {
-      setPendingConfirm((prev) =>
-        prev && prev.frameId === frameId
-          ? {
-              ...prev,
-              image,
-              slantPpm,
-              phaseMs,
-              verticalShiftRows,
-              splitPhase: splitPhase !== undefined ? splitPhase : prev.splitPhase,
-              colorLineShift:
-                colorLineShift !== undefined ? colorLineShift : prev.colorLineShift,
-            }
-          : prev,
-      );
       setGallery((prev) =>
         prev.map((item) =>
           item.frameId === frameId
@@ -656,6 +792,8 @@ export function useSstvSession(isMobile: boolean) {
                 image,
                 slantPpm,
                 phaseMs,
+                horizontalShiftPx:
+                  horizontalShiftPx !== undefined ? horizontalShiftPx : item.horizontalShiftPx,
                 verticalShiftRows,
                 splitPhase: splitPhase !== undefined ? splitPhase : item.splitPhase,
                 colorLineShift:
@@ -673,9 +811,6 @@ export function useSstvSession(isMobile: boolean) {
         thumbTimersRef.current.delete(frameId);
         const previewUrl = imageBufferToThumbnailUrl(image);
         if (!previewUrl) return;
-        setPendingConfirm((prev) =>
-          prev && prev.frameId === frameId ? { ...prev, previewUrl } : prev,
-        );
         setGallery((prev) =>
           prev.map((item) => (item.frameId === frameId ? { ...item, previewUrl } : item)),
         );
@@ -685,14 +820,78 @@ export function useSstvSession(isMobile: boolean) {
     [],
   );
 
-  const openOrRegisterCapture = useCallback((item: CapturedGalleryItem) => {
-    setGallery((prev) =>
-      prev.some((existing) => existing.frameId === item.frameId)
-        ? prev
-        : [item, ...prev].slice(0, 24),
-    );
-    setPendingConfirm(item);
+  const openOrRegisterCapture = useCallback(
+    (item: CapturedGalleryItem, options?: { respectAutoSwitch?: boolean }) => {
+      if (options?.respectAutoSwitch) {
+        registerDecodedCapture(item);
+        return;
+      }
+      setGallery((prev) =>
+        prev.some((existing) => existing.frameId === item.frameId)
+          ? prev
+          : [item, ...prev].slice(0, 24),
+      );
+      setActiveAdjustItemId(item.frameId);
+      setHasUnreadAdjust(false);
+      setWorkspaceMode('adjust');
+    },
+    [registerDecodedCapture, setWorkspaceMode],
+  );
+
+  const selectAdjustItem = useCallback((frameId: string) => {
+    setActiveAdjustItemId(frameId);
+    setHasUnreadAdjust(false);
   }, []);
+
+  const importExternalImage = useCallback(
+    async (file: File): Promise<CapturedGalleryItem | null> => {
+      try {
+        const decoded = await decodeImageFileToBuffer(file);
+        const originalImage: ImageBuffer = {
+          width: decoded.width,
+          height: decoded.height,
+          data: new Uint8ClampedArray(decoded.data),
+        };
+        const rawStem = file.name.replace(/\.[^/.]+$/, '').trim();
+        const label = rawStem ? rawStem.slice(0, 36) : t.adjust.importedFallbackName;
+        const item: CapturedGalleryItem = {
+          frameId: `import-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          sourceKind: 'imported',
+          protocol: 'sstv',
+          mode: buildImportedDisplayMode(label, decoded.width, decoded.height),
+          image: decoded,
+          originalImage,
+          previewUrl: imageBufferToThumbnailUrl(decoded),
+          timestamp: file.lastModified > 0 ? file.lastModified : Date.now(),
+          syncQuality: 1,
+          slantPpm: 0,
+          phaseMs: 0,
+          horizontalShiftPx: 0,
+          verticalShiftRows: 0,
+          frequencyOffsetHz: 0,
+          visDetected: false,
+          visParityOk: null,
+          isTxMonitor: false,
+        };
+        setGallery((prev) => [item, ...prev].slice(0, 24));
+        setActiveAdjustItemId(item.frameId);
+        setHasUnreadAdjust(false);
+        setWorkspaceMode('adjust');
+        showToast(formatMessage(t.adjust.toastImageImported, { name: label }));
+        return item;
+      } catch {
+        showToast(t.adjust.toastImageImportFailed);
+        return null;
+      }
+    },
+    [
+      setWorkspaceMode,
+      showToast,
+      t.adjust.importedFallbackName,
+      t.adjust.toastImageImportFailed,
+      t.adjust.toastImageImported,
+    ],
+  );
 
   const discardCapturedItem = useCallback((frameId: string) => {
     const pendingThumb = thumbTimersRef.current.get(frameId);
@@ -702,28 +901,48 @@ export function useSstvSession(isMobile: boolean) {
     }
     if (frameId.startsWith('wefax-')) {
       engineRef.current?.evictWefaxFrame(frameId);
-    } else {
+    } else if (!frameId.startsWith('import-') && !frameId.startsWith('manual-')) {
       engineRef.current?.evictFrame(frameId);
     }
-    setGallery((prev) => prev.filter((i) => i.frameId !== frameId));
-    setPendingConfirm((prev) => (prev && prev.frameId === frameId ? null : prev));
+    setGallery((prev) => {
+      const idx = prev.findIndex((i) => i.frameId === frameId);
+      const next = prev.filter((i) => i.frameId !== frameId);
+      setActiveAdjustItemId((cur) => {
+        if (cur !== frameId) return cur;
+        if (next.length === 0) return null;
+        const fallback = next[Math.min(Math.max(0, idx), next.length - 1)];
+        return fallback ? fallback.frameId : null;
+      });
+      return next;
+    });
   }, []);
 
   const sendToComposerReply = useCallback(
     (item: CapturedGalleryItem) => {
       setReplyImageUrl(imageBufferToDataUrl(item.image));
-      setPendingConfirm(null);
-      if (workspaceMode === 'decode') {
-        setWorkspaceMode(isMobile ? 'encode' : 'simultaneous');
+      if (workspaceMode === 'decode' || workspaceMode === 'adjust') {
+        setWorkspaceMode(!isMobile && audioState.micActive ? 'simultaneous' : 'encode');
       }
       showToast(t.session.toastSentToComposer);
     },
-    [isMobile, setWorkspaceMode, showToast, t.session.toastSentToComposer, workspaceMode],
+    [
+      audioState.micActive,
+      isMobile,
+      setWorkspaceMode,
+      showToast,
+      t.session.toastSentToComposer,
+      workspaceMode,
+    ],
   );
 
   const consumeReplyImageUrl = useCallback(() => {
     setReplyImageUrl(null);
   }, []);
+
+  const activeAdjustItem =
+    (activeAdjustItemId ? gallery.find((i) => i.frameId === activeAdjustItemId) : null) ??
+    gallery[0] ??
+    null;
 
   return {
     engine: engineRef.current,
@@ -757,8 +976,10 @@ export function useSstvSession(isMobile: boolean) {
     setSelectedDeviceId,
     refreshDevices,
     gallery,
-    pendingConfirm,
-    setPendingConfirm,
+    activeAdjustItem,
+    hasUnreadAdjust,
+    selectAdjustItem,
+    importExternalImage,
     openOrRegisterCapture,
     manualCaptureCurrent,
     updateCapturedItemImage,

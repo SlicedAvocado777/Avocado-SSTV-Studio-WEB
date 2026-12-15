@@ -10,7 +10,7 @@
  *   1.5s tail grace window as `TX Monitor` -> NEVER auto-captured / auto-saved.
  */
 
-export type WorkspaceMode = 'encode' | 'decode' | 'simultaneous';
+export type WorkspaceMode = 'encode' | 'decode' | 'simultaneous' | 'adjust';
 
 export type CaptureDisposition = 'auto-capture' | 'monitor-only';
 
@@ -45,27 +45,30 @@ export function planWorkspaceTransition(
   isMobile: boolean,
 ): WorkspaceTransitionPlan {
   if (!isMobile) {
-    // Desktop: all 3 modes allowed.
-    // Leaving encode/simultaneous stops TX; leaving decode/simultaneous releases mic.
+    // Desktop: all 4 modes allowed (Encode, Decode, Dual/Simultaneous, Adjust).
+    // Entering decode/adjust stops TX; entering encode releases mic.
+    // Entering adjust intentionally keeps RX microphone listening in the background.
     const nextMode = requestedMode;
-    const stopTxPlayback = nextMode === 'decode';
+    const stopTxPlayback = nextMode === 'decode' || nextMode === 'adjust';
     const releaseMicrophone = nextMode === 'encode';
     return { nextMode, stopTxPlayback, releaseMicrophone };
   }
 
-  // Mobile: 'simultaneous' is forbidden -> safely fall back to 'decode' if coming from simultaneous
-  // or keep 'encode' if currently encoding.
+  // Mobile: 'simultaneous' is forbidden -> safely fall back while preserving encode/adjust/decode.
   const nextMode: WorkspaceMode =
     requestedMode === 'simultaneous'
       ? currentMode === 'encode'
         ? 'encode'
-        : 'decode'
+        : currentMode === 'adjust'
+          ? 'adjust'
+          : 'decode'
       : requestedMode;
 
-  // Strict exclusive hardware audio release on mobile!
+  // Strict exclusive hardware audio release between Encode <-> Decode,
+  // while Adjust preserves background RX microphone listening.
   return {
     nextMode,
-    stopTxPlayback: nextMode === 'decode',
+    stopTxPlayback: nextMode === 'decode' || nextMode === 'adjust',
     releaseMicrophone: nextMode === 'encode',
   };
 }

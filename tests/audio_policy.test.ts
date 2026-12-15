@@ -56,6 +56,23 @@ describe('Cross-Device Workspace Policy & Mobile Resource Exclusion', () => {
       stopTxPlayback: false,
       releaseMicrophone: false,
     });
+
+    // Switching to Adjust tab keeps RX microphone listening in background on BOTH desktop & mobile
+    expect(planWorkspaceTransition('decode', 'adjust', false)).toEqual({
+      nextMode: 'adjust',
+      stopTxPlayback: true,
+      releaseMicrophone: false,
+    });
+    expect(planWorkspaceTransition('decode', 'adjust', true)).toEqual({
+      nextMode: 'adjust',
+      stopTxPlayback: true,
+      releaseMicrophone: false,
+    });
+    expect(planWorkspaceTransition('simultaneous', 'adjust', false)).toEqual({
+      nextMode: 'adjust',
+      stopTxPlayback: true,
+      releaseMicrophone: false,
+    });
   });
 });
 

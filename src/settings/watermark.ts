@@ -16,6 +16,7 @@ export type WatermarkPosition = 'top' | 'bottom';
 export type ExportFilenameOrder = 'date-first' | 'mode-first';
 export type ExportUpscaleFactor = 2 | 3 | 4;
 export type LivePreviewMode = 'scanline' | 'waterfall-up';
+export type PostDecodeAutoSwitch = 'always' | 'manual-only' | 'never';
 
 export interface ProtocolUpscaleConfig {
   readonly enabled: boolean;
@@ -26,6 +27,7 @@ export interface WatermarkSettings {
   readonly enabled: boolean;
   readonly filenameOrder: ExportFilenameOrder;
   readonly livePreviewMode: LivePreviewMode;
+  readonly postDecodeAutoSwitch: PostDecodeAutoSwitch;
   readonly sstvUpscale: ProtocolUpscaleConfig;
   readonly wefaxUpscale: ProtocolUpscaleConfig;
   readonly showSoftwareName: boolean;
@@ -86,6 +88,7 @@ export const DEFAULT_WATERMARK_SETTINGS: WatermarkSettings = {
   enabled: false,
   filenameOrder: 'date-first',
   livePreviewMode: 'scanline',
+  postDecodeAutoSwitch: 'always',
   sstvUpscale: { ...DEFAULT_PROTOCOL_UPSCALE },
   wefaxUpscale: { ...DEFAULT_PROTOCOL_UPSCALE },
   showSoftwareName: true,
@@ -122,6 +125,11 @@ const VALID_POSITIONS = new Set<WatermarkPosition>(['top', 'bottom']);
 const VALID_THEMES = new Set<WatermarkTheme>(['dark', 'light']);
 const VALID_FILENAME_ORDERS = new Set<ExportFilenameOrder>(['date-first', 'mode-first']);
 const VALID_PREVIEW_MODES = new Set<LivePreviewMode>(['scanline', 'waterfall-up']);
+const VALID_POST_DECODE_AUTO_SWITCH = new Set<PostDecodeAutoSwitch>([
+  'always',
+  'manual-only',
+  'never',
+]);
 const VALID_UPSCALE_FACTORS = new Set<ExportUpscaleFactor>([2, 3, 4]);
 
 function sanitizeProtocolUpscale(raw: unknown): ProtocolUpscaleConfig {
@@ -150,6 +158,11 @@ export function sanitizeWatermarkSettings(raw: unknown): WatermarkSettings {
     livePreviewMode: VALID_PREVIEW_MODES.has(obj.livePreviewMode as LivePreviewMode)
       ? (obj.livePreviewMode as LivePreviewMode)
       : DEFAULT_WATERMARK_SETTINGS.livePreviewMode,
+    postDecodeAutoSwitch: VALID_POST_DECODE_AUTO_SWITCH.has(
+      obj.postDecodeAutoSwitch as PostDecodeAutoSwitch,
+    )
+      ? (obj.postDecodeAutoSwitch as PostDecodeAutoSwitch)
+      : DEFAULT_WATERMARK_SETTINGS.postDecodeAutoSwitch,
     sstvUpscale: sanitizeProtocolUpscale(obj.sstvUpscale),
     wefaxUpscale: sanitizeProtocolUpscale(obj.wefaxUpscale),
     showSoftwareName:
@@ -254,7 +267,7 @@ export function formatLocalFilenameTimestamp(timestampMs: number): string {
  * honoring the user's global ordering preference (`date-first` default vs `mode-first`).
  */
 export function buildExportFilename(params: {
-  readonly prefix: 'sstv' | 'wefax';
+  readonly prefix: 'sstv' | 'wefax' | 'img';
   readonly modeTag: string;
   readonly timestamp: number;
   readonly ext: string;

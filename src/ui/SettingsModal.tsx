@@ -22,6 +22,7 @@ import type {
   ExportFilenameOrder,
   ExportUpscaleFactor,
   LivePreviewMode,
+  PostDecodeAutoSwitch,
   WatermarkAlignment,
   WatermarkDateFormat,
   WatermarkFontSize,
@@ -166,6 +167,15 @@ export function SettingsModal() {
     { id: 'waterfall-up', label: t.settings.livePreviewWaterfallUp },
   ];
 
+  const postDecodeSwitchOptions: ReadonlyArray<{
+    readonly id: PostDecodeAutoSwitch;
+    readonly label: string;
+  }> = [
+    { id: 'always', label: t.settings.postDecodeSwitchAlways },
+    { id: 'manual-only', label: t.settings.postDecodeSwitchManualOnly },
+    { id: 'never', label: t.settings.postDecodeSwitchNever },
+  ];
+
   const sampleFilename = buildExportFilename({
     prefix: 'sstv',
     modeTag: 'r36',
@@ -251,6 +261,34 @@ export function SettingsModal() {
                 onClick={() => updateSettings({ livePreviewMode: opt.id })}
                 className={`min-h-[38px] px-2 ${
                   settings.livePreviewMode === opt.id
+                    ? 'bg-[var(--ink-primary)] text-[var(--bg-paper)]'
+                    : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 2.5. Post-Decode Navigation (Auto-switch to Adjust Tab) */}
+        <div className="mt-3.5 space-y-2 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-3.5">
+          <div>
+            <span className="block text-xs font-medium tracking-wider text-[var(--ink-primary)]">
+              {t.settings.postDecodeSwitchLabel}
+            </span>
+            <span className="mt-0.5 block text-[11px] text-[var(--ink-secondary)]">
+              {t.settings.postDecodeSwitchHint}
+            </span>
+          </div>
+          <div className="grid grid-cols-3 rounded-[2px] border border-[var(--border-hairline)] text-xs">
+            {postDecodeSwitchOptions.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => updateSettings({ postDecodeAutoSwitch: opt.id })}
+                className={`min-h-[38px] px-1.5 leading-tight ${
+                  settings.postDecodeAutoSwitch === opt.id
                     ? 'bg-[var(--ink-primary)] text-[var(--bg-paper)]'
                     : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                 }`}

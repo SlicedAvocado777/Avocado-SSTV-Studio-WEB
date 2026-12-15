@@ -248,24 +248,29 @@ describe('Decoded Image Watermark & Settings', () => {
 
   it('stores SSTV and WEFAX export upscale separately, validates live preview modes, and clamps giant canvases safely', () => {
     expect(DEFAULT_WATERMARK_SETTINGS.livePreviewMode).toBe('scanline');
+    expect(DEFAULT_WATERMARK_SETTINGS.postDecodeAutoSwitch).toBe('always');
     expect(DEFAULT_WATERMARK_SETTINGS.sstvUpscale).toEqual({ enabled: false, factor: 2 });
     expect(DEFAULT_WATERMARK_SETTINGS.wefaxUpscale).toEqual({ enabled: false, factor: 2 });
 
     const sanitized = sanitizeWatermarkSettings({
       livePreviewMode: 'waterfall-up',
+      postDecodeAutoSwitch: 'manual-only',
       sstvUpscale: { enabled: true, factor: 4 },
       wefaxUpscale: { enabled: false, factor: 3 },
     });
     expect(sanitized.livePreviewMode).toBe('waterfall-up');
+    expect(sanitized.postDecodeAutoSwitch).toBe('manual-only');
     expect(sanitized.sstvUpscale).toEqual({ enabled: true, factor: 4 });
     expect(sanitized.wefaxUpscale).toEqual({ enabled: false, factor: 3 });
 
     const invalid = sanitizeWatermarkSettings({
       livePreviewMode: 'diagonal',
+      postDecodeAutoSwitch: 'sometimes',
       sstvUpscale: { enabled: true, factor: 99 },
       wefaxUpscale: null,
     });
     expect(invalid.livePreviewMode).toBe('scanline');
+    expect(invalid.postDecodeAutoSwitch).toBe('always');
     expect(invalid.sstvUpscale).toEqual({ enabled: true, factor: 2 });
     expect(invalid.wefaxUpscale).toEqual({ enabled: false, factor: 2 });
 

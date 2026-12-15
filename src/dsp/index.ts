@@ -8,3 +8,4 @@ export * from './filters';
 export * from './encoder';
 export * from './decoder';
 export * from './wefax';
+export * from './pixelAdjust';

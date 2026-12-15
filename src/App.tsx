@@ -1,10 +1,11 @@
+import { useEffect, useState } from 'react';
 import { useMobileWorkspace } from './hooks/useMobileWorkspace';
 import { useSstvSession } from './hooks/useSstvSession';
 import { HeaderBar } from './ui/HeaderBar';
 import { SettingsModal } from './ui/SettingsModal';
+import { AdjustWorkspace } from './ui/adjust/AdjustWorkspace';
 import { ComposerWorkspace } from './ui/composer/ComposerWorkspace';
 import { DecoderWorkspace } from './ui/decoder/DecoderWorkspace';
-import { CaptureConfirmModal } from './ui/decoder/CaptureConfirmModal';
 
 export function App() {
   const isMobile = useMobileWorkspace();
@@ -16,36 +17,68 @@ export function App() {
   const showDecode =
     session.workspaceMode === 'decode' ||
     (!isMobile && session.workspaceMode === 'simultaneous');
+  const showAdjust = session.workspaceMode === 'adjust';
   const isSplitDesktop = !isMobile && session.workspaceMode === 'simultaneous';
 
+  // Latch mount state so switching Encode <-> Decode <-> Adjust NEVER unmounts
+  // ComposerWorkspace (preserving all Konva layers, edits & undo stack) or
+  // DecoderWorkspace (preserving live scanlines, Cubehelix waterfall & background RX).
+  const [encodeMounted, setEncodeMounted] = useState(showEncode);
+  const [decodeMounted, setDecodeMounted] = useState(showDecode);
+
+  useEffect(() => {
+    if (showEncode) setEncodeMounted(true);
+  }, [showEncode]);
+
+  useEffect(() => {
+    if (showDecode || session.audioState.micActive) setDecodeMounted(true);
+  }, [showDecode, session.audioState.micActive]);
+
+  const isDesktopAdjustSingleScreen = !isMobile && showAdjust;
+
   return (
-    <div className="flex min-h-[100dvh] flex-col bg-[var(--bg-paper)] text-[var(--ink-primary)]">
+    <div
+      className={`flex min-h-[100dvh] flex-col bg-[var(--bg-paper)] text-[var(--ink-primary)] ${
+        isDesktopAdjustSingleScreen ? 'lg:h-[100dvh] lg:overflow-hidden' : ''
+      }`}
+    >
       <HeaderBar
         isMobile={isMobile}
         workspaceMode={session.workspaceMode}
         onChangeMode={session.setWorkspaceMode}
+        hasUnreadAdjust={session.hasUnreadAdjust}
         audioState={session.audioState}
         onResumeAudio={() => session.engine.resumeFromUserGesture()}
       />
 
       <main
-        className={`safe-x mx-auto w-full flex-1 ${
-          isSplitDesktop
-            ? 'max-w-[1080px] py-5'
-            : session.workspaceMode === 'decode' && !isMobile
-              ? 'max-w-[1080px] py-5'
-              : 'max-w-[1080px] py-8 md:py-12'
+        className={`mx-auto w-full flex-1 ${
+          isDesktopAdjustSingleScreen
+            ? 'max-w-none px-3 py-2.5 lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden lg:px-4 lg:py-3'
+            : isSplitDesktop || showAdjust || (session.workspaceMode === 'decode' && !isMobile)
+              ? 'safe-x max-w-[1080px] py-5'
+              : 'safe-x max-w-[1080px] py-8 md:py-12'
         }`}
       >
         <div
           className={
-            isSplitDesktop
-              ? 'grid grid-cols-1 gap-8 lg:grid-cols-2 lg:gap-8'
-              : 'mx-auto w-full'
+            isDesktopAdjustSingleScreen
+              ? 'mx-auto w-full lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-hidden'
+              : isSplitDesktop
+                ? 'grid grid-cols-1 gap-8 lg:grid-cols-2 lg:gap-8'
+                : 'mx-auto w-full'
           }
         >
-          {showEncode && (
-            <div className={isSplitDesktop ? 'min-w-0 lg:border-r lg:border-[var(--border-hairline)] lg:pr-10' : 'min-w-0'}>
+          {encodeMounted && (
+            <div
+              className={
+                showEncode
+                  ? isSplitDesktop
+                    ? 'min-w-0 lg:border-r lg:border-[var(--border-hairline)] lg:pr-10'
+                    : 'min-w-0'
+                  : 'hidden'
+              }
+            >
               <ComposerWorkspace
                 engine={session.engine}
                 protocol={session.protocol}
@@ -65,8 +98,8 @@ export function App() {
             </div>
           )}
 
-          {showDecode && (
-            <div className="min-w-0">
+          {decodeMounted && (
+            <div className={showDecode ? 'min-w-0' : 'hidden'}>
               <DecoderWorkspace
                 engine={session.engine}
                 protocol={session.protocol}
@@ -110,21 +143,32 @@ export function App() {
               />
             </div>
           )}
+
+          {showAdjust && (
+            <div
+              className={
+                isDesktopAdjustSingleScreen
+                  ? 'min-w-0 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-hidden'
+                  : 'min-w-0'
+              }
+            >
+              <AdjustWorkspace
+                item={session.activeAdjustItem}
+                gallery={session.gallery}
+                engine={session.engine}
+                audioState={session.audioState}
+                onSelectItem={session.selectAdjustItem}
+                onImportImage={session.importExternalImage}
+                onUpdateItem={session.updateCapturedItemImage}
+                onSendToComposer={session.sendToComposerReply}
+                onDiscard={session.discardCapturedItem}
+                onGoToDecode={() => session.setWorkspaceMode('decode')}
+                onToast={session.showToast}
+              />
+            </div>
+          )}
         </div>
       </main>
-
-      {/* Post-Decode Non-Intrusive Confirmation & Lossless Rescue Modal */}
-      {session.pendingConfirm && (
-        <CaptureConfirmModal
-          item={session.pendingConfirm}
-          engine={session.engine}
-          onUpdateItem={session.updateCapturedItemImage}
-          onSendToComposer={session.sendToComposerReply}
-          onDiscard={session.discardCapturedItem}
-          onClose={() => session.setPendingConfirm(null)}
-          onToast={session.showToast}
-        />
-      )}
 
       {/* Global RX Customization & Watermark Settings Modal */}
       <SettingsModal />

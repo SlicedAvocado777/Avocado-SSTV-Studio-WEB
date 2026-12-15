@@ -25,6 +25,7 @@ export interface Messages {
     readonly modeEncode: string;
     readonly modeDecode: string;
     readonly modeSimultaneous: string;
+    readonly modeAdjust: string;
     readonly modeNavAria: string;
     readonly insecureWarning: string;
     readonly audioInterrupted: string;
@@ -273,6 +274,30 @@ export interface Messages {
     readonly toastNoFrameToCapture: string;
     readonly toastSentToComposer: string;
   };
+  readonly adjust: {
+    readonly sectionAria: string;
+    readonly eyebrow: string;
+    readonly title: string;
+    readonly selectDecodedBtn: string;
+    readonly selectDecodedEmpty: string;
+    readonly importImageBtn: string;
+    readonly goToDecodeBtn: string;
+    readonly rxListeningBg: string;
+    readonly emptyTitle: string;
+    readonly emptyHint: string;
+    readonly importedBadge: string;
+    readonly importedFallbackName: string;
+    readonly pixelModeTag: string;
+    readonly pixelRescueTitle: string;
+    readonly horizontalRollLabel: string;
+    readonly zoomModeAria: string;
+    readonly zoomFit: string;
+    readonly zoomFill: string;
+    readonly zoomActual: string;
+    readonly toastImageImported: string;
+    readonly toastImageImportFailed: string;
+    readonly toastNewFrameInQueue: string;
+  };
   readonly wefax: {
     readonly protocolSwitchAria: string;
     readonly txEyebrow: string;
@@ -331,6 +356,11 @@ export interface Messages {
     readonly livePreviewModeHint: string;
     readonly livePreviewScanline: string;
     readonly livePreviewWaterfallUp: string;
+    readonly postDecodeSwitchLabel: string;
+    readonly postDecodeSwitchHint: string;
+    readonly postDecodeSwitchAlways: string;
+    readonly postDecodeSwitchManualOnly: string;
+    readonly postDecodeSwitchNever: string;
     readonly exportUpscaleTitle: string;
     readonly exportUpscaleHint: string;
     readonly exportUpscaleSstv: string;

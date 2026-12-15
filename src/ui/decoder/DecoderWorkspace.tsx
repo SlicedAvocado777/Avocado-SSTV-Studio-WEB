@@ -93,7 +93,10 @@ interface DecoderWorkspaceProps {
   readonly onSelectDevice: (id: string) => void;
   readonly onRefreshDevices: () => Promise<void>;
   readonly gallery: readonly CapturedGalleryItem[];
-  readonly onOpenGalleryItem: (item: CapturedGalleryItem) => void;
+  readonly onOpenGalleryItem: (
+    item: CapturedGalleryItem,
+    options?: { respectAutoSwitch?: boolean },
+  ) => void;
   readonly onUpdateGalleryItem: (
     frameId: string,
     image: CapturedGalleryItem['image'],
@@ -468,7 +471,7 @@ export function DecoderWorkspace({
             visParityOk: frame.aptStartDetected ? true : null,
             isTxMonitor: false,
           };
-          onOpenGalleryItem(item);
+          onOpenGalleryItem(item, { respectAutoSwitch: true });
         } else {
           wefaxCanvasRef.current?.resetCanvas(getWefaxWidth(wefaxIoc));
           engine.startWefaxRealtimeStreamDecode(samples, sampleRate, {
@@ -534,7 +537,7 @@ export function DecoderWorkspace({
           visParityOk: frame.visParityOk,
           isTxMonitor: false,
         };
-        onOpenGalleryItem(item);
+        onOpenGalleryItem(item, { respectAutoSwitch: true });
       } else {
         engine.startRealtimeStreamDecode(samples, sampleRate, {
           monitorAudio: fileMonitorAudio,
@@ -581,8 +584,9 @@ export function DecoderWorkspace({
         : 'var(--accent-moss)'
       : 'var(--border-hairline)';
 
-  // Desktop standalone Decode uses two-column single-screen layout (>= 1024px)
-  const isDesktopTwoCol = !isMobile && workspaceMode === 'decode';
+  // Desktop standalone Decode uses two-column single-screen layout (>= 1024px).
+  // Keep the same DOM branch while hidden in Adjust/Encode so live canvas & waterfall never remount!
+  const isDesktopTwoCol = !isMobile && workspaceMode !== 'simultaneous';
   const isSimultaneous = !isMobile && workspaceMode === 'simultaneous';
   const latestCaptured = gallery[0] ?? null;
   const canInlineRescue = Boolean(

@@ -19,6 +19,7 @@ interface HeaderBarProps {
   readonly isMobile: boolean;
   readonly workspaceMode: WorkspaceMode;
   readonly onChangeMode: (mode: WorkspaceMode) => void;
+  readonly hasUnreadAdjust?: boolean;
   readonly audioState: AudioLifecycleState;
   readonly onResumeAudio: () => void;
 }
@@ -27,6 +28,7 @@ export function HeaderBar({
   isMobile,
   workspaceMode,
   onChangeMode,
+  hasUnreadAdjust = false,
   audioState,
   onResumeAudio,
 }: HeaderBarProps) {
@@ -67,6 +69,7 @@ export function HeaderBar({
     { id: 'encode', label: t.header.modeEncode },
     { id: 'decode', label: t.header.modeDecode },
     { id: 'simultaneous', label: t.header.modeSimultaneous, desktopOnly: true },
+    { id: 'adjust', label: t.header.modeAdjust },
   ];
   const visibleModes = modeLabels.filter((m) => !(isMobile && m.desktopOnly));
 
@@ -87,19 +90,28 @@ export function HeaderBar({
     <nav aria-label={t.header.modeNavAria} className={className}>
       {visibleModes.map((item) => {
         const active = workspaceMode === item.id;
+        const showUnreadDot = item.id === 'adjust' && hasUnreadAdjust && !active;
         return (
           <button
             key={item.id}
             type="button"
             aria-pressed={active}
             onClick={() => onChangeMode(item.id)}
-            className={`touch-target relative px-3.5 text-xs tracking-[0.1em] transition-opacity duration-300 sm:px-4 sm:text-sm sm:tracking-[0.12em] ${
+            className={`touch-target relative whitespace-nowrap px-2.5 text-xs tracking-[0.08em] transition-opacity duration-300 sm:px-4 sm:text-sm sm:tracking-[0.12em] ${
               active
                 ? 'font-medium text-[var(--ink-primary)]'
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
             }`}
           >
-            {item.label}
+            <span className="inline-flex items-center gap-1.5">
+              <span>{item.label}</span>
+              {showUnreadDot && (
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-1.5 w-1.5 rounded-[1px] bg-[var(--accent-moss)]"
+                />
+              )}
+            </span>
             <span
               aria-hidden="true"
               className={`absolute inset-x-2 bottom-0 h-[1.5px] bg-[var(--accent-moss)] transition-opacity duration-300 ${
@@ -329,7 +341,7 @@ export function HeaderBar({
       <div className="border-t border-[var(--border-hairline)] md:hidden">
         <div className="safe-x mx-auto grid max-w-[1080px] grid-cols-[1fr_auto_1fr] items-center">
           <div aria-hidden="true" />
-          {renderModeNav('flex items-stretch justify-center gap-2')}
+          {renderModeNav('flex items-stretch justify-center gap-1')}
           <div className="flex justify-end">
             <button
               type="button"
