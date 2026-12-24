@@ -66,7 +66,7 @@ import type {
   AvoxaRedrawAdjustments,
   AvoxaWaveletRetainedState,
 } from './types';
-import type { DemodulatedFrameBlock } from './modem';
+import type { AvoxaModemRxResult, AvoxaStreamMeta, DemodulatedFrameBlock } from './modem';
 import {
   forwardWavelet2D,
   imageToOklabPlanes,
@@ -421,22 +421,22 @@ export function redrawAvoxaFrame(
 
 // ---- Offline & Complete Stream Decoder API ----
 
-export function decodeAvoxaOffline(
-  audioSamples: Float32Array,
-  sampleRate: number,
-): AvoxaDecodedFrame | null {
-  const rxBb = passbandAudioToBaseband(audioSamples, sampleRate);
+/** What the receiver needs to know about the mode in a header (`null` = unknown / newer format). */
+export function getAvoxaStreamMeta(header: AvoxaMicroHeader): AvoxaStreamMeta | null {
+  const mode = getAvoxaModeByWireIndex(header.modeWireIndex);
+  if (!mode) return null;
+  const sched = getAvoxaFrameSchedule(mode);
+  return { totalFrames: mode.totalFrames, isBeaconFrame: (f) => sched[f]?.role === 'beacon' };
+}
 
-  const rx = receiveAvoxaBaseband(rxBb.re, rxBb.im, (hdr) => {
-    const mode = getAvoxaModeByWireIndex(hdr.modeWireIndex);
-    if (!mode) return null;
-    const sched = getAvoxaFrameSchedule(mode);
-    return {
-      totalFrames: mode.totalFrames,
-      isBeaconFrame: (f: number) => f >= 0 && f < sched.length && sched[f].role === 'beacon',
-    };
-  });
+/** Decodes the (first or strongest) transmission of a complete recording. */
+export function decodeAvoxaOffline(audioSamples: Float32Array, sampleRate: number): AvoxaDecodedFrame | null {
+  const { re, im } = passbandAudioToBaseband(audioSamples, sampleRate);
+  return decodeReceivedAvoxa(receiveAvoxaBaseband(re, im, getAvoxaStreamMeta));
+}
 
+/** Turns the blocks received so far into a picture: works for partial transmissions too. */
+export function decodeReceivedAvoxa(rx: AvoxaModemRxResult | null): AvoxaDecodedFrame | null {
   if (!rx || rx.frames.length === 0) return null;
 
   const mode = getAvoxaModeByWireIndex(rx.header.modeWireIndex);
@@ -471,6 +471,8 @@ export function decodeAvoxaOffline(
   const isDx = mode.profile === 'dx';
   const rxByFrame: Array<DemodulatedFrameBlock | undefined> = new Array(mode.totalFrames);
   let validL1Tiles = 0;
+  let receivedL0Frames = 0;
+  let receivedL2Frames = 0;
 
   for (const blk of rx.frames) {
     const f = blk.frameIndex;
@@ -480,9 +482,11 @@ export function decodeAvoxaOffline(
 
     if (entry.role === 'l0') {
       l0Blocks[entry.targetIndex] = blk;
+      receivedL0Frames++;
     } else if (entry.role === 'beacon') {
       accumulateSideInfo(sideInfoLlrs, blk.dataRe, blk.dataIm, AVOXA_UW_SYMBOLS + BEACON_HEADER_SYMS, blk.symbolSnr);
     } else if (entry.role === 'l2') {
+      receivedL2Frames++;
       // LLSE: the residual has (known) variance `l2Scale^2`
       const soft = receiveSoftFrame(blk, 0x8000 + entry.targetIndex);
       const baseOffset = entry.targetIndex * AVOXA_SOFT_DIMS_PER_FRAME;
@@ -552,6 +556,9 @@ export function decodeAvoxaOffline(
     width,
     height,
     receivedFrames: rx.frames.length,
+    receivedL0Frames,
+    receivedL2Frames,
+    baseReady: sideBits !== null && receivedL0Frames > 0,
     totalFrames: mode.totalFrames,
     validL1Tiles,
     totalL1Tiles: mode.l1Frames,

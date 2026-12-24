@@ -86,6 +86,12 @@ export interface AvoxaEncodeResult {
   readonly height: number;
 }
 
+/**
+ * - `idle`: listening
+ * - `preamble`: signal locked, mode and size known, no picture yet
+ * - `l0-base` / `l1-edges` / `l2-texture`: blurred base, then contours, then fine texture arriving
+ * - `complete`: the last transmission is finished (until the next one is locked)
+ */
 export type AvoxaDecodeStage = 'idle' | 'preamble' | 'l0-base' | 'l1-edges' | 'l2-texture' | 'complete';
 
 export interface AvoxaDecoderStatus {
@@ -94,10 +100,15 @@ export interface AvoxaDecoderStatus {
   readonly aspectCode: AvoxaAspectCode;
   readonly width: number;
   readonly height: number;
+  /** Frames on air so far (counted from the start of the transmission, also after a Late-Join). */
   readonly currentFrame: number;
   readonly totalFrames: number;
+  readonly remainingMs: number;
   readonly validL1Tiles: number;
   readonly totalL1Tiles: number;
+  /** Share `0..1` of each layer's frames received so far. */
+  readonly l0Progress: number;
+  readonly l2Progress: number;
   readonly estimatedSnrDb: number;
   readonly frequencyOffsetHz: number;
   readonly clockDriftPpm: number;
@@ -143,6 +154,10 @@ export interface AvoxaDecodedFrame {
   readonly width: number;
   readonly height: number;
   readonly receivedFrames: number;
+  readonly receivedL0Frames: number;
+  readonly receivedL2Frames: number;
+  /** `false` until a beacon delivered the base-layer statistics: the picture is still meaningless. */
+  readonly baseReady: boolean;
   readonly totalFrames: number;
   readonly validL1Tiles: number;
   readonly totalL1Tiles: number;

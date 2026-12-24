@@ -246,59 +246,95 @@ export function basebandToPassbandAudio(
 }
 
 /**
- * Downconverts real passband audio at arbitrary `sampleRate` (`44100 Hz`, `48000 Hz`, etc.)
- * to `4800 Hz` complex baseband centered at `1500 Hz` with zero integer group-delay shift.
+ * Passband audio (any sample rate) -> `4800 Hz` complex baseband, fed in chunks of any size. The output
+ * does not depend on how the audio was cut, so live and offline reception see the same samples.
  */
+export class AvoxaDownconverter {
+  private readonly step: number;
+  private readonly lpf: Float32Array;
+  private readonly half: number;
+  private mixRe = new Float32Array(0);
+  private mixIm = new Float32Array(0);
+  /** Absolute audio index of `mixRe[0]`, and number of audio samples / baseband samples so far. */
+  private base = 0;
+  private received = 0;
+  private produced = 0;
+
+  constructor(readonly sampleRate: number) {
+    // Kaiser anti-aliasing LPF at 1350 Hz (passes +-1200 Hz signal+CFO flat, rejects 3000 Hz 2*fc image by >65 dB)
+    const tapLen = Math.max(63, Math.round((sampleRate / AVOXA_BASEBAND_RATE) * 12) | 1);
+    this.lpf = designKaiserLowPass(1350, sampleRate, tapLen, 6.0);
+    this.half = (tapLen - 1) >> 1;
+    this.step = sampleRate / AVOXA_BASEBAND_RATE;
+  }
+
+  push(audio: Float32Array): { readonly re: Float32Array; readonly im: Float32Array } {
+    const keepFrom = Math.max(0, Math.floor(this.produced * this.step) - this.half - 1);
+    const tail = Math.max(0, Math.min(this.mixRe.length, this.base + this.mixRe.length - keepFrom));
+    const re = new Float32Array(tail + audio.length);
+    const im = new Float32Array(tail + audio.length);
+    re.set(this.mixRe.subarray(this.mixRe.length - tail));
+    im.set(this.mixIm.subarray(this.mixIm.length - tail));
+    for (let i = 0; i < audio.length; i++) {
+      // Reduced modulo one second, so the carrier phase stays exact over hours of listening
+      const ph = (-TWO_PI * ((AVOXA_CENTER_HZ * (this.received + i)) % this.sampleRate)) / this.sampleRate;
+      const x = audio[i] * Math.SQRT2;
+      re[tail + i] = x * Math.cos(ph);
+      im[tail + i] = x * Math.sin(ph);
+    }
+    this.base = this.received - tail;
+    this.received += audio.length;
+    this.mixRe = re;
+    this.mixIm = im;
+    // Output sample m needs audio up to m * step + half + 1
+    const ready = Math.floor((this.received - this.half - 2) / this.step) + 1;
+    return this.produce(Math.max(0, ready - this.produced));
+  }
+
+  /** Emits the last samples of a finished recording (audio after its end counts as silence). */
+  flush(): { readonly re: Float32Array; readonly im: Float32Array } {
+    return this.produce(Math.max(0, Math.floor(this.received / this.step) - this.produced));
+  }
+
+  private produce(count: number): { readonly re: Float32Array; readonly im: Float32Array } {
+    const outRe = new Float32Array(count);
+    const outIm = new Float32Array(count);
+    const { lpf, mixRe, mixIm } = this;
+    for (let m = 0; m < count; m++) {
+      const start = (this.produced + m) * this.step - this.half - this.base;
+      const first = Math.floor(start);
+      const f = start - first;
+      let sr = 0;
+      let si = 0;
+      for (let k = 0; k < lpf.length; k++) {
+        const i0 = first + k;
+        if (i0 < 0 || i0 >= mixRe.length) continue;
+        const i1 = Math.min(i0 + 1, mixRe.length - 1);
+        sr += (mixRe[i0] * (1 - f) + mixRe[i1] * f) * lpf[k];
+        si += (mixIm[i0] * (1 - f) + mixIm[i1] * f) * lpf[k];
+      }
+      outRe[m] = sr;
+      outIm[m] = si;
+    }
+    this.produced += count;
+    return { re: outRe, im: outIm };
+  }
+}
+
 export function passbandAudioToBaseband(
   audio: Float32Array,
   sampleRate: number,
 ): { readonly re: Float32Array; readonly im: Float32Array } {
-  const n = audio.length;
-  // Kaiser anti-aliasing LPF at 1350 Hz (passes +-1200 Hz signal+CFO flat, rejects 3000 Hz 2*fc image by >65 dB)
-  const tapLen = Math.max(63, Math.round((sampleRate / AVOXA_BASEBAND_RATE) * 12) | 1);
-  const lpf = designKaiserLowPass(1350, sampleRate, tapLen, 6.0);
-  const half = (tapLen - 1) >> 1;
-
-  const mixRe = new Float32Array(n);
-  const mixIm = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const ph = (-TWO_PI * AVOXA_CENTER_HZ * i) / sampleRate;
-    const x = audio[i] * Math.SQRT2;
-    mixRe[i] = x * Math.cos(ph);
-    mixIm[i] = x * Math.sin(ph);
-  }
-
-  const outLen = Math.max(1, Math.floor((n * AVOXA_BASEBAND_RATE) / sampleRate));
-  const outRe = new Float32Array(outLen);
-  const outIm = new Float32Array(outLen);
-  const step = sampleRate / AVOXA_BASEBAND_RATE;
-
-  for (let m = 0; m < outLen; m++) {
-    const center = m * step;
-    const cInt = Math.round(center);
-    // Fractional offset absorbed smoothly into shifted sinc/filter sample grid via linear tap lookup
-    let sr = 0;
-    let si = 0;
-    for (let k = 0; k < tapLen; k++) {
-      const pos = center + (k - half);
-      const i0 = Math.floor(pos);
-      const f = pos - i0;
-      if (i0 >= 0 && i0 + 1 < n) {
-        const h = lpf[k];
-        sr += (mixRe[i0] * (1 - f) + mixRe[i0 + 1] * f) * h;
-        si += (mixIm[i0] * (1 - f) + mixIm[i0 + 1] * f) * h;
-      } else if (cInt + k - half >= 0 && cInt + k - half < n) {
-        const idx = cInt + k - half;
-        const h = lpf[k];
-        sr += mixRe[idx] * h;
-        si += mixIm[idx] * h;
-      }
-    }
-    outRe[m] = sr;
-    outIm[m] = si;
-  }
-
-  return { re: outRe, im: outIm };
+  const converter = new AvoxaDownconverter(sampleRate);
+  const body = converter.push(audio);
+  const tail = converter.flush();
+  const re = new Float32Array(body.re.length + tail.re.length);
+  const im = new Float32Array(re.length);
+  re.set(body.re);
+  re.set(tail.re, body.re.length);
+  im.set(body.im);
+  im.set(tail.im, body.im.length);
+  return { re, im };
 }
 
 // ---- TX Waveform Assembly ----
@@ -1074,7 +1110,7 @@ export interface AvoxaModemRxResult {
 
 // ---- Two-Pass Stream Demodulation ----
 
-interface StreamMeta {
+export interface AvoxaStreamMeta {
   readonly totalFrames: number;
   readonly isBeaconFrame: (frameIndex: number) => boolean;
 }
@@ -1377,7 +1413,7 @@ function measureSounderCfo(
   im: Float32Array,
   starts: Float64Array,
   startFrameIdx: number,
-  meta: StreamMeta,
+  meta: AvoxaStreamMeta,
 ): number {
   const lag = AVOXA_UW_SYMBOLS * OVERSAMPLE;
   let cr = 0;
@@ -1430,7 +1466,7 @@ function collectSounders(
   matchedIm: Float32Array,
   timing: BlockTiming,
   startFrameIdx: number,
-  meta: StreamMeta,
+  meta: AvoxaStreamMeta,
 ): SounderEstimate[] {
   const { starts, clockScale } = timing;
   const out: SounderEstimate[] = [];
@@ -1459,7 +1495,7 @@ function equalizeShortChannelStream(
   starts: Float64Array,
   clockScale: number,
   startFrameIdx: number,
-  meta: StreamMeta,
+  meta: AvoxaStreamMeta,
 ): EqualizedStream {
   const SEGMENTS = 5;
   const symStep = OVERSAMPLE * clockScale;
@@ -1747,7 +1783,7 @@ function equalizeStream(
   im: Float32Array,
   timing: BlockTiming,
   startFrameIdx: number,
-  meta: StreamMeta,
+  meta: AvoxaStreamMeta,
 ): {
   readonly frames: DemodulatedFrameBlock[];
   readonly rotationSum: number;
@@ -1773,18 +1809,27 @@ function equalizeStream(
   return { frames, rotationSum, information };
 }
 
+/** Where a transmission starts in the buffer and how it is tuned. */
+export interface AvoxaSignalLock {
+  readonly header: AvoxaMicroHeader;
+  readonly cfoHz: number;
+  /** Baseband sample of the first data symbol of block `startFrameIdx`. */
+  readonly anchorSample: number;
+  readonly startFrameIdx: number;
+  readonly lateJoin: boolean;
+  /** Chirp correlation metric (`0` for Late-Join). */
+  readonly preambleMetric: number;
+}
+
 /**
- * Demodulates and equalizes an entire received Avoxa baseband stream (`4800 Hz`),
- * handling both normal Dual-Chirp preamble acquisition and blind mid-stream Late-Join!
+ * Finds a transmission: Dual-Chirp preamble first, then (unless `preambleOnly`) blind mid-stream
+ * Late-Join. A lock always has a CRC-checked header; the chirp detector alone also "finds" noise.
  */
-export function receiveAvoxaBaseband(
+export function acquireAvoxaSignal(
   bbRe: Float32Array,
   bbIm: Float32Array,
-  totalFramesForModeLookup: (hdr: AvoxaMicroHeader) => {
-    readonly totalFrames: number;
-    readonly isBeaconFrame: (frameIndex: number) => boolean;
-  } | null,
-): AvoxaModemRxResult | null {
+  preambleOnly = false,
+): AvoxaSignalLock | null {
   const n = bbRe.length;
 
   // 1. Attempt primary Dual-Chirp Preamble detection
@@ -1960,6 +2005,7 @@ export function receiveAvoxaBaseband(
   // Fallback to Blind Mid-Transmission Late-Join Beacon Search if preamble missed or corrupted
   let anchorStartSample = 0;
   if (!header) {
+    if (preambleOnly) return null;
     const lj = detectLateJoinBeacon(bbRe, bbIm);
     if (!lj) return null;
     header = lj.header;
@@ -1979,8 +2025,26 @@ export function receiveAvoxaBaseband(
     anchorStartSample = frame0DataStart;
   }
 
-  const modeMeta = totalFramesForModeLookup(header);
-  if (!modeMeta) return null;
+  return {
+    header,
+    cfoHz,
+    anchorSample: anchorStartSample,
+    startFrameIdx,
+    lateJoin,
+    preambleMetric: lateJoin || !chirpDet ? 0 : chirpDet.metric,
+  };
+}
+
+/** Demodulates and equalizes every block of a locked transmission that is in the buffer so far. */
+export function receiveLockedAvoxa(
+  bbRe: Float32Array,
+  bbIm: Float32Array,
+  lock: AvoxaSignalLock,
+  modeMeta: AvoxaStreamMeta,
+): AvoxaModemRxResult | null {
+  const n = bbRe.length;
+  const { header, startFrameIdx, lateJoin, anchorSample: anchorStartSample } = lock;
+  let cfoHz = lock.cfoHz;
 
   // 3. Derotate the entire stream, matched-filter it once and find its block-timing line (pass 1)
   const align = (cfo: number) => {
@@ -2035,4 +2099,18 @@ export function receiveAvoxaBaseband(
     clockDriftPpm: estClockDriftPpm,
     lateJoin,
   };
+}
+
+/**
+ * Demodulates and equalizes an entire received Avoxa baseband stream (`4800 Hz`),
+ * handling both normal Dual-Chirp preamble acquisition and blind mid-stream Late-Join!
+ */
+export function receiveAvoxaBaseband(
+  bbRe: Float32Array,
+  bbIm: Float32Array,
+  totalFramesForModeLookup: (hdr: AvoxaMicroHeader) => AvoxaStreamMeta | null,
+): AvoxaModemRxResult | null {
+  const lock = acquireAvoxaSignal(bbRe, bbIm);
+  const modeMeta = lock && totalFramesForModeLookup(lock.header);
+  return modeMeta ? receiveLockedAvoxa(bbRe, bbIm, lock, modeMeta) : null;
 }

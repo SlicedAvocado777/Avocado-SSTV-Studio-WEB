@@ -1,0 +1,185 @@
+import { describe, expect, it } from 'vitest';
+import {
+  AvoxaDownconverter,
+  AvoxaLiveDecoder,
+  decodeAvoxaOffline,
+  decodeAvoxaRecording,
+  encodeAvoxa,
+  encodeSstv,
+  getModeById,
+  passbandAudioToBaseband,
+  SeededRng,
+  simulateImpairedChannel,
+} from '../src/dsp';
+import type { AvoxaDecodedFrame, AvoxaDecoderStatus, AvoxaModeId, ImageBuffer } from '../src/dsp';
+
+function picture(width: number, height: number, hue = 0): ImageBuffer {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0, i = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, i += 4) {
+      const box = (x >> 4) % 3 === hue && (y >> 4) % 2 === 0;
+      data[i] = box ? 230 : 40 + (150 * x) / width;
+      data[i + 1] = 60 + (120 * y) / height;
+      data[i + 2] = box ? 40 : 180 - 40 * hue;
+      data[i + 3] = 255;
+    }
+  }
+  return { width, height, data };
+}
+
+const send = (mode: AvoxaModeId, sampleRate = 16000, hue = 0): Float32Array =>
+  encodeAvoxa(picture(320, 240, hue), { sampleRate, mode, aspectCode: 0 }).samples;
+
+const join = (...parts: Float32Array[]): Float32Array => {
+  const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+};
+
+/** Quiet background noise of a room / receiver without a signal. */
+const noise = (seconds: number, sampleRate = 16000, seed = 1, level = 0.01): Float32Array => {
+  const rng = new SeededRng(seed);
+  return Float32Array.from({ length: Math.round(seconds * sampleRate) }, () => rng.gaussian() * level);
+};
+
+function listen(audio: Float32Array, sampleRate = 16000, chunk = 2048) {
+  const locks: AvoxaDecoderStatus[] = [];
+  const updates: Array<{ status: AvoxaDecoderStatus; image: ImageBuffer }> = [];
+  const frames: AvoxaDecodedFrame[] = [];
+  const decoder = new AvoxaLiveDecoder({
+    sampleRate,
+    callbacks: {
+      onLock: (status) => locks.push(status),
+      onUpdate: (frame, status) => updates.push({ status, image: frame.image }),
+      onFrameComplete: (frame) => frames.push(frame),
+    },
+  });
+  const feed = (part: Float32Array): void => {
+    for (let i = 0; i < part.length; i += chunk) decoder.processSamples(part.subarray(i, i + chunk));
+  };
+  feed(audio);
+  return { decoder, locks, updates, frames, feed };
+}
+
+const maxDifference = (a: ArrayLike<number>, b: ArrayLike<number>): number => {
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d = Math.max(d, Math.abs(a[i] - b[i]));
+  return d;
+};
+
+describe('Avoxa live decoder', () => {
+  it('downconverts identically however the audio is cut', () => {
+    for (const sampleRate of [48000, 44100]) {
+      const audio = noise(0.5, sampleRate, 4, 0.3);
+      const whole = passbandAudioToBaseband(audio, sampleRate);
+      const converter = new AvoxaDownconverter(sampleRate);
+      const parts: Float32Array[] = [];
+      for (let i = 0, n = 1; i < audio.length; i += n, n = ((n * 7) % 1999) + 1) {
+        parts.push(converter.push(audio.subarray(i, i + n)).re);
+      }
+      parts.push(converter.flush().re);
+      const cut = join(...parts);
+      expect(cut.length).toBe(whole.re.length);
+      expect(maxDifference(cut, whole.re)).toBeLessThan(1e-5);
+    }
+  });
+
+  it('sharpens step by step and ends with the offline result', () => {
+    const audio = simulateImpairedChannel(send('avoxa_m24'), 16000, {
+      seed: 3,
+      snrDb3kHz: 16,
+      frequencyOffsetHz: 45,
+      clockDriftPpm: 300,
+      acoustic: { echoes: [[4.5, 0.35], [14, 0.22]] },
+    });
+    const { locks, updates, frames } = listen(join(noise(1.3), audio, noise(1)));
+    expect(locks.length).toBe(1);
+    expect(locks[0].mode?.id).toBe('avoxa_m24');
+    expect(locks[0].lateJoin).toBe(false);
+    expect(frames.length).toBe(1);
+
+    const stages = updates.map((u) => u.status.stage);
+    expect([...new Set(stages)]).toEqual(['l0-base', 'l1-edges', 'l2-texture']);
+    for (let i = 1; i < updates.length; i++) {
+      expect(updates[i].status.validL1Tiles).toBeGreaterThanOrEqual(updates[i - 1].status.validL1Tiles);
+      expect(updates[i].status.remainingMs).toBeLessThan(updates[i - 1].status.remainingMs);
+    }
+    const error = (img: ImageBuffer): number => {
+      let e = 0;
+      for (let i = 0; i < img.data.length; i++) e += (img.data[i] - frames[0].image.data[i]) ** 2;
+      return e;
+    };
+    expect(error(updates[Math.floor(updates.length / 2)].image)).toBeLessThan(0.8 * error(updates[0].image));
+
+    const offline = decodeAvoxaOffline(audio, 16000)!;
+    expect(frames[0].validL1Tiles).toBe(offline.validL1Tiles);
+    expect(frames[0].receivedFrames).toBe(offline.receivedFrames);
+    expect(Math.abs(frames[0].estimatedSnrDb - offline.estimatedSnrDb)).toBeLessThan(0.5);
+  });
+
+  it('works at the native rates of phones and sound cards', () => {
+    for (const sampleRate of [44100, 48000]) {
+      const { frames } = listen(join(noise(0.7, sampleRate), send('avoxa_xs6', sampleRate), noise(0.6, sampleRate)), sampleRate);
+      expect(frames.map((f) => f.validL1Tiles)).toEqual([23]);
+    }
+  });
+
+  it('receives transmissions back to back and joins one already on air', () => {
+    const late = send('avoxa_m24').subarray(16000 * 9);
+    const { locks, frames } = listen(join(late, send('avoxa_xs6'), send('avoxa_xs12_dx', 16000, 1), noise(1)));
+    expect(frames.map((f) => f.mode.id)).toEqual(['avoxa_m24', 'avoxa_xs6', 'avoxa_xs12_dx']);
+    expect(locks.map((s) => s.lateJoin)).toEqual([true, false, false]);
+    expect(frames[1].validL1Tiles).toBe(23);
+    expect(frames[2].validL1Tiles).toBe(48);
+  });
+
+  it('switches over when the sender aborts and starts again', () => {
+    const aborted = send('avoxa_m24').subarray(0, 16000 * 11);
+    const { frames } = listen(join(noise(1), aborted, noise(0.8), send('avoxa_xs6', 16000, 1), noise(1)));
+    expect(frames.map((f) => f.mode.id)).toEqual(['avoxa_m24', 'avoxa_xs6']);
+    expect(frames[0].receivedFrames).toBeLessThan(80);
+    expect(frames[1].validL1Tiles).toBe(23);
+  });
+
+  it('keeps, drops or finishes a reception on request', () => {
+    const tx = join(noise(0.5), send('avoxa_m24'), noise(1));
+    const half = tx.subarray(0, 16000 * 12);
+    const rest = tx.subarray(16000 * 12);
+
+    const captured = listen(half);
+    captured.decoder.stopAndCapture();
+    captured.feed(rest);
+    expect(captured.frames.length).toBe(1);
+    expect(captured.locks.length).toBe(1); // not joined again
+
+    const cancelled = listen(half);
+    cancelled.decoder.cancelCurrentFrame();
+    expect(cancelled.decoder.getStatus().stage).toBe('idle');
+    cancelled.feed(join(rest, send('avoxa_xs6'), noise(1)));
+    expect(cancelled.frames.map((f) => f.mode.id)).toEqual(['avoxa_xs6']);
+
+    const flushed = listen(half);
+    flushed.decoder.flush();
+    expect(flushed.frames.length).toBe(1);
+    expect(flushed.frames[0].validL1Tiles).toBeGreaterThan(10);
+  });
+
+  it('stays silent on noise and SSTV signals', () => {
+    const robot = encodeSstv(picture(320, 240), getModeById('robot36')!, { sampleRate: 16000 }).samples;
+    const { locks, frames } = listen(join(noise(20, 16000, 8, 0.2), robot, noise(3)));
+    expect(locks.length).toBe(0);
+    expect(frames.length).toBe(0);
+  });
+
+  it('finds every transmission in a recording', () => {
+    const progress: number[] = [];
+    const recording = join(noise(1), send('avoxa_xs6'), noise(4), send('avoxa_xs12_dx'));
+    const frames = decodeAvoxaRecording(recording, 16000, (p) => progress.push(p));
+    expect(frames.map((f) => [f.mode.id, f.validL1Tiles])).toEqual([['avoxa_xs6', 23], ['avoxa_xs12_dx', 48]]);
+    expect(progress[progress.length - 1]).toBe(1);
+  });
+});
