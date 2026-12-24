@@ -8,4 +8,3 @@ export * from './wavelet';
 export * from './tileCoder';
 export * from './codec';
 export * from './liveDecoder';
-export * from './channelSim';

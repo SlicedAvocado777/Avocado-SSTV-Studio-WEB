@@ -74,6 +74,8 @@ export interface AvoxaEncodeOptions {
   readonly amplitude?: number;
   readonly resampleMethod?: ResampleMethod;
   readonly sharpenStrength?: number;
+  /** Leading tones that open a VOX-keyed transmitter before the preamble. */
+  readonly includeVox?: boolean;
 }
 
 export interface AvoxaEncodeResult {
@@ -126,6 +128,13 @@ export interface AvoxaRedrawAdjustments {
    * applied non-destructively to noisy L0 base coefficients when SNR is very low.
    */
   readonly denoiseStrength?: number;
+}
+
+/** Which image blocks already have their digital detail (row by row, `1` = yes). */
+export interface AvoxaCoverage {
+  readonly columns: number;
+  readonly rows: number;
+  readonly blocks: Uint8Array;
 }
 
 export interface AvoxaWaveletRetainedState {

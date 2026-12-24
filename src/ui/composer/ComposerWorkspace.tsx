@@ -31,19 +31,36 @@ import type { RadioProtocol, SstvAudioEngine, TxPlaybackState, WorkspaceMode } f
 import {
   DEFAULT_RESAMPLE_METHOD,
   RESAMPLE_METHOD_OPTIONS,
+  VOX_TONES_HZ,
+  VOX_TONE_MS,
   WEFAX_MODE_PRESETS,
   WEFAX_SUPPORTED_LPMS,
   estimateTransmissionMs,
+  getAvoxaDimensions,
+  getAvoxaModeById,
   estimateWefaxDurationMs,
   getModeById,
   getWefaxModeId,
   getWefaxWidth,
   parseWefaxModeId,
+  selectBestAvoxaAspect,
 } from '../../dsp';
-import type { ResampleMethod, WefaxIoc, WefaxLpm, WefaxModeId, WefaxTimingPreset } from '../../dsp';
+import type {
+  AvoxaAspectCode,
+  AvoxaModeId,
+  ImageBuffer,
+  ResampleMethod,
+  WefaxIoc,
+  WefaxLpm,
+  WefaxModeId,
+  WefaxTimingPreset,
+} from '../../dsp';
+import { buildAvoxaDisplayMode } from '../../hooks/useSstvSession';
 import { formatMessage, useI18n } from '../../i18n';
 import { buildExportFilename, useWatermarkSettings } from '../../settings';
 import { ProtocolSwitch } from '../ProtocolSwitch';
+import { AvoxaModeControls, isAvoxaTextTooSmall } from './AvoxaModeControls';
+import type { AvoxaAspectChoice } from './AvoxaModeControls';
 import { ComposerStage } from './ComposerStage';
 import type { ComposerStageHandle } from './ComposerStage';
 import { SharpenPreviewPanel } from './SharpenPreviewPanel';
@@ -108,9 +125,33 @@ export function ComposerWorkspace({
   const { t } = useI18n();
   const { settings: globalSettings } = useWatermarkSettings();
   const isWefax = protocol === 'wefax';
+  const isAvoxa = protocol === 'avoxa';
   const modeGroups = useMemo(() => groupModesByFamily(t.modeFamilies), [t.modeFamilies]);
   const [modeId, setModeId] = useState('robot36');
-  const mode = useMemo(() => getModeById(modeId) ?? modeGroups[0].modes[0], [modeId, modeGroups]);
+  const sstvMode = useMemo(
+    () => getModeById(modeId) ?? modeGroups[0].modes[0],
+    [modeId, modeGroups],
+  );
+  const [layers, setLayers] = useState<ComposerLayer[]>([]);
+
+  // AVOXA: "auto" follows the shape of the first picture on the artboard
+  const [avoxaModeId, setAvoxaModeId] = useState<AvoxaModeId>('avoxa_m24');
+  const [avoxaAspectChoice, setAvoxaAspectChoice] = useState<AvoxaAspectChoice>('auto');
+  const avoxaMode = getAvoxaModeById(avoxaModeId);
+  const avoxaAutoAspect = useMemo<AvoxaAspectCode>(() => {
+    const picture = layers.find(
+      (l): l is ImageLayer => l.type === 'image' && l.visible && !l.isTestPattern,
+    );
+    return picture ? selectBestAvoxaAspect(picture.naturalWidth, picture.naturalHeight) : 0;
+  }, [layers]);
+  const avoxaAspect = avoxaAspectChoice === 'auto' ? avoxaAutoAspect : avoxaAspectChoice;
+
+  /** Picture geometry of the active SSTV or AVOXA mode. */
+  const mode = useMemo(() => {
+    if (!isAvoxa) return sstvMode;
+    const { width, height } = getAvoxaDimensions(avoxaMode.tier, avoxaAspect);
+    return buildAvoxaDisplayMode(avoxaMode.id, width, height);
+  }, [avoxaAspect, avoxaMode, isAvoxa, sstvMode]);
 
   // WEFAX 1809px semi-decoupled logical height (single source of truth in Undo history)
   const [wefaxLogicalHeight, setWefaxLogicalHeight] = useState(1200);
@@ -186,7 +227,6 @@ export function ComposerWorkspace({
   const [isEncoding, setIsEncoding] = useState(false);
 
   // Layer list & undo/redo history (stored strictly in resolution-decoupled logical coordinates)
-  const [layers, setLayers] = useState<ComposerLayer[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [history, setHistory] = useState<ComposerSnapshot[]>([
     { layers: [], wefaxLogicalHeight: 1200 },
@@ -206,6 +246,11 @@ export function ComposerWorkspace({
     samples: Float32Array;
     sampleRate: number;
     mode: typeof mode;
+  } | null>(null);
+  const lastEncodedAvoxaTxRef = useRef<{
+    cacheKey: string;
+    samples: Float32Array;
+    sampleRate: number;
   } | null>(null);
   const lastEncodedWefaxTxRef = useRef<{
     cacheKey: string;
@@ -338,9 +383,25 @@ export function ComposerWorkspace({
       const resolvedLabel = label ?? t.composer.defaultImageLayerName;
       const img = new Image();
       img.onload = () => {
+        // In AVOXA "auto", the first picture reshapes the artboard: fit it to the coming shape. The mode
+        // switch effect then moves it to the new center along with all other layers.
+        const reshapes =
+          isAvoxa &&
+          avoxaAspectChoice === 'auto' &&
+          !layers.some((l) => l.type === 'image' && l.visible && !l.isTestPattern);
+        const coming = reshapes
+          ? getAvoxaDimensions(
+              avoxaMode.tier,
+              selectBestAvoxaAspect(img.naturalWidth, img.naturalHeight),
+            )
+          : logical;
+        const target = {
+          width: (logical.height * coming.width) / coming.height,
+          height: logical.height,
+        };
         const scale = Math.min(
-          logical.width / img.naturalWidth,
-          logical.height / img.naturalHeight,
+          target.width / img.naturalWidth,
+          target.height / img.naturalHeight,
         );
         const w = Math.max(24, img.naturalWidth * scale);
         const h = Math.max(24, img.naturalHeight * scale);
@@ -367,7 +428,15 @@ export function ComposerWorkspace({
       };
       img.src = src;
     },
-    [commitLayers, layers, logical.height, logical.width, t.composer.defaultImageLayerName],
+    [
+      avoxaAspectChoice,
+      avoxaMode.tier,
+      commitLayers,
+      isAvoxa,
+      layers,
+      logical,
+      t.composer.defaultImageLayerName,
+    ],
   );
 
   /**
@@ -453,7 +522,7 @@ export function ComposerWorkspace({
   }, [handleFiles, onToast, t.composer.toastClipboardPasted]);
 
   const addTextLayer = useCallback(
-    (initialText = 'CQ SSTV') => {
+    (initialText = isAvoxa ? 'CQ AVOXA' : 'CQ SSTV') => {
       const layer: TextLayer = {
         id: nextLayerId('txt'),
         type: 'text',
@@ -483,7 +552,16 @@ export function ComposerWorkspace({
       setSelectedId(layer.id);
       if (!isMobile) setDesktopTab('text');
     },
-    [commitLayers, isMobile, layers, logical.height, logical.width, t.composer.defaultTextLayerName],
+    [
+      commitLayers,
+      isAvoxa,
+      isMobile,
+      isWefax,
+      layers,
+      logical.height,
+      logical.width,
+      t.composer.defaultTextLayerName,
+    ],
   );
 
   const updateLayer = useCallback(
@@ -578,9 +656,51 @@ export function ComposerWorkspace({
     () =>
       isWefax
         ? estimateWefaxDurationMs(wefaxOutputLines, wefaxLpm, wefaxTimingPreset, undefined, wefaxColor)
-        : estimateTransmissionMs(mode, { includeVis, includeVox }),
-    [includeVis, includeVox, isWefax, mode, wefaxColor, wefaxLpm, wefaxOutputLines, wefaxTimingPreset],
+        : isAvoxa
+          ? avoxaMode.durationMs + (includeVox ? VOX_TONES_HZ.length * VOX_TONE_MS : 0)
+          : estimateTransmissionMs(mode, { includeVis, includeVox }),
+    [avoxaMode, includeVis, includeVox, isAvoxa, isWefax, mode, wefaxColor, wefaxLpm, wefaxOutputLines, wefaxTimingPreset],
   );
+
+  const avoxaJob = (image: ImageBuffer, createWav: boolean) => ({
+    image,
+    modeId: avoxaMode.id,
+    aspectCode: avoxaAspect,
+    includeVox,
+    sharpenStrength,
+    resampleMethod,
+    createWav,
+  });
+
+  const smallTextInAvoxa =
+    isAvoxa &&
+    layers.some(
+      (l) =>
+        l.type === 'text' &&
+        l.visible &&
+        isAvoxaTextTooSmall(
+          avoxaMode,
+          (l.fontSize * Math.abs(l.scaleY) * outputSize.height) / logical.height,
+        ),
+    );
+
+  const downloadWav = (wavBytes: Uint8Array, prefix: RadioProtocol, modeTag: string) => {
+    const blob = new Blob([wavBytes.buffer as ArrayBuffer], { type: 'audio/wav' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = buildExportFilename({
+      prefix,
+      modeTag,
+      timestamp: Date.now(),
+      ext: 'wav',
+      order: globalSettings.filenameOrder,
+    });
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
 
   // TX Playback: MUST prepare iOS Playback audio session + AudioContext synchronously BEFORE any await!
   const handleToggleTransmit = async () => {
@@ -589,6 +709,32 @@ export function ComposerWorkspace({
       return;
     }
     const ctx = engine.prepareTxPlaybackSync();
+
+    if (isAvoxa) {
+      const cacheKey = `${revision}|${avoxaMode.id}|${avoxaAspect}|${includeVox}|${resampleMethod}|${sharpenStrength}|${ctx.sampleRate}`;
+      const cached = lastEncodedAvoxaTxRef.current;
+      if (cached && cached.cacheKey === cacheKey) {
+        engine.playAvoxaTxSamples(cached.samples, cached.sampleRate, avoxaMode);
+        return;
+      }
+      const hiRes = stageRef.current?.exportHighResBuffer();
+      if (!hiRes) {
+        engine.releasePendingTxAudioSession();
+        return;
+      }
+      setIsEncoding(true);
+      try {
+        const { samples, sampleRate } = await engine.encodeAvoxaImage(avoxaJob(hiRes, false));
+        lastEncodedAvoxaTxRef.current = { cacheKey, samples, sampleRate };
+        engine.playAvoxaTxSamples(samples, sampleRate, avoxaMode);
+      } catch (err) {
+        engine.releasePendingTxAudioSession();
+        onToast(err instanceof Error ? err.message : t.composer.toastEncodeFailed);
+      } finally {
+        setIsEncoding(false);
+      }
+      return;
+    }
 
     if (isWefax) {
       const cacheKey = `wefax|${revision}|${wefaxIoc}|${wefaxColor ? 'c' : 'bw'}|${wefaxLpm}|${wefaxOutputLines}|${wefaxTimingPreset}|${wefaxHighContrast}|${wefaxInvertImage}|${resampleMethod}|${sharpenStrength}|${ctx.sampleRate}`;
@@ -699,6 +845,14 @@ export function ComposerWorkspace({
     if (!hiRes) return;
     setIsEncoding(true);
     try {
+      if (isAvoxa) {
+        const { wavBytes } = await engine.encodeAvoxaImage(avoxaJob(hiRes, true));
+        if (!wavBytes) return;
+        downloadWav(wavBytes, 'avoxa', avoxaMode.shortName);
+        onToast(formatMessage(t.composer.toastWavExported, { mode: avoxaMode.name }));
+        return;
+      }
+
       if (isWefax) {
         const result = await engine.encodeWefaxImage({
           image: hiRes,
@@ -714,21 +868,11 @@ export function ComposerWorkspace({
           createWav: true,
         });
         if (!result.wavBytes) return;
-        const blob = new Blob([result.wavBytes.buffer as ArrayBuffer], { type: 'audio/wav' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = buildExportFilename({
-          prefix: 'wefax',
-          modeTag: `ioc${result.ioc}${result.color ? 'c' : ''}-${result.lpm}lpm`,
-          timestamp: Date.now(),
-          ext: 'wav',
-          order: globalSettings.filenameOrder,
-        });
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+        downloadWav(
+          result.wavBytes,
+          'wefax',
+          `ioc${result.ioc}${result.color ? 'c' : ''}-${result.lpm}lpm`,
+        );
         onToast(
           formatMessage(t.composer.toastWavExported, {
             mode: result.color
@@ -749,21 +893,7 @@ export function ComposerWorkspace({
         createWav: true,
       });
       if (!result.wavBytes) return;
-      const blob = new Blob([result.wavBytes.buffer as ArrayBuffer], { type: 'audio/wav' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = buildExportFilename({
-        prefix: 'sstv',
-        modeTag: mode.shortName,
-        timestamp: Date.now(),
-        ext: 'wav',
-        order: globalSettings.filenameOrder,
-      });
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+      downloadWav(result.wavBytes, 'sstv', mode.shortName);
       onToast(formatMessage(t.composer.toastWavExported, { mode: mode.name }));
     } catch (err) {
       onToast(err instanceof Error ? err.message : t.composer.toastWavExportFailed);
@@ -777,6 +907,11 @@ export function ComposerWorkspace({
     if (!hiRes) return;
     setIsEncoding(true);
     try {
+      if (isAvoxa) {
+        onToast(formatMessage(t.composer.toastLoopbackRunning, { mode: avoxaMode.name }));
+        await engine.runAvoxaSoftwareLoopback(avoxaJob(hiRes, false));
+        return;
+      }
       if (isWefax) {
         onToast(
           formatMessage(t.composer.toastLoopbackRunning, {
@@ -826,7 +961,7 @@ export function ComposerWorkspace({
         </button>
         <button
           type="button"
-          onClick={() => addTextLayer('CQ SSTV')}
+          onClick={() => addTextLayer()}
           className="touch-target flex items-center justify-center gap-2 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
         >
           <Type size={14} strokeWidth={1.4} />
@@ -1391,15 +1526,17 @@ export function ComposerWorkspace({
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-primary)]">
           <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={includeVis}
-                onChange={(e) => setIncludeVis(e.target.checked)}
-                className="accent-[var(--accent-moss)]"
-              />
-              {t.composer.includeVis}
-            </label>
+            {!isAvoxa && (
+              <label className="flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={includeVis}
+                  onChange={(e) => setIncludeVis(e.target.checked)}
+                  className="accent-[var(--accent-moss)]"
+                />
+                {t.composer.includeVis}
+              </label>
+            )}
             <label className="flex items-center gap-1.5">
               <input
                 type="checkbox"
@@ -1430,15 +1567,34 @@ export function ComposerWorkspace({
         </div>
       )}
 
+      {isAvoxa && (
+        <div className="space-y-1 text-[11px] leading-relaxed">
+          <p className="text-[var(--ink-secondary)]">{t.avoxa.experimentalNote}</p>
+          {smallTextInAvoxa && (
+            <p role="status" className="text-[var(--accent-terracotta-text)]">
+              {formatMessage(t.avoxa.smallTextWarning, {
+                width: outputSize.width,
+                height: outputSize.height,
+              })}
+            </p>
+          )}
+        </div>
+      )}
+
       {txProgress.isPlaying && (
         <div className="space-y-1">
           <div className="flex justify-between text-[11px] tabular-nums text-[var(--accent-terracotta-text)]">
             <span>
-              {formatMessage(t.composer.transmittingProgress, {
-                mode: txProgress.label || txProgress.mode?.name || '',
-                current: txProgress.currentLine,
-                total: txProgress.totalLines,
-              })}
+              {formatMessage(
+                txProgress.protocol === 'avoxa'
+                  ? t.avoxa.transmittingProgress
+                  : t.composer.transmittingProgress,
+                {
+                  mode: txProgress.label || txProgress.mode?.name || '',
+                  current: txProgress.currentLine,
+                  total: txProgress.totalLines,
+                },
+              )}
             </span>
             <span>
               {formatDuration(txProgress.elapsedMs)} / {formatDuration(txProgress.durationMs)}
@@ -1596,10 +1752,10 @@ export function ComposerWorkspace({
         <div className="flex flex-wrap items-end gap-3">
           <div>
             <p className="text-[11px] uppercase tracking-[0.18em] text-[var(--ink-secondary)]">
-              {isWefax ? t.wefax.txEyebrow : t.composer.eyebrow}
+              {isAvoxa ? t.avoxa.txEyebrow : isWefax ? t.wefax.txEyebrow : t.composer.eyebrow}
             </p>
             <h2 className="font-editorial text-lg text-[var(--ink-primary)]">
-              {isWefax ? t.wefax.txTitle : t.composer.title}
+              {isAvoxa ? t.avoxa.txTitle : isWefax ? t.wefax.txTitle : t.composer.title}
             </h2>
           </div>
 
@@ -1607,7 +1763,15 @@ export function ComposerWorkspace({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {isWefax ? (
+          {isAvoxa ? (
+            <AvoxaModeControls
+              modeId={avoxaModeId}
+              onChangeMode={setAvoxaModeId}
+              aspect={avoxaAspectChoice}
+              autoAspect={avoxaAutoAspect}
+              onChangeAspect={setAvoxaAspectChoice}
+            />
+          ) : isWefax ? (
             <>
               <select
                 aria-label={t.wefax.iocAria}
@@ -1708,7 +1872,9 @@ export function ComposerWorkspace({
             layers={layers}
             selectedId={selectedId}
             keepAspectRatio={keepAspectRatio}
-            txScanLine={txProgress.isPlaying ? txProgress.currentLine : null}
+            txScanLine={
+              txProgress.isPlaying && txProgress.protocol !== 'avoxa' ? txProgress.currentLine : null
+            }
             txTotalLines={txProgress.isPlaying ? txProgress.totalLines : outputSize.height}
             isMobile={isMobile}
             isCompact={isCompactSide}

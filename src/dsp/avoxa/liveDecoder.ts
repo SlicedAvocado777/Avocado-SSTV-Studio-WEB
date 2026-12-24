@@ -41,6 +41,8 @@ export interface AvoxaLiveDecoderCallbacks {
   /** A sharper version of the current picture. */
   onUpdate?: (frame: AvoxaDecodedFrame, status: AvoxaDecoderStatus) => void;
   onFrameComplete?: (frame: AvoxaDecodedFrame) => void;
+  /** A preamble announced a format this version does not know: the app needs an update. */
+  onUnsupported?: () => void;
 }
 
 export interface AvoxaLiveDecoderOptions {
@@ -67,7 +69,7 @@ interface Reception {
   nextUpdate: number;
 }
 
-const IDLE_STATUS: AvoxaDecoderStatus = {
+export const AVOXA_IDLE_STATUS: AvoxaDecoderStatus = {
   stage: 'idle',
   mode: null,
   aspectCode: 0,
@@ -102,8 +104,10 @@ export class AvoxaLiveDecoder {
   private nextSearch = SEARCH_INTERVAL;
   /** Late-Join only looks at audio after the last transmission, even if that was cancelled early. */
   private joinableFrom = 0;
+  /** The unknown transmission before this absolute sample has been reported. */
+  private unsupportedUntil = 0;
   private reception: Reception | null = null;
-  private status = IDLE_STATUS;
+  private status = AVOXA_IDLE_STATUS;
 
   constructor(options: AvoxaLiveDecoderOptions) {
     this.sampleRate = options.sampleRate;
@@ -153,13 +157,13 @@ export class AvoxaLiveDecoder {
     if (!rx) return;
     this.joinableFrom = this.receptionEnd(rx);
     this.reception = null;
-    this.status = IDLE_STATUS;
+    this.status = AVOXA_IDLE_STATUS;
     this.dropBefore(this.end);
   }
 
   reset(): void {
     this.reception = null;
-    this.status = IDLE_STATUS;
+    this.status = AVOXA_IDLE_STATUS;
     this.restart();
   }
 
@@ -175,6 +179,7 @@ export class AvoxaLiveDecoder {
     this.base = 0;
     this.nextSearch = SEARCH_INTERVAL;
     this.joinableFrom = 0;
+    this.unsupportedUntil = 0;
   }
 
   private append(re: Float32Array, im: Float32Array): void {
@@ -258,7 +263,15 @@ export class AvoxaLiveDecoder {
       if (lock && !lock.lateJoin && lock.preambleMetric < MIN_PREAMBLE_METRIC) lock = null;
     }
     const mode = lock && getAvoxaModeByWireIndex(lock.header.modeWireIndex);
-    if (!lock || !mode) return;
+    if (!lock) return;
+    if (!mode) {
+      // A Late-Join header rests on 8 CRC bits, too little to claim a newer format
+      if (!lock.lateJoin && from + lock.anchorSample > this.unsupportedUntil) {
+        this.unsupportedUntil = this.end;
+        this.callbacks.onUnsupported?.();
+      }
+      return;
+    }
 
     const anchor = from + lock.anchorSample;
     // The sender started over: close the interrupted picture right before the new preamble
@@ -283,7 +296,7 @@ export class AvoxaLiveDecoder {
     const { mode, aspectCode, lock } = rx;
     rx.announced = true;
     this.status = {
-      ...IDLE_STATUS,
+      ...AVOXA_IDLE_STATUS,
       ...getAvoxaDimensions(mode.tier, aspectCode),
       ...this.airTime(rx),
       stage: 'preamble',
@@ -340,7 +353,7 @@ export class AvoxaLiveDecoder {
     this.dropBefore(manual ? this.end : to - END_GUARD_SAMPLES);
     this.nextSearch = this.end + SEARCH_INTERVAL;
     if (!frame || !frame.baseReady || frame.receivedFrames < MIN_KEPT_FRAMES) {
-      if (rx.announced) this.status = IDLE_STATUS;
+      if (rx.announced) this.status = AVOXA_IDLE_STATUS;
       return;
     }
     if (!rx.announced) this.announce(rx);
@@ -365,12 +378,13 @@ export function decodeAvoxaRecording(
   samples: Float32Array,
   sampleRate: number,
   onProgress?: (progress: number, status: AvoxaDecoderStatus) => void,
+  onUnsupported?: () => void,
 ): AvoxaDecodedFrame[] {
   const frames: AvoxaDecodedFrame[] = [];
   const decoder = new AvoxaLiveDecoder({
     sampleRate,
     liveUpdates: false,
-    callbacks: { onFrameComplete: (frame) => frames.push(frame) },
+    callbacks: { onFrameComplete: (frame) => frames.push(frame), onUnsupported },
   });
   const step = sampleRate * 2;
   for (let i = 0; i < samples.length; i += step) {

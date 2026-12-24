@@ -300,7 +300,7 @@ export function SettingsModal() {
           </div>
         </div>
 
-        {/* 3. Export Integer Upscale (Nearest-Neighbor, Export Only, Separate SSTV & WEFAX Settings) */}
+        {/* 3. Export Integer Upscale (Nearest-Neighbor, Export Only, Separate Settings per Protocol) */}
         <div className="mt-3.5 space-y-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-3.5">
           <div>
             <span className="block text-xs font-medium tracking-wider text-[var(--ink-primary)]">
@@ -322,6 +322,11 @@ export function SettingsModal() {
                 key: 'wefaxUpscale' as const,
                 label: t.settings.exportUpscaleWefax,
                 cfg: settings.wefaxUpscale,
+              },
+              {
+                key: 'avoxaUpscale' as const,
+                label: t.settings.exportUpscaleAvoxa,
+                cfg: settings.avoxaUpscale,
               },
             ] as const
           ).map(({ key, label, cfg }) => (

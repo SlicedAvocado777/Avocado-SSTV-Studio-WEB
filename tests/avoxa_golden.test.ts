@@ -4,7 +4,6 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   AVOXA_MODES,
-  computeImagePsnr,
   decodeAvoxaOffline,
   decodeWav,
   encodeAvoxa,
@@ -12,6 +11,7 @@ import {
   getAvoxaFrameSchedule,
 } from '../src/dsp';
 import type { AvoxaAspectCode, ImageBuffer } from '../src/dsp';
+import { computeImagePsnr } from '../src/dsp/avoxa/channelSim';
 
 /**
  * The on-air format is frozen: released apps must keep understanding each other. If a test here fails, the

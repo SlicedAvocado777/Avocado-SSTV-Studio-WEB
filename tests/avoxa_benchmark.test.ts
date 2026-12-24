@@ -3,8 +3,6 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   AVOXA_MODES,
-  computeImagePsnr,
-  computeImageSsim,
   decodeAvoxaOffline,
   decodeSstvOffline,
   encodeAvoxa,
@@ -13,14 +11,14 @@ import {
   getAvoxaDimensions,
   getModeById,
   inverseWavelet2D,
-  measurePaprDb,
   redrawAvoxaFrame,
   rgbToOklabGrayscale,
   selectBestAvoxaAspect,
-  simulateImpairedChannel,
 } from '../src/dsp';
-import type { ChannelImpairmentConfig, ImageBuffer } from '../src/dsp';
+import type { ImageBuffer } from '../src/dsp';
 import { rgbBytesToImageBuffer } from './helpers';
+import { computeImagePsnr, computeImageSsim, measurePaprDb, simulateImpairedChannel } from '../src/dsp/avoxa/channelSim';
+import type { ChannelImpairmentConfig } from '../src/dsp/avoxa/channelSim';
 
 // Compact 5x7 pixel font for crisp callsign & text sharpness benchmarking
 const GLYPHS_5X7: Record<string, readonly number[]> = {

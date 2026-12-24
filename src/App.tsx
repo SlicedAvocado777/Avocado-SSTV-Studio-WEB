@@ -109,6 +109,9 @@ export function App() {
                 audioState={session.audioState}
                 rxStatus={session.rxStatus}
                 wefaxStatus={session.wefaxStatus}
+                avoxaStatus={session.avoxaStatus}
+                subscribeAvoxaPicture={session.subscribeAvoxaPicture}
+                onShowAvoxaPicture={session.publishAvoxaPicture}
                 wefaxIoc={session.wefaxIoc}
                 wefaxColor={session.wefaxColor}
                 onChangeWefaxMode={session.setWefaxMode}
@@ -160,6 +163,7 @@ export function App() {
                 onSelectItem={session.selectAdjustItem}
                 onImportImage={session.importExternalImage}
                 onUpdateItem={session.updateCapturedItemImage}
+                onUpdateAvoxaItem={session.updateAvoxaItemImage}
                 onSendToComposer={session.sendToComposerReply}
                 onDiscard={session.discardCapturedItem}
                 onGoToDecode={() => session.setWorkspaceMode('decode')}

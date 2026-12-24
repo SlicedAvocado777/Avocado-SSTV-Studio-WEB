@@ -42,7 +42,7 @@ import type {
 } from '../dsp';
 import { SstvSpectrumAnalyzer } from './spectrum';
 import type { SpectrumFrame } from './spectrum';
-import { unhandledProtocol } from './protocol';
+import { PROTOCOL_SPECTRUM_RANGE, unhandledProtocol } from './protocol';
 import type { RadioProtocol } from './protocol';
 
 // ---- Worker Request Messages ----
@@ -526,6 +526,23 @@ function flushWefaxScanPatches(): void {
   wefaxPendingRows = [];
 }
 
+/** Spectrum analyzer matching the current sample rate and the band of the active protocol. */
+function ensureSpectrum(): SstvSpectrumAnalyzer {
+  const { minHz, maxHz } = PROTOCOL_SPECTRUM_RANGE[activeRxProtocol];
+  if (
+    !rxSpectrum ||
+    rxSpectrum.sampleRate !== currentSampleRate ||
+    rxSpectrum.minFreqHz !== minHz
+  ) {
+    rxSpectrum = new SstvSpectrumAnalyzer(currentSampleRate, {
+      fftSize: 2048,
+      minFreqHz: minHz,
+      maxFreqHz: maxHz,
+    });
+  }
+  return rxSpectrum;
+}
+
 function initWefaxPipeline(
   sampleRate: number,
   ioc: WefaxIoc = currentWefaxIoc,
@@ -539,13 +556,7 @@ function initWefaxPipeline(
   currentWefaxAutoApt = autoApt;
   currentWefaxColor = color;
   wefaxPendingRows = [];
-  if (!rxSpectrum || rxSpectrum.sampleRate !== sampleRate) {
-    rxSpectrum = new SstvSpectrumAnalyzer(sampleRate, {
-      fftSize: 2048,
-      minFreqHz: 800,
-      maxFreqHz: 2600,
-    });
-  }
+  ensureSpectrum();
   wefaxDecoder = new WefaxDecoder({
     sampleRate,
     ioc,
@@ -580,11 +591,8 @@ function initRxPipeline(
   currentFreeRunModeId = freeRunModeId;
   dirtyStartRow = -1;
   dirtyEndRow = -1;
-  rxSpectrum = new SstvSpectrumAnalyzer(sampleRate, {
-    fftSize: 2048,
-    minFreqHz: 800,
-    maxFreqHz: 2600,
-  });
+  rxSpectrum = null;
+  ensureSpectrum();
   const freeRunSpec = freeRunModeId ? (getModeById(freeRunModeId) ?? null) : null;
   rxDecoder = new SstvDecoder({
     sampleRate,
@@ -730,18 +738,14 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
       }
 
       case 'rxPush': {
-        if (!rxSpectrum) {
-          rxSpectrum = new SstvSpectrumAnalyzer(currentSampleRate, {
-            fftSize: 2048,
-            minFreqHz: 800,
-            maxFreqHz: 2600,
-          });
-        }
+        const spectrum = ensureSpectrum();
         activeLoopbackFlag = Boolean(msg.isSoftwareLoopback);
-        const spec = rxSpectrum.pushSamples(msg.samples);
+        const spec = spectrum.pushSamples(msg.samples);
         postMsg({ type: 'spectrum', frame: spec }, [spec.bins.buffer]);
 
         switch (activeRxProtocol) {
+          case 'avoxa':
+            break; // decoded by avoxaWorker; only the spectrum is computed here
           case 'sstv':
             if (!rxDecoder) {
               initRxPipeline(currentSampleRate, currentAutoVis);
@@ -809,6 +813,8 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
 
       case 'rxFlush': {
         switch (activeRxProtocol) {
+          case 'avoxa':
+            break;
           case 'sstv':
             if (rxDecoder) {
               rxDecoder.flush();
@@ -1005,7 +1011,10 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
         if (msg.wefaxLpm) currentWefaxLpm = msg.wefaxLpm;
         if (msg.wefaxColor !== undefined) currentWefaxColor = msg.wefaxColor;
         if (msg.wefaxAutoApt !== undefined) currentWefaxAutoApt = msg.wefaxAutoApt;
+        ensureSpectrum();
         switch (msg.protocol) {
+          case 'avoxa':
+            break;
           case 'sstv':
             if (rxDecoder) {
               postMsg({ type: 'rxStatus', status: rxDecoder.getStatus() });

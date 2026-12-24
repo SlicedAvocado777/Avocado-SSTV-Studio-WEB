@@ -1,17 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AVOXA_DATA_SYMBOLS,
   AvoxaDownconverter,
   AvoxaLiveDecoder,
+  basebandToPassbandAudio,
   decodeAvoxaOffline,
   decodeAvoxaRecording,
   encodeAvoxa,
   encodeSstv,
   getModeById,
   passbandAudioToBaseband,
-  SeededRng,
-  simulateImpairedChannel,
+  transmitAvoxaBaseband,
 } from '../src/dsp';
 import type { AvoxaDecodedFrame, AvoxaDecoderStatus, AvoxaModeId, ImageBuffer } from '../src/dsp';
+import { SeededRng, simulateImpairedChannel } from '../src/dsp/avoxa/channelSim';
 
 function picture(width: number, height: number, hue = 0): ImageBuffer {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -173,6 +175,30 @@ describe('Avoxa live decoder', () => {
     const { locks, frames } = listen(join(noise(20, 16000, 8, 0.2), robot, noise(3)));
     expect(locks.length).toBe(0);
     expect(frames.length).toBe(0);
+  });
+
+  it('reports a newer format instead of decoding garbage', () => {
+    const frames = Array.from({ length: 12 }, () => new Float32Array(AVOXA_DATA_SYMBOLS).fill(0.7));
+    const header = { modeWireIndex: 12, aspectCode: 0, beaconSlot: 63, scaleCode: 128 };
+    const bb = transmitAvoxaBaseband(header, frames, frames);
+    let unsupported = 0;
+    let locks = 0;
+    const decoder = new AvoxaLiveDecoder({
+      sampleRate: 16000,
+      callbacks: { onUnsupported: () => unsupported++, onLock: () => locks++ },
+    });
+    decoder.processSamples(join(noise(1), basebandToPassbandAudio(bb.re, bb.im, 16000, 0.8), noise(3)));
+    expect([unsupported, locks]).toEqual([1, 0]);
+  });
+
+  it('receives a transmission that opens a VOX with leading tones', () => {
+    const options = { sampleRate: 16000, mode: 'avoxa_xs6', aspectCode: 0 } as const;
+    const plain = encodeAvoxa(picture(320, 240), options);
+    const vox = encodeAvoxa(picture(320, 240), { ...options, includeVox: true });
+    expect(vox.durationMs - plain.durationMs).toBeCloseTo(800, 3);
+    const { locks, frames } = listen(join(noise(0.5), vox.samples, noise(1)));
+    expect(locks[0].lateJoin).toBe(false);
+    expect(frames.map((f) => f.validL1Tiles)).toEqual([23]);
   });
 
   it('finds every transmission in a recording', () => {

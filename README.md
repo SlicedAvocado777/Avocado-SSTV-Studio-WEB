@@ -33,6 +33,7 @@ Built with a zero-dependency TypeScript DSP core, `AudioWorklet` microphone capt
   - Automatic APT tone detection (`300 Hz` IOC 576, `675 Hz` IOC 288, `200 Hz` Color Start, `450 Hz` Stop), auto-polarity Phasing lock, and compact `Int16Array` raw frequency storage for long charts up to 2400 lines.
   - Interactive **Tap-to-Align Left Edge**, **Single-Tear Split Phase Rescue**, **RGB Line Order (`0 / +1 / +2`)** recovery, and image-based **One-Click Auto Slant** with 2× interactive preview LOD and lossless 1:1 export.
   - Semi-decoupled `1809 px` WEFAX Composer artboard with customizable output line height, high-contrast weather chart enhancement, B/W inversion, and gapless 60-second segmented TX playback.
+- **AVOXA (Experimental)**: The project's own fast image protocol with 12 modes from 5 to 72 seconds. The received picture appears as a blurred base and becomes sharper as outlines and texture arrive.
 - **Pure TypeScript DSP Engine (`src/dsp/`)**:
   - Complex baseband (I/Q) FM demodulation with Kaiser/Hann-windowed FIR filtering.
   - Automatic VIS code detection with even-parity validation, plus free-run manual mode monitoring with lossless Manual Capture rescue.
@@ -42,7 +43,7 @@ Built with a zero-dependency TypeScript DSP core, `AudioWorklet` microphone capt
 - **Cross-Platform Audio Pipeline (`src/audio/`)**:
   - `AudioWorklet`-based low-latency microphone capture with echo cancellation, noise suppression, and AGC disabled, plus sliding-interval audio dropout detection.
   - Dynamic runtime sample rate adaptation (44.1 kHz, 48 kHz, or any OS hardware rate).
-  - Web Worker isolation for SSTV/WEFAX encoding, real-time decoding, and fast offline WAV decoding.
+  - Web Worker isolation for SSTV/WEFAX/AVOXA encoding, real-time decoding, and fast offline WAV decoding.
   - iOS Safari lock-screen / background interruption recovery (`AudioContext` recreation) and Screen Wake Lock support.
 - **Multi-Layer Image Composer (`src/ui/composer/`)**:
   - Konva-based logical canvas with magnetic snap guides, multi-layer images/text, two-finger pinch-zoom & pan on mobile, and built-in NTSC color bar test pattern generator.
@@ -50,7 +51,7 @@ Built with a zero-dependency TypeScript DSP core, `AudioWorklet` microphone capt
 - **Adaptive Workspace & Visuals**:
   - **Desktop**: Three modes — Decode (default), Encode, and Simultaneous (with acoustic TX monitor tagging so self-transmitted frames never pollute your capture gallery).
   - **Mobile**: Two mutually exclusive modes — Decode and Encode — automatically releasing audio hardware when switching to avoid mobile duplex conflicts.
-  - **Spectrum & Waterfall**: Live 800–2600 Hz spectrum line with Dave Green Cubehelix waterfall spectrogram, VU meter, sample rate, and 1200/1500/1900/2300 Hz reference markers.
+  - **Spectrum & Waterfall**: Live 800–2600 Hz spectrum line (300–2700 Hz for AVOXA) with Dave Green Cubehelix waterfall spectrogram, VU meter, sample rate, and 1200/1500/1900/2300 Hz reference markers.
   - **8 UI Languages & Dark Mode**: English (default), 繁體中文, 简体中文, 日本語, Deutsch, Español, 한국어, and Français; system-aware Light/Dark theme with manual override.
 
 ---
@@ -77,6 +78,18 @@ Built with a zero-dependency TypeScript DSP core, `AudioWorklet` microphone capt
 | **IOC 288** | 905 px | Variable (up to 2400) | 60, 90, 120, 240 | Grayscale (`675 Hz` Start / `450 Hz` Stop) |
 | **IOC 288 Color** | 905 px | Variable (up to 2400) | 60, 90, 120, 240 | Line-sequential R-G-B (`675 Hz` TX; `675/200 Hz` RX) |
 
+### AVOXA (12 Modes, Experimental)
+
+AVOXA is this project's own digital/analog hybrid image protocol: both sides need this app. It fills about 500–2500 Hz, needs no slant or phase adjustment, and can be joined mid-transmission.
+
+| Group | Modes (Transmission Time) | Resolution at 4:3 |
+| --- | --- | --- |
+| **Standard (Color)** | XS6 (6 s), S16 (16 s), M24 (24 s), L48 (48 s), UHD72 (72 s) | 320×240, 512×384, 640×480, 960×720, 1280×960 |
+| **DX, More Robust (Color)** | XS12 DX (12 s), M36 DX (36 s), L64 DX (64 s) | 320×240, 640×480, 960×720 |
+| **Fast B&W** | XS5 BW (5 s), M16 BW (16 s), L32 BW (32 s), UHD48 BW (48 s) | 320×240, 640×480, 960×720, 1280×960 |
+
+Every mode is also available in 3:4, 16:9 and 1:1. Small text may be unreadable in the 320×240 class.
+
 ---
 
 ## Project Structure
@@ -84,13 +97,14 @@ Built with a zero-dependency TypeScript DSP core, `AudioWorklet` microphone capt
 ```text
 src/
 ├── dsp/       # Pure TypeScript DSP core (zero DOM/React dependencies)
+│   ├── avoxa/ # AVOXA wavelet codec, modem, error correction & live decoder
 │   └── wefax/ # Independent WEFAX encoder, APT/Phasing/Color decoder, Auto Slant & redraw
 ├── audio/     # AudioWorklet capture, Web Worker orchestration, Wake Lock & session policy
 ├── i18n/      # Type-safe 8-language catalog and provider
 ├── theme/     # System-aware Light/Dark theme provider
 ├── hooks/     # React session & responsive workspace hooks
 └── ui/        # Composer canvas, Decoder view, Cubehelix waterfall & capture rescue modal
-tests/         # Vitest unit, loopback, sync resilience, WEFAX, and external golden WAV tests
+tests/         # Vitest unit, loopback, sync resilience, WEFAX, AVOXA, and external golden WAV tests
 docs/          # Documentation assets & screenshots
 public/        # PWA icons and favicon
 ```

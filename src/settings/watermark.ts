@@ -31,6 +31,7 @@ export interface WatermarkSettings {
   readonly postDecodeAutoSwitch: PostDecodeAutoSwitch;
   readonly sstvUpscale: ProtocolUpscaleConfig;
   readonly wefaxUpscale: ProtocolUpscaleConfig;
+  readonly avoxaUpscale: ProtocolUpscaleConfig;
   readonly showSoftwareName: boolean;
   readonly softwareName: string;
   readonly showMode: boolean;
@@ -84,6 +85,7 @@ export const EXPORT_UPSCALE_FACTORS: readonly ExportUpscaleFactor[] = [2, 3, 4];
 export const PROTOCOL_UPSCALE_KEYS = {
   sstv: 'sstvUpscale',
   wefax: 'wefaxUpscale',
+  avoxa: 'avoxaUpscale',
 } as const satisfies Record<RadioProtocol, keyof WatermarkSettings>;
 
 export const DEFAULT_PROTOCOL_UPSCALE: ProtocolUpscaleConfig = {
@@ -98,6 +100,7 @@ export const DEFAULT_WATERMARK_SETTINGS: WatermarkSettings = {
   postDecodeAutoSwitch: 'always',
   sstvUpscale: { ...DEFAULT_PROTOCOL_UPSCALE },
   wefaxUpscale: { ...DEFAULT_PROTOCOL_UPSCALE },
+  avoxaUpscale: { ...DEFAULT_PROTOCOL_UPSCALE },
   showSoftwareName: true,
   softwareName: 'Avocado SSTV',
   showMode: true,
@@ -172,6 +175,7 @@ export function sanitizeWatermarkSettings(raw: unknown): WatermarkSettings {
       : DEFAULT_WATERMARK_SETTINGS.postDecodeAutoSwitch,
     sstvUpscale: sanitizeProtocolUpscale(obj.sstvUpscale),
     wefaxUpscale: sanitizeProtocolUpscale(obj.wefaxUpscale),
+    avoxaUpscale: sanitizeProtocolUpscale(obj.avoxaUpscale),
     showSoftwareName:
       typeof obj.showSoftwareName === 'boolean'
         ? obj.showSoftwareName

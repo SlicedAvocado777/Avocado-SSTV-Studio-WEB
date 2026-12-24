@@ -19,8 +19,6 @@ import zlib from 'node:zlib';
 import {
   AVOXA_DATA_SYMBOLS,
   AVOXA_SOFT_DIMS_PER_FRAME,
-  computeImagePsnr,
-  computeImageSsim,
   decodeAvoxaOffline,
   decodeSstvOffline,
   demapSoftAnalogSymbols,
@@ -37,15 +35,15 @@ import {
   passbandAudioToBaseband,
   receiveAvoxaBaseband,
   reconstructAvoxaImage,
-  simulateImpairedChannel,
 } from '../src/dsp';
 import type {
   AvoxaDecodedFrame,
   AvoxaModeId,
   AvoxaWaveletRetainedState,
-  ChannelImpairmentConfig,
   ImageBuffer,
 } from '../src/dsp';
+import { computeImagePsnr, computeImageSsim, simulateImpairedChannel } from '../src/dsp/avoxa/channelSim';
+import type { ChannelImpairmentConfig } from '../src/dsp/avoxa/channelSim';
 
 const SR = 48000;
 const argv = process.argv.slice(2);

@@ -34,6 +34,8 @@ import {
 } from '../../hooks/useSstvSession';
 import type { CapturedGalleryItem } from '../../hooks/useSstvSession';
 import { formatMessage, useI18n } from '../../i18n';
+import { AvoxaAdjustPanel, DEFAULT_AVOXA_ADJUSTMENTS } from './AvoxaAdjustPanel';
+import type { AvoxaAdjustments } from './AvoxaAdjustPanel';
 import {
   PROTOCOL_UPSCALE_KEYS,
   EXPORT_UPSCALE_FACTORS,
@@ -74,6 +76,11 @@ interface AdjustWorkspaceProps {
     colorLineShift?: WefaxColorLineShift,
     horizontalShiftPx?: number,
   ) => void;
+  readonly onUpdateAvoxaItem: (
+    frameId: string,
+    image: CapturedGalleryItem['image'],
+    adjustments: AvoxaAdjustments,
+  ) => void;
   readonly onSendToComposer: (item: CapturedGalleryItem) => void;
   readonly onDiscard: (frameId: string) => void;
   readonly onGoToDecode: () => void;
@@ -91,6 +98,8 @@ interface AdjustRedrawParams {
   readonly verticalShiftRows: number;
   readonly splitPhase: WefaxSplitPhase | null;
   readonly colorLineShift: WefaxColorLineShift;
+  /** Set for AVOXA pictures, which have no geometry to correct. */
+  readonly avoxa?: AvoxaAdjustments;
 }
 
 const ADJUST_RIGHT_WIDTH_KEY = 'sstv-studio-adjust-right-px';
@@ -170,6 +179,7 @@ export function AdjustWorkspace({
   onSelectItem,
   onImportImage,
   onUpdateItem,
+  onUpdateAvoxaItem,
   onSendToComposer,
   onDiscard,
   onGoToDecode,
@@ -230,7 +240,11 @@ export function AdjustWorkspace({
 
   const shareSupported = canShareFiles();
   const isWefax = item?.protocol === 'wefax';
+  const isAvoxa = item?.protocol === 'avoxa';
   const isImported = item?.sourceKind === 'imported';
+  const [avoxaAdjustments, setAvoxaAdjustments] = useState<AvoxaAdjustments>(
+    DEFAULT_AVOXA_ADJUSTMENTS,
+  );
   const isPixelDomain = Boolean(
     item && (item.sourceKind === 'imported' || item.frameId.startsWith('manual-')),
   );
@@ -243,7 +257,7 @@ export function AdjustWorkspace({
   const activeUpscaleFactor = resolveProtocolUpscaleFactor(item?.protocol, watermarkSettings);
 
   const renderConfigRef = useRef({
-    forceAspect43: !isWefax && forceAspect43,
+    forceAspect43: !isWefax && !isAvoxa && forceAspect43,
     upscaleFactor: activeUpscaleFactor,
     referenceImageWidth: item?.image.width ?? 320,
     referenceImageHeight: item?.image.height ?? 240,
@@ -252,7 +266,7 @@ export function AdjustWorkspace({
     timestamp: item?.timestamp ?? 0,
   });
   renderConfigRef.current = {
-    forceAspect43: !isWefax && forceAspect43,
+    forceAspect43: !isWefax && !isAvoxa && forceAspect43,
     upscaleFactor: activeUpscaleFactor,
     referenceImageWidth: item?.image.width ?? 320,
     referenceImageHeight: item?.image.height ?? 240,
@@ -289,12 +303,14 @@ export function AdjustWorkspace({
   const callbacksRef = useRef({
     engine,
     onUpdateItem,
+    onUpdateAvoxaItem,
     onToast,
     notInCacheMsg: t.decoder.toastNotInRedrawCache,
   });
   callbacksRef.current = {
     engine,
     onUpdateItem,
+    onUpdateAvoxaItem,
     onToast,
     notInCacheMsg: t.decoder.toastNotInRedrawCache,
   };
@@ -314,6 +330,9 @@ export function AdjustWorkspace({
             previewScale: isPreview ? 2 : 1,
           });
           return Promise.resolve(transformed);
+        }
+        if (params.avoxa) {
+          return callbacksRef.current.engine.redrawAvoxaFrame(params.frameId, params.avoxa);
         }
         if (params.isWefax) {
           return callbacksRef.current.engine.redrawWefaxFrame(params.frameId, {
@@ -338,6 +357,10 @@ export function AdjustWorkspace({
         if (params.frameId !== activeFrameIdRef.current) return;
         latestCommittedImageRef.current = result;
         renderPreviewRef.current(result);
+        if (params.avoxa) {
+          callbacksRef.current.onUpdateAvoxaItem(params.frameId, result, params.avoxa);
+          return;
+        }
         callbacksRef.current.onUpdateItem(
           params.frameId,
           result,
@@ -484,6 +507,7 @@ export function AdjustWorkspace({
     setVerticalShiftRows(Math.round(item.verticalShiftRows));
     setSplitPhase(item.splitPhase ?? null);
     setColorLineShift(item.colorLineShift ?? 0);
+    setAvoxaAdjustments({ ...DEFAULT_AVOXA_ADJUSTMENTS, ...item.avoxaAdjustments });
     setPreviewPickMode('none');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeFrameId]);
@@ -841,6 +865,25 @@ export function AdjustWorkspace({
     );
   };
 
+  const handleAvoxaAdjust = (next: AvoxaAdjustments, interactive: boolean) => {
+    setAvoxaAdjustments(next);
+    schedulerRef.current?.schedule(
+      {
+        frameId: item.frameId,
+        isWefax: false,
+        isPixelDomain: false,
+        slantPpm: 0,
+        phaseMs: 0,
+        horizontalShiftPx: 0,
+        verticalShiftRows: 0,
+        splitPhase: null,
+        colorLineShift: 0,
+        avoxa: next,
+      },
+      { interactivePreview: interactive },
+    );
+  };
+
   const handleSliderRelease = () => {
     void schedulerRef.current?.flushFullRes();
   };
@@ -1020,7 +1063,7 @@ export function AdjustWorkspace({
   const activeUpscaleKey = PROTOCOL_UPSCALE_KEYS[item.protocol];
   const activeUpscale = watermarkSettings[activeUpscaleKey];
   const baseExportImageH =
-    !isWefax && forceAspect43
+    !isWefax && !isAvoxa && forceAspect43
       ? Math.max(1, Math.round((item.image.width * 3) / 4))
       : item.image.height;
   const effectiveUpscalePreview = activeUpscale.enabled
@@ -1050,7 +1093,7 @@ export function AdjustWorkspace({
     const res = triggerImageDownload(
       { ...item, image: fullImage },
       format,
-      isWefax ? false : forceAspect43,
+      !isWefax && !isAvoxa && forceAspect43,
       watermarkSettings,
     );
     if (res.clamped) {
@@ -1068,7 +1111,7 @@ export function AdjustWorkspace({
       const fullImage = await ensureLatestFullImage();
       const exported = renderExportDataUrl(fullImage, {
         format: 'image/png',
-        forceAspect43: isWefax ? false : forceAspect43,
+        forceAspect43: !isWefax && !isAvoxa && forceAspect43,
         upscaleFactor: resolveProtocolUpscaleFactor(item.protocol, watermarkSettings),
         watermark: {
           settings: watermarkSettings,
@@ -1111,7 +1154,7 @@ export function AdjustWorkspace({
       const fullImage = await ensureLatestFullImage();
       const exported = renderExportDataUrl(fullImage, {
         format: 'image/png',
-        forceAspect43: isWefax ? false : forceAspect43,
+        forceAspect43: !isWefax && !isAvoxa && forceAspect43,
         upscaleFactor: resolveProtocolUpscaleFactor(item.protocol, watermarkSettings),
         watermark: {
           settings: watermarkSettings,
@@ -1238,6 +1281,13 @@ export function AdjustWorkspace({
                 {new Date(item.timestamp).toLocaleTimeString()} ·{' '}
                 {isImported ? (
                   t.adjust.pixelModeTag
+                ) : isAvoxa && item.avoxaMeta ? (
+                  <>
+                    {formatMessage(t.avoxa.detailReceived, {
+                      pct: Math.round(item.syncQuality * 100),
+                    })}
+                    {' · '}SNR {item.avoxaMeta.estimatedSnrDb.toFixed(0)} dB
+                  </>
                 ) : isWefax && item.wefaxMeta ? (
                   <>
                     {item.wefaxMeta.phasingLocked
@@ -1380,7 +1430,14 @@ export function AdjustWorkspace({
               {renderSourceButtons()}
             </div>
 
-            {/* Geometry & Slant Rescue Controls */}
+            {/* AVOXA detail controls, or Geometry & Slant Rescue Controls */}
+            {isAvoxa ? (
+              <AvoxaAdjustPanel
+                value={avoxaAdjustments}
+                onChange={handleAvoxaAdjust}
+                onRelease={handleSliderRelease}
+              />
+            ) : (
             <div className="space-y-3 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium tracking-wider text-[var(--ink-primary)]">
@@ -1928,6 +1985,7 @@ export function AdjustWorkspace({
                 </>
               )}
             </div>
+            )}
 
             {/* Export Integer Upscale */}
             <div className="space-y-1.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] px-3.5 py-2">

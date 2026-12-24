@@ -322,7 +322,7 @@ export function encodeMicroHeaderSymbols(
 
 /**
  * Decodes an `numCopies * 34`-symbol pi/4-QPSK micro-header with maximal-ratio LLR combining.
- * Returns `null` if CRC-8 fails.
+ * Returns `null` if CRC-8 fails. The mode index may belong to a newer format (12-15).
  */
 export function decodeMicroHeaderSymbols(
   inRe: Float32Array,
@@ -350,7 +350,6 @@ export function decodeMicroHeaderSymbols(
   let p = 0;
   let modeWireIndex = 0;
   for (let k = 0; k < 4; k++) modeWireIndex = (modeWireIndex << 1) | bits[p++];
-  if (modeWireIndex > 11) return null;
 
   let aspectCode = 0;
   for (let k = 0; k < 2; k++) aspectCode = (aspectCode << 1) | bits[p++];

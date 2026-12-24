@@ -758,15 +758,16 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
               y: 0,
               width: logical.width,
               height: logical.height,
-              pixelRatio: 1,
+              // Modes larger than the logical artboard need more real pixels, not an upscaled picture
+              pixelRatio: Math.max(1, outH / logical.height),
             });
 
             const ctx = canvas.getContext('2d');
             if (!ctx) return null;
-            const imgData = ctx.getImageData(0, 0, logical.width, logical.height);
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
             return {
-              width: logical.width,
-              height: logical.height,
+              width: imgData.width,
+              height: imgData.height,
               data: new Uint8ClampedArray(imgData.data),
             };
           } finally {

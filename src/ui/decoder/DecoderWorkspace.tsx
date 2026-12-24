@@ -21,6 +21,7 @@ import {
 import type {
   AudioInputDeviceInfo,
   AudioLifecycleState,
+  AvoxaLivePicture,
   RadioProtocol,
   ScanLinePatch,
   SpectrumFrame,
@@ -37,6 +38,7 @@ import {
   wefaxPixelXToPhaseMs,
 } from '../../dsp';
 import type {
+  AvoxaDecoderStatus,
   DecoderStatus,
   ImageBuffer,
   WefaxColorLineShift,
@@ -48,6 +50,7 @@ import type {
 } from '../../dsp';
 import { groupModesByFamily } from '../composer/types';
 import {
+  buildAvoxaGalleryItem,
   buildWefaxDisplayMode,
   imageBufferToThumbnailUrl,
   triggerImageDownload,
@@ -59,6 +62,8 @@ import {
   useWatermarkSettings,
 } from '../../settings';
 import { ProtocolSwitch } from '../ProtocolSwitch';
+import { AvoxaLiveCanvas, isAvoxaReceiving } from './AvoxaLiveCanvas';
+import { AvoxaReceiveControls, AvoxaTelemetryStrip } from './AvoxaReceivePanels';
 import { CoalescedRedrawScheduler } from './redrawScheduler';
 import { SpectrumWaterfall } from './SpectrumWaterfall';
 import { WefaxLiveCanvas } from './WefaxLiveCanvas';
@@ -73,6 +78,11 @@ interface DecoderWorkspaceProps {
   readonly audioState: AudioLifecycleState;
   readonly rxStatus: DecoderStatus;
   readonly wefaxStatus: WefaxDecoderStatus;
+  readonly avoxaStatus: AvoxaDecoderStatus;
+  readonly subscribeAvoxaPicture: (
+    listener: (picture: AvoxaLivePicture | null) => void,
+  ) => () => void;
+  readonly onShowAvoxaPicture: (picture: AvoxaLivePicture | null) => void;
   readonly wefaxIoc: WefaxIoc;
   readonly wefaxColor: boolean;
   readonly onChangeWefaxMode: (ioc: WefaxIoc, color: boolean) => void;
@@ -136,6 +146,9 @@ export function DecoderWorkspace({
   audioState,
   rxStatus,
   wefaxStatus,
+  avoxaStatus,
+  subscribeAvoxaPicture,
+  onShowAvoxaPicture,
   wefaxIoc,
   wefaxColor,
   onChangeWefaxMode,
@@ -171,6 +184,7 @@ export function DecoderWorkspace({
   const { t } = useI18n();
   const { settings: watermarkSettings } = useWatermarkSettings();
   const isWefax = protocol === 'wefax';
+  const isAvoxa = protocol === 'avoxa';
   const modeGroups = useMemo(() => groupModesByFamily(t.modeFamilies), [t.modeFamilies]);
   const [fallbackModeId, setFallbackModeId] = useState('robot36');
   const [fileDecodeSpeed, setFileDecodeSpeed] = useState<'fast' | '1x'>('fast');
@@ -182,6 +196,7 @@ export function DecoderWorkspace({
   const [inlineSlant, setInlineSlant] = useState(0);
   const [inlinePhase, setInlinePhase] = useState(0);
   const [inlineVerticalShift, setInlineVerticalShift] = useState(0);
+  const [showAvoxaCoverage, setShowAvoxaCoverage] = useState(false);
   const [wefaxAutoScroll, setWefaxAutoScroll] = useState(true);
   const [wefaxTapAlignActive, setWefaxTapAlignActive] = useState(false);
 
@@ -338,6 +353,12 @@ export function DecoderWorkspace({
   };
 
   const handleCancelDecode = () => {
+    if (isAvoxa) {
+      engine.cancelDecodeAvoxaRx();
+      onShowAvoxaPicture(null);
+      onToast(t.decoder.toastDecodeCancelled);
+      return;
+    }
     if (isWefax) {
       engine.cancelDecodeWefaxRx();
       wefaxCanvasRef.current?.resetCanvas(getWefaxWidth(wefaxIoc));
@@ -351,6 +372,11 @@ export function DecoderWorkspace({
 
   const handleResetDecoder = () => {
     engine.stopRealtimeStream();
+    if (isAvoxa) {
+      engine.resetAvoxaRx();
+      onShowAvoxaPicture(null);
+      return;
+    }
     if (isWefax) {
       engine.resetWefaxRx();
       wefaxCanvasRef.current?.resetCanvas(getWefaxWidth(wefaxIoc));
@@ -428,6 +454,38 @@ export function DecoderWorkspace({
     try {
       const arrayBuf = await file.arrayBuffer();
       const { samples, sampleRate } = await engine.decodeAudioFileToPcm(arrayBuf, file.name);
+
+      if (isAvoxa) {
+        if (fileDecodeSpeed === '1x') {
+          engine.startAvoxaRealtimeStreamDecode(samples, sampleRate, {
+            monitorAudio: fileMonitorAudio,
+          });
+          onToast(formatMessage(t.decoder.toastSimStarted, { name: file.name }));
+          return;
+        }
+        setOfflineProgress(0.01);
+        const { frames, newerFormat } = await engine.decodeAvoxaFileFast(
+          samples,
+          sampleRate,
+          setOfflineProgress,
+        );
+        setOfflineProgress(null);
+        if (frames.length === 0) {
+          onToast(newerFormat ? t.avoxa.toastUnsupported : t.avoxa.toastNoSignal);
+          return;
+        }
+        for (const frame of frames) {
+          onOpenGalleryItem(buildAvoxaGalleryItem(frame, Date.now()), { respectAutoSwitch: true });
+        }
+        onShowAvoxaPicture({
+          image: frames[frames.length - 1].image,
+          coverage: { columns: 1, rows: 1, blocks: new Uint8Array([1]) },
+        });
+        if (frames.length > 1) {
+          onToast(formatMessage(t.avoxa.toastSeveralPictures, { count: frames.length }));
+        }
+        return;
+      }
 
       if (isWefax) {
         if (fileDecodeSpeed === 'fast') {
@@ -593,7 +651,8 @@ export function DecoderWorkspace({
   const canInlineRescue = Boolean(
     latestCaptured &&
       !latestCaptured.frameId.startsWith('manual-') &&
-      latestCaptured.protocol === protocol,
+      latestCaptured.protocol === protocol &&
+      !isAvoxa,
   );
   const inlinePhaseLimitMs = latestCaptured
     ? latestCaptured.protocol === 'wefax'
@@ -840,7 +899,16 @@ export function DecoderWorkspace({
         : 'var(--border-hairline)';
 
   const renderLiveCanvasBlock = () =>
-    isWefax ? (
+    isAvoxa ? (
+      <AvoxaLiveCanvas
+        status={avoxaStatus}
+        showCoverage={showAvoxaCoverage}
+        isTxMonitor={audioState.isTxMonitorActive}
+        maxHeightCss={maxCanvasHeight}
+        offlineProgress={offlineProgress}
+        subscribePicture={subscribeAvoxaPicture}
+      />
+    ) : isWefax ? (
       <WefaxLiveCanvas
         ref={wefaxCanvasRef}
         width={wefaxStatus.width || getWefaxWidth(wefaxIoc)}
@@ -941,7 +1009,9 @@ export function DecoderWorkspace({
     );
 
   const renderTelemetryStrip = () =>
-    isWefax ? (
+    isAvoxa ? (
+      <AvoxaTelemetryStrip status={avoxaStatus} />
+    ) : isWefax ? (
       <div className="grid grid-cols-2 gap-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-2.5 text-xs sm:grid-cols-4">
         <div>
           <div className="text-[10px] tracking-wider text-[var(--ink-secondary)]">
@@ -1022,7 +1092,20 @@ export function DecoderWorkspace({
     </div>
   );
 
-  const renderDecoderModeControls = () => (
+  const renderDecoderModeControls = () =>
+    isAvoxa ? (
+      <AvoxaReceiveControls
+        status={avoxaStatus}
+        showCoverage={showAvoxaCoverage}
+        onChangeShowCoverage={setShowAvoxaCoverage}
+        autoSave={autoSave}
+        onChangeAutoSave={onChangeAutoSave}
+        onReset={handleResetDecoder}
+        onOpenLatest={
+          latestCaptured?.protocol === 'avoxa' ? () => onOpenGalleryItem(latestCaptured) : null
+        }
+      />
+    ) : (
     <div className="space-y-2.5 border-t border-[var(--border-hairline)] pt-3">
       {isWefax ? (
         <>
@@ -1695,10 +1778,10 @@ export function DecoderWorkspace({
         <div className="flex flex-wrap items-end gap-3">
           <div>
             <p className="text-[11px] uppercase tracking-[0.18em] text-[var(--ink-secondary)]">
-              {isWefax ? t.wefax.rxEyebrow : t.decoder.eyebrow}
+              {isAvoxa ? t.avoxa.rxEyebrow : isWefax ? t.wefax.rxEyebrow : t.decoder.eyebrow}
             </p>
             <h2 className="font-editorial text-lg text-[var(--ink-primary)]">
-              {isWefax ? t.wefax.rxTitle : t.decoder.title}
+              {isAvoxa ? t.avoxa.rxTitle : isWefax ? t.wefax.rxTitle : t.decoder.title}
             </h2>
           </div>
 
@@ -1728,7 +1811,8 @@ export function DecoderWorkspace({
             )}
           </button>
 
-          {((!isWefax && rxStatus.state === 'receiving') ||
+          {((isAvoxa && isAvoxaReceiving(avoxaStatus)) ||
+            (protocol === 'sstv' && rxStatus.state === 'receiving') ||
             (isWefax &&
               (wefaxStatus.state === 'phasing' || wefaxStatus.state === 'receiving'))) && (
             <button
@@ -1752,11 +1836,17 @@ export function DecoderWorkspace({
             </button>
           )}
 
-          {isWefax ? (
+          {isWefax || isAvoxa ? (
             <button
               type="button"
-              disabled={wefaxStatus.state !== 'receiving' || wefaxStatus.currentLine === 0}
-              onClick={() => engine.stopAndCaptureWefaxRx()}
+              disabled={
+                isAvoxa
+                  ? !isAvoxaReceiving(avoxaStatus) || avoxaStatus.stage === 'preamble'
+                  : wefaxStatus.state !== 'receiving' || wefaxStatus.currentLine === 0
+              }
+              onClick={() =>
+                isAvoxa ? engine.stopAndCaptureAvoxaRx() : engine.stopAndCaptureWefaxRx()
+              }
               className="touch-target flex items-center gap-1.5 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3 text-xs text-[var(--ink-primary)] hover:bg-[var(--bg-linen)] disabled:opacity-45"
             >
               <Camera size={14} strokeWidth={1.4} />
@@ -1791,6 +1881,7 @@ export function DecoderWorkspace({
           <div className="flex min-w-0 flex-col gap-3 lg:border-l lg:border-[var(--border-hairline)] lg:pl-6">
             <SpectrumWaterfall
               subscribeSpectrum={subscribeSpectrum}
+              protocol={protocol}
               active={audioState.micActive || audioState.realtimeFileActive}
               sampleRate={audioState.sampleRate}
               compact={true}
@@ -1805,6 +1896,7 @@ export function DecoderWorkspace({
           {renderTelemetryStrip()}
           <SpectrumWaterfall
             subscribeSpectrum={subscribeSpectrum}
+            protocol={protocol}
             active={audioState.micActive || audioState.realtimeFileActive}
             sampleRate={audioState.sampleRate}
             compact={isSimultaneous}

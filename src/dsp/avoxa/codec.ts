@@ -6,6 +6,7 @@
  * - Layer L2: LLSE-weighted soft-analog refinement of the coarse detail bands
  */
 
+import { VOX_TONE_MS, VOX_TONES_HZ } from '../modes';
 import { DEFAULT_RESAMPLE_METHOD, resampleImage } from '../resample';
 import { sharpenImage } from '../sharpen';
 import type { ImageBuffer } from '../types';
@@ -59,6 +60,7 @@ import {
 } from './tileCoder';
 import type {
   AvoxaAspectCode,
+  AvoxaCoverage,
   AvoxaDecodedFrame,
   AvoxaEncodeOptions,
   AvoxaEncodeResult,
@@ -193,6 +195,21 @@ function copyLlCorner(ll: Float32Array, llWidth: number, plane: Float32Array, st
     if (write) plane.set(ll.subarray(i, i + llWidth), row);
     else ll.set(plane.subarray(row, row + llWidth), i);
   }
+}
+
+/** Same tone sequence as SSTV transmissions use to open a VOX. */
+function prependVoxTones(signal: Float32Array, sampleRate: number, amplitude: number): Float32Array {
+  const toneLength = Math.round((VOX_TONE_MS * sampleRate) / 1000);
+  const out = new Float32Array(VOX_TONES_HZ.length * toneLength + signal.length);
+  let phase = 0;
+  VOX_TONES_HZ.forEach((hz, tone) => {
+    for (let i = 0; i < toneLength; i++) {
+      out[tone * toneLength + i] = amplitude * Math.sin(phase);
+      phase += (2 * Math.PI * hz) / sampleRate;
+    }
+  });
+  out.set(signal, VOX_TONES_HZ.length * toneLength);
+  return out;
 }
 
 // ---- Public Encoder API ----
@@ -336,12 +353,14 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
   };
 
   const bb = transmitAvoxaBaseband(superHeader, payloadRe, payloadIm);
-  const samples = basebandToPassbandAudio(
+  const amplitude = options.amplitude ?? 0.85;
+  const signal = basebandToPassbandAudio(
     bb.re,
     bb.im,
     options.sampleRate,
-    options.amplitude ?? 0.85,
+    amplitude,
   );
+  const samples = options.includeVox ? prependVoxTones(signal, options.sampleRate, amplitude) : signal;
 
   return {
     samples,
@@ -417,6 +436,11 @@ export function redrawAvoxaFrame(
   adjustments: AvoxaRedrawAdjustments,
 ): ImageBuffer {
   return reconstructAvoxaImage(frame.retainedState, adjustments);
+}
+
+export function getAvoxaCoverage(frame: AvoxaDecodedFrame): AvoxaCoverage {
+  const { gridW, gridH } = getMacroTreeGrid(frame.retainedState);
+  return { columns: gridW, rows: gridH, blocks: frame.retainedState.validMacroTrees };
 }
 
 // ---- Offline & Complete Stream Decoder API ----

@@ -1,0 +1,151 @@
+import type { AvoxaDecoderStatus, AvoxaRedrawAdjustments, ImageBuffer } from '../dsp';
+import type {
+  AvoxaEncodeJob,
+  AvoxaEncodeJobResult,
+  AvoxaLivePicture,
+  AvoxaOfflineResult,
+  AvoxaWorkerRequest,
+  AvoxaWorkerResponse,
+  SerializedAvoxaFrameSummary,
+} from './avoxaWorker';
+import AvoxaWorkerCtor from './avoxaWorker?worker';
+
+export interface AvoxaWorkerHandlers {
+  readonly onStatus: (status: AvoxaDecoderStatus) => void;
+  readonly onLock: (status: AvoxaDecoderStatus) => void;
+  readonly onPicture: (picture: AvoxaLivePicture) => void;
+  readonly onUnsupported: () => void;
+  readonly onFrameComplete: (frame: SerializedAvoxaFrameSummary) => void;
+  readonly onError: (message: string) => void;
+}
+
+interface PendingRequest {
+  readonly resolve: (value: never) => void;
+  readonly reject: (err: Error) => void;
+  readonly onProgress?: (progress: number) => void;
+}
+
+/** RPC + streaming client of the AVOXA worker, which starts on first use. */
+export class AvoxaWorkerClient {
+  private worker: Worker | null = null;
+  private nextRequestId = 1;
+  private readonly pending = new Map<number, PendingRequest>();
+
+  constructor(private readonly handlers: AvoxaWorkerHandlers) {}
+
+  encode(job: AvoxaEncodeJob): Promise<AvoxaEncodeJobResult> {
+    return this.request((requestId) => ({ type: 'encode', requestId, job }));
+  }
+
+  decodeOffline(
+    samples: Float32Array,
+    sampleRate: number,
+    options?: { isSoftwareLoopback?: boolean; onProgress?: (progress: number) => void },
+  ): Promise<AvoxaOfflineResult> {
+    const isSoftwareLoopback = options?.isSoftwareLoopback ?? false;
+    return this.request(
+      (requestId) => ({ type: 'decodeOffline', requestId, samples, sampleRate, isSoftwareLoopback }),
+      options?.onProgress,
+    );
+  }
+
+  redraw(frameId: string, adjustments: AvoxaRedrawAdjustments): Promise<ImageBuffer> {
+    return this.request((requestId) => ({ type: 'redraw', requestId, frameId, adjustments }));
+  }
+
+  evict(frameId: string): void {
+    if (this.worker) this.post({ type: 'evict', frameId });
+  }
+
+  initRx(sampleRate: number): void {
+    this.post({ type: 'rxInit', sampleRate });
+  }
+
+  pushRx(samples: Float32Array, isSoftwareLoopback: boolean): void {
+    this.post({ type: 'rxPush', samples, isSoftwareLoopback }, [samples.buffer]);
+  }
+
+  flushRx(): void {
+    this.post({ type: 'rxFlush' });
+  }
+
+  stopAndCapture(): void {
+    this.post({ type: 'rxStopAndCapture' });
+  }
+
+  cancelDecode(): void {
+    this.post({ type: 'rxCancelDecode' });
+  }
+
+  terminate(): void {
+    this.worker?.terminate();
+    this.worker = null;
+    this.failPending('AVOXA worker terminated');
+  }
+
+  private post(msg: AvoxaWorkerRequest, transfer: Transferable[] = []): void {
+    if (!this.worker) {
+      this.worker = new AvoxaWorkerCtor();
+      this.worker.onmessage = (ev: MessageEvent<AvoxaWorkerResponse>) => this.handleMessage(ev.data);
+      this.worker.onerror = (ev: ErrorEvent) => {
+        const message = ev.message || 'AVOXA worker error';
+        this.failPending(message);
+        this.handlers.onError(message);
+      };
+    }
+    this.worker.postMessage(msg, transfer);
+  }
+
+  private request<T>(
+    build: (requestId: number) => AvoxaWorkerRequest,
+    onProgress?: (progress: number) => void,
+  ): Promise<T> {
+    const requestId = this.nextRequestId++;
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(requestId, { resolve, reject, onProgress });
+      this.post(build(requestId));
+    });
+  }
+
+  private failPending(message: string): void {
+    for (const req of this.pending.values()) req.reject(new Error(message));
+    this.pending.clear();
+  }
+
+  private handleMessage(msg: AvoxaWorkerResponse): void {
+    switch (msg.type) {
+      case 'result':
+        this.pending.get(msg.requestId)?.resolve(msg.value as never);
+        this.pending.delete(msg.requestId);
+        break;
+      case 'progress':
+        this.pending.get(msg.requestId)?.onProgress?.(msg.progress);
+        break;
+      case 'error': {
+        const req = msg.requestId === undefined ? undefined : this.pending.get(msg.requestId);
+        if (req) {
+          this.pending.delete(msg.requestId!);
+          req.reject(new Error(msg.message));
+        } else {
+          this.handlers.onError(msg.message);
+        }
+        break;
+      }
+      case 'status':
+        this.handlers.onStatus(msg.status);
+        break;
+      case 'lock':
+        this.handlers.onLock(msg.status);
+        break;
+      case 'picture':
+        this.handlers.onPicture(msg.picture);
+        break;
+      case 'unsupported':
+        this.handlers.onUnsupported();
+        break;
+      case 'frameComplete':
+        this.handlers.onFrameComplete(msg.frame);
+        break;
+    }
+  }
+}

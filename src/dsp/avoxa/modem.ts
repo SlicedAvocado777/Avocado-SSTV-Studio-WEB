@@ -28,9 +28,17 @@ import {
   AVOXA_DATA_SYMBOLS,
   AVOXA_RRC_ALPHA,
   AVOXA_UW_SYMBOLS,
+  getAvoxaModeByWireIndex,
 } from './modes';
 
 const TWO_PI = 2 * Math.PI;
+
+/** Decodes a beacon header. An unknown mode is a CRC-8 false alarm here: only a preamble may announce one. */
+function decodeBeaconHeader(re: Float32Array, im: Float32Array): AvoxaMicroHeader | null {
+  const header = decodeMicroHeaderSymbols(re, im, AVOXA_UW_SYMBOLS, 2);
+  return header && getAvoxaModeByWireIndex(header.modeWireIndex) ? header : null;
+}
+
 const OVERSAMPLE = 3; // 4800 Hz / 1600 Bd = 3 exact baseband samples per symbol
 const PRECURSOR_SYMS = 4; // 2.5 ms anti-causal precursor guard + 32 sym (20.0 ms) causal echo guard
 
@@ -707,7 +715,7 @@ export function detectLateJoinBeacon(
     const exactDataStart = coarseDataStart + fineOff;
     const eq = equalizeSingleBeaconProbe(matched.re, matched.im, localOffset + fineOff);
     if (!eq) return null;
-    const hdr = decodeMicroHeaderSymbols(eq.dataRe, eq.dataIm, AVOXA_UW_SYMBOLS, 2);
+    const hdr = decodeBeaconHeader(eq.dataRe, eq.dataIm);
     if (!hdr || hdr.beaconSlot >= 63) return null;
     return { exactDataStart, header: hdr };
   };
@@ -1978,7 +1986,7 @@ export function acquireAvoxaSignal(
           const bMatched = convolveComplexSymmetric(bRe, bIm, RRC_TAPS);
           const bEq = equalizeSingleBeaconProbe(bMatched.re, bMatched.im, loc);
           if (!bEq) continue;
-          const bHdr = decodeMicroHeaderSymbols(bEq.dataRe, bEq.dataIm, AVOXA_UW_SYMBOLS, 2);
+          const bHdr = decodeBeaconHeader(bEq.dataRe, bEq.dataIm);
           if (bHdr && bHdr.beaconSlot === bSlot) {
             const agree = decodedBeacons.find(
               (prev) =>

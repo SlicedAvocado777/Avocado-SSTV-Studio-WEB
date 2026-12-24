@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SstvAudioEngine } from '../audio';
 import type {
+  AvoxaLivePicture,
+  CompletedAvoxaCaptureEvent,
+  SerializedAvoxaFrameSummary,
   AudioInputDeviceInfo,
   AudioLifecycleState,
   CompletedCaptureEvent,
@@ -12,8 +15,17 @@ import type {
   WefaxScanLinePatch,
   WorkspaceMode,
 } from '../audio';
-import { WEFAX_MAX_LINES, getWefaxLineMs, getWefaxWidth } from '../dsp';
+import {
+  AVOXA_IDLE_STATUS,
+  WEFAX_MAX_LINES,
+  getAvoxaModeById,
+  getWefaxLineMs,
+  getWefaxWidth,
+} from '../dsp';
 import type {
+  AvoxaDecoderStatus,
+  AvoxaModeId,
+  AvoxaRedrawAdjustments,
   DecoderStatus,
   ImageBuffer,
   SstvModeSpec,
@@ -43,6 +55,11 @@ export interface WefaxCaptureMeta {
   readonly phasingInverted: boolean;
 }
 
+export type AvoxaCaptureMeta = Omit<
+  SerializedAvoxaFrameSummary,
+  'frameId' | 'image' | 'isSoftwareLoopback' | 'isManualCapture'
+>;
+
 export type CapturedSourceKind = 'decoded' | 'imported';
 
 export interface CapturedGalleryItem {
@@ -51,6 +68,8 @@ export interface CapturedGalleryItem {
   readonly protocol: RadioProtocol;
   readonly mode: SstvModeSpec;
   readonly wefaxMeta?: WefaxCaptureMeta;
+  readonly avoxaMeta?: AvoxaCaptureMeta;
+  readonly avoxaAdjustments?: AvoxaRedrawAdjustments;
   readonly image: ImageBuffer;
   /** Immutable original RGBA buffer retained for non-destructive pixel-domain adjustments (imported / fallback frames). */
   readonly originalImage?: ImageBuffer;
@@ -168,6 +187,46 @@ export function buildWefaxDisplayMode(
   };
 }
 
+export function buildAvoxaDisplayMode(
+  modeId: AvoxaModeId,
+  width: number,
+  height: number,
+): SstvModeSpec {
+  const mode = getAvoxaModeById(modeId);
+  return {
+    ...buildImportedDisplayMode(mode.name, width, height),
+    id: mode.id,
+    shortName: mode.shortName,
+    colorEncoding: mode.color ? 'rgb' : 'bw',
+  };
+}
+
+export function buildAvoxaGalleryItem(
+  frame: SerializedAvoxaFrameSummary,
+  timestamp: number,
+  isTxMonitor = false,
+): CapturedGalleryItem {
+  const { frameId, image, isSoftwareLoopback: _l, isManualCapture: _m, ...avoxaMeta } = frame;
+  return {
+    frameId,
+    sourceKind: 'decoded',
+    protocol: 'avoxa',
+    mode: buildAvoxaDisplayMode(frame.modeId, image.width, image.height),
+    avoxaMeta,
+    image,
+    previewUrl: imageBufferToThumbnailUrl(image),
+    timestamp,
+    syncQuality: frame.validL1Tiles / Math.max(1, frame.totalL1Tiles),
+    slantPpm: 0,
+    phaseMs: 0,
+    verticalShiftRows: 0,
+    frequencyOffsetHz: frame.frequencyOffsetHz,
+    visDetected: true,
+    visParityOk: true,
+    isTxMonitor,
+  };
+}
+
 let sharedThumbSrcCanvas: HTMLCanvasElement | null = null;
 let sharedThumbDstCanvas: HTMLCanvasElement | null = null;
 
@@ -265,7 +324,7 @@ export function triggerImageDownload(
   const res = renderExportDataUrl(item.image, {
     format: mime,
     quality: format === 'jpg' ? 0.92 : undefined,
-    forceAspect43: item.protocol === 'wefax' ? false : forceAspect43,
+    forceAspect43: (item.protocol ?? 'sstv') === 'sstv' && forceAspect43,
     upscaleFactor,
     watermark: watermarkSettings
       ? {
@@ -352,6 +411,7 @@ export function useSstvSession(isMobile: boolean) {
   const [txProgress, setTxProgress] = useState<TxPlaybackState>(INITIAL_TX_PROGRESS);
   const [rxStatus, setRxStatus] = useState<DecoderStatus>(INITIAL_RX_STATUS);
   const [wefaxStatus, setWefaxStatus] = useState<WefaxDecoderStatus>(INITIAL_WEFAX_STATUS);
+  const [avoxaStatus, setAvoxaStatus] = useState<AvoxaDecoderStatus>(AVOXA_IDLE_STATUS);
   const [wefaxIoc, setWefaxIocState] = useState<WefaxIoc>(576);
   const [wefaxColor, setWefaxColorState] = useState(false);
   const [wefaxLpm, setWefaxLpmState] = useState<WefaxLpm>(120);
@@ -391,6 +451,9 @@ export function useSstvSession(isMobile: boolean) {
   const liveCanvasResetListenersRef = useRef(new Set<(w: number, h: number) => void>());
   const wefaxScanPatchListenersRef = useRef(new Set<(patch: WefaxScanLinePatch) => void>());
   const wefaxCanvasResetListenersRef = useRef(new Set<(width: number) => void>());
+
+  const avoxaPictureListenersRef = useRef(new Set<(picture: AvoxaLivePicture | null) => void>());
+  const avoxaPictureRef = useRef<AvoxaLivePicture | null>(null);
 
   const engineRef = useRef<SstvAudioEngine | null>(null);
   const thumbTimersRef = useRef(new Map<string, number>());
@@ -538,6 +601,19 @@ export function useSstvSession(isMobile: boolean) {
     storeCapture(item);
   }, [storeCapture]);
 
+  const publishAvoxaPicture = useCallback((picture: AvoxaLivePicture | null) => {
+    avoxaPictureRef.current = picture;
+    for (const fn of avoxaPictureListenersRef.current) fn(picture);
+  }, []);
+
+  const handleCompletedAvoxaCapture = useCallback(
+    ({ frame, isTxMonitor, disposition, timestamp }: CompletedAvoxaCaptureEvent) => {
+      if (disposition === 'monitor-only') return;
+      storeCapture(buildAvoxaGalleryItem(frame, timestamp, isTxMonitor));
+    },
+    [storeCapture],
+  );
+
   if (!engineRef.current) {
     engineRef.current = new SstvAudioEngine({
       onLifecycleChange: (state) => setAudioState(state),
@@ -569,6 +645,14 @@ export function useSstvSession(isMobile: boolean) {
         for (const fn of wefaxScanPatchListenersRef.current) fn(patch);
       },
       onWefaxFrameComplete: (ev) => handleCompletedWefaxCapture(ev),
+      onAvoxaStatus: (status) => setAvoxaStatus(status),
+      onAvoxaLock: (status) => {
+        setAvoxaStatus(status);
+        publishAvoxaPicture(null);
+      },
+      onAvoxaPicture: (picture) => publishAvoxaPicture(picture),
+      onAvoxaFrameComplete: (ev) => handleCompletedAvoxaCapture(ev),
+      onAvoxaUnsupported: () => showToast(t.avoxa.toastUnsupported),
       onAudioDropout: (gapMs) =>
         showToast(formatMessage(t.wefax.toastAudioDropout, { ms: Math.round(gapMs) })),
       onError: (msg) => showToast(msg),
@@ -697,6 +781,18 @@ export function useSstvSession(isMobile: boolean) {
     };
   }, []);
 
+  /** New subscribers get the current picture at once, so leaving and returning keeps it on screen. */
+  const subscribeAvoxaPicture = useCallback(
+    (listener: (picture: AvoxaLivePicture | null) => void) => {
+      avoxaPictureListenersRef.current.add(listener);
+      if (avoxaPictureRef.current) listener(avoxaPictureRef.current);
+      return () => {
+        avoxaPictureListenersRef.current.delete(listener);
+      };
+    },
+    [],
+  );
+
   const manualCaptureCurrent = useCallback(
     (fallbackCanvas: HTMLCanvasElement | null) => {
       const engine = engineRef.current;
@@ -759,34 +855,10 @@ export function useSstvSession(isMobile: boolean) {
     ],
   );
 
-  const updateCapturedItemImage = useCallback(
-    (
-      frameId: string,
-      image: ImageBuffer,
-      slantPpm: number,
-      phaseMs: number,
-      verticalShiftRows = 0,
-      splitPhase?: WefaxSplitPhase | null,
-      colorLineShift?: WefaxColorLineShift,
-      horizontalShiftPx?: number,
-    ) => {
+  const replaceCapturedImage = useCallback(
+    (frameId: string, image: ImageBuffer, patch: Partial<CapturedGalleryItem>) => {
       setGallery((prev) =>
-        prev.map((item) =>
-          item.frameId === frameId
-            ? {
-                ...item,
-                image,
-                slantPpm,
-                phaseMs,
-                horizontalShiftPx:
-                  horizontalShiftPx !== undefined ? horizontalShiftPx : item.horizontalShiftPx,
-                verticalShiftRows,
-                splitPhase: splitPhase !== undefined ? splitPhase : item.splitPhase,
-                colorLineShift:
-                  colorLineShift !== undefined ? colorLineShift : item.colorLineShift,
-              }
-            : item,
-        ),
+        prev.map((item) => (item.frameId === frameId ? { ...item, ...patch, image } : item)),
       );
 
       const prevTimer = thumbTimersRef.current.get(frameId);
@@ -804,6 +876,34 @@ export function useSstvSession(isMobile: boolean) {
       thumbTimersRef.current.set(frameId, nextTimer);
     },
     [],
+  );
+
+  const updateCapturedItemImage = useCallback(
+    (
+      frameId: string,
+      image: ImageBuffer,
+      slantPpm: number,
+      phaseMs: number,
+      verticalShiftRows = 0,
+      splitPhase?: WefaxSplitPhase | null,
+      colorLineShift?: WefaxColorLineShift,
+      horizontalShiftPx?: number,
+    ) =>
+      replaceCapturedImage(frameId, image, {
+        slantPpm,
+        phaseMs,
+        verticalShiftRows,
+        ...(horizontalShiftPx !== undefined && { horizontalShiftPx }),
+        ...(splitPhase !== undefined && { splitPhase }),
+        ...(colorLineShift !== undefined && { colorLineShift }),
+      }),
+    [replaceCapturedImage],
+  );
+
+  const updateAvoxaItemImage = useCallback(
+    (frameId: string, image: ImageBuffer, avoxaAdjustments: AvoxaRedrawAdjustments) =>
+      replaceCapturedImage(frameId, image, { avoxaAdjustments }),
+    [replaceCapturedImage],
   );
 
   const openOrRegisterCapture = useCallback(
@@ -885,7 +985,9 @@ export function useSstvSession(isMobile: boolean) {
       window.clearTimeout(pendingThumb);
       thumbTimersRef.current.delete(frameId);
     }
-    if (frameId.startsWith('wefax-')) {
+    if (frameId.startsWith('avoxa-')) {
+      engineRef.current?.evictAvoxaFrame(frameId);
+    } else if (frameId.startsWith('wefax-')) {
       engineRef.current?.evictWefaxFrame(frameId);
     } else if (!frameId.startsWith('import-') && !frameId.startsWith('manual-')) {
       engineRef.current?.evictFrame(frameId);
@@ -940,6 +1042,9 @@ export function useSstvSession(isMobile: boolean) {
     txProgress,
     rxStatus,
     wefaxStatus,
+    avoxaStatus,
+    subscribeAvoxaPicture,
+    publishAvoxaPicture,
     wefaxIoc,
     setWefaxIoc,
     wefaxColor,
@@ -969,6 +1074,7 @@ export function useSstvSession(isMobile: boolean) {
     openOrRegisterCapture,
     manualCaptureCurrent,
     updateCapturedItemImage,
+    updateAvoxaItemImage,
     discardCapturedItem,
     sendToComposerReply,
     replyImageUrl,

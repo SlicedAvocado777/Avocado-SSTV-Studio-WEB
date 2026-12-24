@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import type { SpectrumFrame } from '../../audio';
+import { PROTOCOL_SPECTRUM_RANGE } from '../../audio';
+import type { RadioProtocol, SpectrumFrame } from '../../audio';
 import { formatMessage, useI18n } from '../../i18n';
 import { useTheme } from '../../theme';
 import type { ResolvedTheme } from '../../theme';
 
 interface SpectrumWaterfallProps {
   readonly subscribeSpectrum: (listener: (frame: SpectrumFrame) => void) => () => void;
+  readonly protocol: RadioProtocol;
   readonly active: boolean;
   readonly sampleRate: number;
   readonly compact?: boolean;
@@ -45,8 +47,11 @@ function getSpectrumPalette(theme: ResolvedTheme): SpectrumPalette {
   };
 }
 
-const MIN_HZ = 800;
-const MAX_HZ = 2600;
+interface ReferenceMark {
+  readonly hz: number;
+  readonly label: string;
+  readonly color: string;
+}
 
 /**
  * Dave Green's Cubehelix colormap (2011) precomputed as a 256-entry RGB LUT.
@@ -87,6 +92,7 @@ function energyToRgb(v: number): [number, number, number] {
 
 export function SpectrumWaterfall({
   subscribeSpectrum,
+  protocol,
   active,
   sampleRate,
   compact = false,
@@ -96,6 +102,38 @@ export function SpectrumWaterfall({
   const palette = getSpectrumPalette(resolvedTheme);
   const paletteRef = useRef<SpectrumPalette>(palette);
   paletteRef.current = palette;
+  const { minHz, maxHz } = PROTOCOL_SPECTRUM_RANGE[protocol];
+  // SSTV and WEFAX assign meaning to single tones; AVOXA fills its whole band
+  const marks: readonly ReferenceMark[] =
+    protocol === 'avoxa'
+      ? [500, 1500, 2500].map((hz) => ({ hz, label: `${hz} Hz`, color: palette.refBlack }))
+      : [
+          { hz: 1200, label: t.spectrum.refSync, color: palette.refSync },
+          { hz: 1500, label: t.spectrum.refBlack, color: palette.refBlack },
+          { hz: 1900, label: t.spectrum.refVis, color: palette.refVis },
+          { hz: 2300, label: t.spectrum.refWhite, color: palette.refWhite },
+        ];
+  const drawGuides = (ctx: CanvasRenderingContext2D, w: number, h: number): void => {
+    ctx.save();
+    ctx.font = '10px ui-monospace, monospace';
+    ctx.textBaseline = 'top';
+    for (const mark of marks) {
+      const x = ((mark.hz - minHz) / (maxHz - minHz)) * w;
+      ctx.strokeStyle = mark.color;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = mark.color;
+      ctx.fillText(String(mark.hz), Math.min(w - 30, x + 3), 2);
+    }
+    ctx.restore();
+  };
+  const drawGuidesRef = useRef(drawGuides);
+  drawGuidesRef.current = drawGuides;
 
   const specCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const wfCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -116,10 +154,10 @@ export function SpectrumWaterfall({
       if (ctx) {
         ctx.fillStyle = p.specBg;
         ctx.fillRect(0, 0, spec.width, spec.height);
-        drawReferenceGuides(ctx, spec.width, spec.height, p, true);
+        drawGuidesRef.current(ctx, spec.width, spec.height);
       }
     }
-  }, [resolvedTheme]);
+  }, [resolvedTheme, protocol]);
 
   // Initialize waterfall dark canvas once on mount
   useEffect(() => {
@@ -147,7 +185,7 @@ export function SpectrumWaterfall({
         });
       }
 
-      // 1. Draw Spectrum Line (800 - 2600 Hz)
+      // 1. Draw Spectrum Line
       const spec = specCanvasRef.current;
       if (spec) {
         const ctx = spec.getContext('2d');
@@ -157,7 +195,7 @@ export function SpectrumWaterfall({
           ctx.fillStyle = p.specBg;
           ctx.fillRect(0, 0, w, h);
 
-          drawReferenceGuides(ctx, w, h, p, true);
+          drawGuidesRef.current(ctx, w, h);
 
           const bins = frame.bins;
           const len = bins.length;
@@ -213,13 +251,6 @@ export function SpectrumWaterfall({
   // Normalize VU bar from -60 dB .. 0 dB
   const vuPercent = Math.max(0, Math.min(100, ((vu.rmsDb + 60) / 60) * 100));
 
-  const legendItems = [
-    { hz: 1200, label: t.spectrum.refSync, color: palette.refSync },
-    { hz: 1500, label: t.spectrum.refBlack, color: palette.refBlack },
-    { hz: 1900, label: t.spectrum.refVis, color: palette.refVis },
-    { hz: 2300, label: t.spectrum.refWhite, color: palette.refWhite },
-  ] as const;
-
   return (
     <div className="space-y-2 border border-[var(--border-hairline)] bg-[var(--bg-paper)] p-3">
       {/* Top VU Meter, Sample Rate & Clipping Bar */}
@@ -263,7 +294,7 @@ export function SpectrumWaterfall({
         </div>
       </div>
 
-      {/* Spectrum Line (800 - 2600 Hz) */}
+      {/* Spectrum Line */}
       <canvas
         ref={specCanvasRef}
         width={480}
@@ -271,7 +302,7 @@ export function SpectrumWaterfall({
         className="block w-full border border-[var(--border-hairline)]"
       />
 
-      {/* Scrolling Waterfall with 4 Subtle Reference Overlays */}
+      {/* Scrolling Waterfall with Subtle Reference Overlays */}
       <div className="relative border border-[var(--border-hairline)]">
         <canvas
           ref={wfCanvasRef}
@@ -279,8 +310,8 @@ export function SpectrumWaterfall({
           height={compact ? 64 : 84}
           className="block w-full"
         />
-        {legendItems.map((ref) => {
-          const leftPct = ((ref.hz - MIN_HZ) / (MAX_HZ - MIN_HZ)) * 100;
+        {marks.map((ref) => {
+          const leftPct = ((ref.hz - minHz) / (maxHz - minHz)) * 100;
           return (
             <div
               key={ref.hz}
@@ -292,9 +323,9 @@ export function SpectrumWaterfall({
         })}
       </div>
 
-      {/* Four Annotated Frequency Legend Labels */}
+      {/* Annotated Frequency Legend Labels */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] tracking-wider text-[var(--ink-secondary)] tabular-nums">
-        {legendItems.map((ref) => (
+        {marks.map((ref) => (
           <span key={ref.hz} className="flex items-center gap-1">
             <span
               className="inline-block h-1.5 w-1.5 rounded-[1px]"
@@ -306,39 +337,4 @@ export function SpectrumWaterfall({
       </div>
     </div>
   );
-}
-
-function drawReferenceGuides(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  palette: SpectrumPalette,
-  withLabels: boolean,
-): void {
-  const refs = [
-    { hz: 1200, color: palette.refSync },
-    { hz: 1500, color: palette.refBlack },
-    { hz: 1900, color: palette.refVis },
-    { hz: 2300, color: palette.refWhite },
-  ];
-  ctx.save();
-  ctx.font = '10px ui-monospace, monospace';
-  ctx.textBaseline = 'top';
-  for (const ref of refs) {
-    const x = ((ref.hz - MIN_HZ) / (MAX_HZ - MIN_HZ)) * w;
-    ctx.strokeStyle = ref.color;
-    ctx.globalAlpha = 0.45;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, h);
-    ctx.stroke();
-
-    if (withLabels) {
-      ctx.globalAlpha = 0.85;
-      ctx.fillStyle = ref.color;
-      ctx.fillText(String(ref.hz), Math.min(w - 30, x + 3), 2);
-    }
-  }
-  ctx.restore();
 }
