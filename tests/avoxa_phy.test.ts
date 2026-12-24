@@ -287,4 +287,84 @@ describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () =>
     }
     expect(validPackets).toBe(totalData);
   });
+
+  describe('two-pass receiver robustness (Rate-1/2 packets)', () => {
+    const totalFrames = 60;
+    const isBeacon = (f: number) => (f + 1) % 10 === 0;
+    const hdr = { modeWireIndex: 4, aspectCode: 0, beaconSlot: 63, scaleCode: 200 };
+    const rng = new SeededRng(4242);
+    const re: Float32Array[] = [];
+    const im: Float32Array[] = [];
+    for (let f = 0; f < totalFrames; f++) {
+      const r = new Float32Array(AVOXA_DATA_SYMBOLS);
+      const q = new Float32Array(AVOXA_DATA_SYMBOLS);
+      const bytes = Uint8Array.from({ length: 24 }, () => Math.floor(rng.next() * 256));
+      encodeL1DigitalFrame(bytes, f & 3, true, r, q, 0);
+      if (isBeacon(f)) {
+        r.set(AVOXA_UW_RE, 0);
+        q.set(AVOXA_UW_IM, 0);
+        encodeMicroHeaderSymbols({ ...hdr, beaconSlot: Math.floor(f / 10) }, r, q, AVOXA_UW_SYMBOLS, 2);
+      }
+      re.push(r);
+      im.push(q);
+    }
+    const bb = transmitAvoxaBaseband(hdr, re, im);
+    const tx = basebandToPassbandAudio(bb.re, bb.im, 48000, 0.85);
+    const receive = (audio: Float32Array) => {
+      const rxBb = passbandAudioToBaseband(audio, 48000);
+      return receiveAvoxaBaseband(rxBb.re, rxBb.im, () => ({ totalFrames, isBeaconFrame: isBeacon }));
+    };
+    /** Mean symbol SNR against the transmitted constellation, per frame. */
+    const frameSnrs = (rx: NonNullable<ReturnType<typeof receive>>) =>
+      rx.frames.map((b) => {
+        let e = 0;
+        for (let s = 0; s < AVOXA_DATA_SYMBOLS; s++) {
+          e += (b.dataRe[s] - re[b.frameIndex][s]) ** 2 + (b.dataIm[s] - im[b.frameIndex][s]) ** 2;
+        }
+        return 10 * Math.log10(AVOXA_DATA_SYMBOLS / e);
+      });
+    const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
+
+    it('stays within ~1.5 dB of the matched-filter bound in AWGN and tracks Rayleigh fading', () => {
+      const awgn = receive(simulateImpairedChannel(tx, 48000, { seed: 5, snrDb3kHz: 9 }))!;
+      expect(mean(frameSnrs(awgn))).toBeGreaterThan(6.0);
+
+      const faded: number[] = [];
+      for (const seed of [202, 1037, 1074, 1111]) {
+        const rx = receive(
+          simulateImpairedChannel(tx, 48000, {
+            seed,
+            snrDb3kHz: 9,
+            frequencyOffsetHz: 60,
+            clockDriftPpm: 120,
+            fading: { secondPathGainLinear: 0.42, delayMs: 1.0, dopplerHz: 0.35 },
+            qrn: { ratePerSec: 0.35, durationMs: 12, impulseRmsMultiplier: 4.5 },
+          }),
+        );
+        expect(rx).not.toBeNull();
+        expect(Math.abs(rx!.clockDriftPpm - 120)).toBeLessThan(25);
+        faded.push(mean(frameSnrs(rx!)));
+      }
+      expect(mean(faded)).toBeGreaterThan(3.0);
+    });
+
+    it('is independent of the input level (quiet microphone)', () => {
+      const audio = simulateImpairedChannel(tx, 48000, { seed: 9, snrDb3kHz: 22 });
+      const loud = receive(audio)!;
+      const quiet = receive(audio.map((v) => v * 0.01))!;
+      expect(Math.abs(quiet.estimatedSnrDb - loud.estimatedSnrDb)).toBeLessThan(0.5);
+      expect(Math.abs(mean(frameSnrs(quiet)) - mean(frameSnrs(loud)))).toBeLessThan(0.5);
+    });
+
+    it('re-anchors after a dropped capture buffer', () => {
+      const audio = simulateImpairedChannel(tx, 48000, { seed: 11, snrDb3kHz: 14, clockDriftPpm: -80 });
+      const at = Math.floor(audio.length * 0.45);
+      const gapped = new Float32Array(audio.length - 1024);
+      gapped.set(audio.subarray(0, at));
+      gapped.set(audio.subarray(at + 1024), at);
+      const rx = receive(gapped)!;
+      expect(rx.frames.length).toBeGreaterThanOrEqual(totalFrames - 1);
+      expect(frameSnrs(rx).filter((v) => v > 6).length).toBeGreaterThanOrEqual(totalFrames - 4);
+    });
+  });
 });

@@ -762,7 +762,7 @@ export function decodeAvoxaOffline(
         if (blk) {
           tileRe[s] = blk.dataRe[s];
           tileIm[s] = blk.dataIm[s];
-          symWeights[s] = Math.max(0.1, Math.min(25.0, Math.pow(10, blk.frameSnrDb / 10)));
+          symWeights[s] = Math.max(0.02, Math.min(100.0, blk.symbolSnr[s]));
         } else {
           tileRe[s] = 0;
           tileIm[s] = 0;

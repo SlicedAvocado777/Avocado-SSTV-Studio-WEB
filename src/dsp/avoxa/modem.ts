@@ -5,13 +5,17 @@
  * - Dual Up/Down-Chirp Preamble (`0.64 s` total including Super-Header + initial Double-UW sounder)
  *   providing `-12 dB` SNR acquisition and decoupled `+-180 Hz` SSB frequency offset estimation
  * - 256-symbol (`160 ms`) Unique-Word Single-Carrier Frequency-Domain Equalization blocks with
- *   36-symbol (`22.5 ms`) Zadoff-Chu UW (`4` precursor + `32` causal echo guard symbols),
- *   periodic Double-UW zero-ISI channel sounding every 1.6s, continuous CFO/phase tracking,
- *   and `+-500 ppm` fractional symbol-clock drift tracking (zero slant).
+ *   36-symbol (`22.5 ms`) Zadoff-Chu UW (`4` precursor + `32` causal echo guard symbols) and periodic
+ *   Double-UW zero-ISI channel sounding every 1.6 s
+ * - Two-pass offline receiver: a global block-timing line (`+-600 ppm` clock error, capture gaps
+ *   re-anchored), then channel estimation from every UW of the transmission, either smoothed short-delay
+ *   taps (HF fading, `channelTracker.ts`) or averaged 20 ms sounders (acoustic rooms)
  */
 
 import { designKaiserLowPass } from '../filters';
 import { fftInPlace } from './fft';
+import { shortTapsToResponse, trackShortChannel } from './channelTracker';
+import type { UwObservation } from './channelTracker';
 import {
   decodeMicroHeaderSymbols,
   encodeMicroHeaderSymbols,
@@ -786,7 +790,7 @@ function equalizeSingleBeaconProbe(
     return null;
   }
   const h256 = estimateDoubleUwChannel256(matchedRe, matchedIm, dataStartIdx, 1.0);
-  return equalizeBlock256(matchedRe, matchedIm, dataStartIdx, 1.0, h256.HRe, h256.HIm, h256.noiseToSig);
+  return equalizeBlock256(matchedRe, matchedIm, dataStartIdx, 1.0, h256.HRe, h256.HIm, h256.noiseVar);
 }
 
 // ---- Core 256-Point UW-SC-FDE Channel Estimation & MMSE Equalization ----
@@ -845,7 +849,6 @@ function dft36(inRe: Float32Array, inIm: Float32Array, inverse = false): {
   return { re: outRe, im: outIm };
 }
 
-const UW_UNSHIFTED_DFT36 = dft36(AVOXA_UW_RE, AVOXA_UW_IM, false);
 const UW_SHIFTED_RE = new Float32Array(AVOXA_UW_SYMBOLS);
 const UW_SHIFTED_IM = new Float32Array(AVOXA_UW_SYMBOLS);
 for (let m = 0; m < AVOXA_UW_SYMBOLS; m++) {
@@ -855,191 +858,23 @@ for (let m = 0; m < AVOXA_UW_SYMBOLS; m++) {
 }
 const UW_DFT36 = dft36(UW_SHIFTED_RE, UW_SHIFTED_IM, false);
 
-// ---- Precomputed 6-Tap (`l = -1..+4` symbols = `-0.6ms..+2.5ms`) Fast HF Watterson Fading LS Projector ----
-// Uses clean ISI-free UW interior `s = 7..33` (`27` symbols) to track fast 2-path Rayleigh fading every 160 ms!
-const FAST_TAPS = [-2, -1, 0, 1, 2, 3, 4] as const;
-const FAST_S_START = 7;
-const FAST_S_LEN = 26; // s = 7..32 (so s - (-2) = 34 < 36!)
-
-const FAST_PROJ_RE = new Float64Array(FAST_TAPS.length * FAST_S_LEN);
-const FAST_PROJ_IM = new Float64Array(FAST_TAPS.length * FAST_S_LEN);
-{
-  const K = FAST_TAPS.length; // 6
-  const M = FAST_S_LEN;       // 27
-  // Build U (M x K): U[r, c] = UW[s - tap_c]
-  const uRe = new Float64Array(M * K);
-  const uIm = new Float64Array(M * K);
-  for (let r = 0; r < M; r++) {
-    const s = FAST_S_START + r;
-    for (let c = 0; c < K; c++) {
-      const idx = s - FAST_TAPS[c];
-      uRe[r * K + c] = AVOXA_UW_RE[idx];
-      uIm[r * K + c] = AVOXA_UW_IM[idx];
-    }
-  }
-  // G = U^H * U + lambda * I (K x K Hermitian)
-  const gRe = new Float64Array(K * K);
-  const gIm = new Float64Array(K * K);
-  const lambda = 0.35;
-  for (let i = 0; i < K; i++) {
-    for (let j = 0; j < K; j++) {
-      let sr = i === j ? lambda : 0;
-      let si = 0;
-      for (let r = 0; r < M; r++) {
-        // conj(U[r, i]) * U[r, j]
-        const ar = uRe[r * K + i];
-        const ai = -uIm[r * K + i];
-        const br = uRe[r * K + j];
-        const bi = uIm[r * K + j];
-        sr += ar * br - ai * bi;
-        si += ar * bi + ai * br;
-      }
-      gRe[i * K + j] = sr;
-      gIm[i * K + j] = si;
-    }
-  }
-  // Complex Gauss-Jordan inversion of 6x6 G -> gInv
-  const invRe = new Float64Array(K * K);
-  const invIm = new Float64Array(K * K);
-  for (let i = 0; i < K; i++) invRe[i * K + i] = 1;
-
-  for (let col = 0; col < K; col++) {
-    const pRe = gRe[col * K + col];
-    const pIm = gIm[col * K + col];
-    const pDen = pRe * pRe + pIm * pIm;
-    for (let j = 0; j < K; j++) {
-      const ar = gRe[col * K + j];
-      const ai = gIm[col * K + j];
-      gRe[col * K + j] = (ar * pRe + ai * pIm) / pDen;
-      gIm[col * K + j] = (ai * pRe - ar * pIm) / pDen;
-      const br = invRe[col * K + j];
-      const bi = invIm[col * K + j];
-      invRe[col * K + j] = (br * pRe + bi * pIm) / pDen;
-      invIm[col * K + j] = (bi * pRe - br * pIm) / pDen;
-    }
-    for (let row = 0; row < K; row++) {
-      if (row === col) continue;
-      const fRe = gRe[row * K + col];
-      const fIm = gIm[row * K + col];
-      for (let j = 0; j < K; j++) {
-        const gr = gRe[col * K + j];
-        const gi = gIm[col * K + j];
-        gRe[row * K + j] -= fRe * gr - fIm * gi;
-        gIm[row * K + j] -= fRe * gi + fIm * gr;
-        const ir = invRe[col * K + j];
-        const ii = invIm[col * K + j];
-        invRe[row * K + j] -= fRe * ir - fIm * ii;
-        invIm[row * K + j] -= fRe * ii + fIm * ir;
-      }
-    }
-  }
-  // FAST_PROJ = gInv * U^H (K x M)
-  for (let i = 0; i < K; i++) {
-    for (let r = 0; r < M; r++) {
-      let sr = 0;
-      let si = 0;
-      for (let j = 0; j < K; j++) {
-        const ar = invRe[i * K + j];
-        const ai = invIm[i * K + j];
-        const br = uRe[r * K + j];
-        const bi = -uIm[r * K + j];
-        sr += ar * br - ai * bi;
-        si += ar * bi + ai * br;
-      }
-      FAST_PROJ_RE[i * M + r] = sr;
-      FAST_PROJ_IM[i * M + r] = si;
-    }
-  }
-}
-
-function estimateFastShortChannel256(
-  matchedRe: Float32Array,
-  matchedIm: Float32Array,
-  uwPrevStartSample: number,
-  uwCurrStartSample: number,
-  clockScale: number,
-  fallbackNoiseToSig: number,
-): {
-  readonly HRe: Float32Array;
-  readonly HIm: Float32Array;
-  readonly noiseToSig: number;
-} {
-  const symStep = OVERSAMPLE * clockScale;
-  const p0Re = new Float64Array(FAST_S_LEN);
-  const p0Im = new Float64Array(FAST_S_LEN);
-  const p1Re = new Float64Array(FAST_S_LEN);
-  const p1Im = new Float64Array(FAST_S_LEN);
-  let crossRe = 0;
-  let crossIm = 0;
-  let e0 = 0;
-  let e1 = 0;
-  for (let r = 0; r < FAST_S_LEN; r++) {
-    const s = FAST_S_START + r;
-    const [a0, b0] = sampleComplexCubic(matchedRe, matchedIm, uwPrevStartSample + s * symStep);
-    const [a1, b1] = sampleComplexCubic(matchedRe, matchedIm, uwCurrStartSample + s * symStep);
-    p0Re[r] = a0;
-    p0Im[r] = b0;
-    p1Re[r] = a1;
-    p1Im[r] = b1;
-    // <p1, p0> = p1 * conj(p0) aligns UW_{f-1} carrier phase to UW_f before combining!
-    crossRe += a1 * a0 + b1 * b0;
-    crossIm += b1 * a0 - a1 * b0;
-    e0 += a0 * a0 + b0 * b0;
-    e1 += a1 * a1 + b1 * b1;
-  }
-  const crossMag = Math.hypot(crossRe, crossIm);
-  const uRe = crossMag > 1e-6 ? crossRe / crossMag : 1.0;
-  const uIm = crossMag > 1e-6 ? crossIm / crossMag : 0.0;
-  const totE = Math.max(1e-6, e0 + e1);
-  const w0 = e0 / totE;
-  const w1 = e1 / totE;
-
-  const yAvgRe = new Float64Array(FAST_S_LEN);
-  const yAvgIm = new Float64Array(FAST_S_LEN);
-  for (let r = 0; r < FAST_S_LEN; r++) {
-    const a0Rot = p0Re[r] * uRe - p0Im[r] * uIm;
-    const b0Rot = p0Re[r] * uIm + p0Im[r] * uRe;
-    yAvgRe[r] = w0 * a0Rot + w1 * p1Re[r];
-    yAvgIm[r] = w0 * b0Rot + w1 * p1Im[r];
-  }
-
-  const K = FAST_TAPS.length;
-  const hRe = new Float64Array(K);
-  const hIm = new Float64Array(K);
-  let sigPwr = 0;
-  for (let i = 0; i < K; i++) {
-    let sr = 0;
-    let si = 0;
-    for (let r = 0; r < FAST_S_LEN; r++) {
-      const pr = FAST_PROJ_RE[i * FAST_S_LEN + r];
-      const pi = FAST_PROJ_IM[i * FAST_S_LEN + r];
-      sr += pr * yAvgRe[r] - pi * yAvgIm[r];
-      si += pr * yAvgIm[r] + pi * yAvgRe[r];
-    }
-    hRe[i] = sr;
-    hIm[i] = si;
-    sigPwr += sr * sr + si * si;
-  }
-
-  const HRe = new Float32Array(AVOXA_BLOCK_SYMBOLS);
-  const HIm = new Float32Array(AVOXA_BLOCK_SYMBOLS);
-  for (let i = 0; i < K; i++) {
-    const tap = FAST_TAPS[i];
-    const bin = tap >= 0 ? tap : AVOXA_BLOCK_SYMBOLS + tap;
-    HRe[bin] = hRe[i];
-    HIm[bin] = hIm[i];
-  }
-  fftInPlace(HRe, HIm, false);
-
-  const noiseToSig = Math.max(1e-4, Math.min(4.0, fallbackNoiseToSig / Math.max(0.12, sigPwr)));
-  return { HRe, HIm, noiseToSig };
-}
-
 /**
  * Exact Zero-ISI 36-tap (`[-4..+31]` symbols = `2.5 ms precursor + 20.0 ms causal echo`)
  * channel impulse response estimator using a back-to-back `[UW_{k-1}(36), UW_sounder(36)]` pair,
  * embedded into a `256-point` frequency-domain transfer function `H[0..255]`.
  */
+const QUIET_TAPS = 12;
+/** `E[mean of the 12 smallest of 36 unit exponentials]` (= 0.203): tap powers of pure noise are exponential. */
+const QUIET_TAP_BIAS = (() => {
+  let expected = 0;
+  let sum = 0;
+  for (let i = 0; i < QUIET_TAPS; i++) {
+    expected += 1 / (AVOXA_UW_SYMBOLS - i);
+    sum += expected;
+  }
+  return sum / QUIET_TAPS;
+})();
+
 function estimateDoubleUwChannel256(
   matchedRe: Float32Array,
   matchedIm: Float32Array,
@@ -1048,9 +883,11 @@ function estimateDoubleUwChannel256(
 ): {
   readonly hTapsRe: Float32Array; // length 36: taps [0..31] causal, [32..35] precursors [-4..-1]
   readonly hTapsIm: Float32Array;
+  readonly rawTapsRe: Float32Array; // same taps before noise shrinkage
+  readonly rawTapsIm: Float32Array;
   readonly HRe: Float32Array;
   readonly HIm: Float32Array;
-  readonly noiseToSig: number;
+  readonly noiseVar: number;
   readonly snrDb: number;
 } {
   const symStep = OVERSAMPLE * clockScale;
@@ -1087,11 +924,11 @@ function estimateDoubleUwChannel256(
     totalSigPwr += tapPwr[i];
   }
   const sortedPwr = Array.from(tapPwr).sort((a, b) => a - b);
-  // Median of quietest 12 taps estimates per-tap noise variance sigma_h^2 = sigma_n^2 / 36
+  // Mean of the quietest 12 taps, corrected for the order-statistic bias of picking the smallest 12 of 36
   let quietSum = 0;
-  for (let i = 0; i < 12; i++) quietSum += sortedPwr[i];
-  const perTapNoise = quietSum / 12;
-  const estNoiseVar = Math.max(1e-5, perTapNoise * AVOXA_UW_SYMBOLS);
+  for (let i = 0; i < QUIET_TAPS; i++) quietSum += sortedPwr[i];
+  const perTapNoise = quietSum / QUIET_TAPS / QUIET_TAP_BIAS;
+  const estNoiseVar = perTapNoise * AVOXA_UW_SYMBOLS;
 
   const cleanTapsRe = new Float32Array(AVOXA_UW_SYMBOLS);
   const cleanTapsIm = new Float32Array(AVOXA_UW_SYMBOLS);
@@ -1102,17 +939,17 @@ function estimateDoubleUwChannel256(
       cleanTapsRe[i] = h36.re[i];
       cleanTapsIm[i] = h36.im[i];
       cleanSigPwr += tapPwr[i];
-    } else if (tapPwr[i] > perTapNoise * 2.4) {
-      const shrink = (tapPwr[i] - perTapNoise * 2.0) / tapPwr[i];
+    } else if (tapPwr[i] > perTapNoise) {
+      const shrink = (tapPwr[i] - perTapNoise) / tapPwr[i];
       cleanTapsRe[i] = h36.re[i] * shrink;
       cleanTapsIm[i] = h36.im[i] * shrink;
       cleanSigPwr += tapPwr[i] * shrink * shrink;
     }
   }
-  if (cleanSigPwr < 1e-8) {
+  if (cleanSigPwr < 1e-12) {
     cleanTapsRe[0] = h36.re[0];
     cleanTapsIm[0] = h36.im[0];
-    cleanSigPwr = Math.max(1e-6, tapPwr[0]);
+    cleanSigPwr = Math.max(1e-12, tapPwr[0]);
   }
 
   // Embed 36-tap CIR into 256-point circular FFT: causal [0..31] -> [0..31], precursors [32..35] -> [252..255]
@@ -1128,11 +965,12 @@ function estimateDoubleUwChannel256(
   }
   fftInPlace(HRe, HIm, false);
 
-  const sigVar = Math.max(1e-6, cleanSigPwr - perTapNoise * 4);
-  const noiseToSig = Math.max(1e-4, Math.min(4.0, estNoiseVar / sigVar));
-  const snrDb = 10 * Math.log10(1 / noiseToSig);
+  // `noiseVar` is absolute (same units as |H|^2) so equalization is independent of the input level
+  const sigVar = Math.max(1e-12, cleanSigPwr - perTapNoise * 4);
+  const noiseVar = Math.max(1e-4 * sigVar, Math.min(4.0 * sigVar, estNoiseVar));
+  const snrDb = 10 * Math.log10(sigVar / noiseVar);
 
-  return { hTapsRe: cleanTapsRe, hTapsIm: cleanTapsIm, HRe, HIm, noiseToSig, snrDb };
+  return { hTapsRe: cleanTapsRe, hTapsIm: cleanTapsIm, rawTapsRe: h36.re, rawTapsIm: h36.im, HRe, HIm, noiseVar, snrDb };
 }
 
 /**
@@ -1147,7 +985,7 @@ function equalizeBlock256(
   clockScale: number,
   HRe: Float32Array,
   HIm: Float32Array,
-  noiseToSig: number,
+  noiseVar: number,
 ): {
   readonly dataRe: Float32Array;
   readonly dataIm: Float32Array;
@@ -1167,13 +1005,13 @@ function equalizeBlock256(
 
   fftInPlace(yRe, yIm, false);
 
-  // MMSE 1-tap FDE: W[k] = conj(H[k]) / (|H[k]|^2 + noiseToSig), normalized by mean effective gain
+  // MMSE 1-tap FDE: W[k] = conj(H[k]) / (|H[k]|^2 + N0), normalized by mean effective gain
   let gainAcc = 0;
   for (let k = 0; k < AVOXA_BLOCK_SYMBOLS; k++) {
     const hr = HRe[k];
     const hi = HIm[k];
     const magSq = hr * hr + hi * hi;
-    const denom = magSq + noiseToSig;
+    const denom = magSq + noiseVar;
     const wr = hr / denom;
     const wi = -hi / denom;
     gainAcc += magSq / denom;
@@ -1220,6 +1058,8 @@ export interface DemodulatedFrameBlock {
   readonly frameIndex: number;
   readonly dataRe: Float32Array; // length 220
   readonly dataIm: Float32Array; // length 220
+  /** Linear post-equalizer SNR of every data symbol (reliability weight for soft decoding). */
+  readonly symbolSnr: Float32Array;
   readonly frameSnrDb: number;
 }
 
@@ -1230,6 +1070,521 @@ export interface AvoxaModemRxResult {
   readonly frequencyOffsetHz: number;
   readonly clockDriftPpm: number;
   readonly lateJoin: boolean;
+}
+
+// ---- Two-Pass Stream Demodulation ----
+
+interface StreamMeta {
+  readonly totalFrames: number;
+  readonly isBeaconFrame: (frameIndex: number) => boolean;
+}
+
+/** Share of channel power beyond 3 ms that marks an acoustic room channel rather than HF multipath. */
+const LONG_ECHO_POWER_RATIO = 0.1;
+const FIRST_LONG_TAP = 6;
+
+function correlateUw(re: Float32Array, im: Float32Array): readonly [number, number] {
+  let cr = 0;
+  let ci = 0;
+  for (let s = 0; s < AVOXA_UW_SYMBOLS; s++) {
+    cr += re[s] * AVOXA_UW_RE[s] + im[s] * AVOXA_UW_IM[s];
+    ci += im[s] * AVOXA_UW_RE[s] - re[s] * AVOXA_UW_IM[s];
+  }
+  return [cr / AVOXA_UW_SYMBOLS, ci / AVOXA_UW_SYMBOLS];
+}
+
+/** Largest TX/RX sound-card clock mismatch searched (`+-600 ppm`). */
+const MAX_CLOCK_PPM = 600;
+/** Half width of the delay-profile window examined around the block-timing line, in baseband samples. */
+const PROFILE_HALF = 24;
+/** Largest dropped / repeated audio stretch that is re-anchored (`160` samples = 33 ms). */
+const MAX_JUMP = 160;
+/** Peak moves below this (`2.5 ms`) are multipath, not a capture gap. */
+const MIN_JUMP = 12;
+const JUMP_WINDOW = 10;
+
+interface BlockTiming {
+  /** First data sample of every block fully contained in the buffer. */
+  readonly starts: Float64Array;
+  /** RX samples per nominal sample. */
+  readonly clockScale: number;
+  /** First block of every gap-free stretch (`[0]` unless the capture dropped or repeated audio). */
+  readonly segmentStarts: readonly number[];
+}
+
+/**
+ * Pass 1: finds the block-timing line of the whole transmission.
+ *
+ * Sound-card clocks are constant over a transmission, so UW arrival times lie on a straight line. The UW
+ * correlation power of all blocks is summed along candidate lines (clock error x offset) and the sharpest
+ * wins. Unlike a tracking loop this cannot be pulled around by fading paths or noise. Dropped or repeated
+ * audio buffers show up as a persistent jump of the profile peak and re-anchor the line.
+ */
+function estimateBlockTiming(
+  matchedRe: Float32Array,
+  matchedIm: Float32Array,
+  anchorStartSample: number,
+  startFrameIdx: number,
+  totalFrames: number,
+): BlockTiming | null {
+  const n = matchedRe.length;
+  const nominal = AVOXA_BLOCK_SYMBOLS * OVERSAMPLE;
+  const uwSpan = AVOXA_UW_SYMBOLS * OVERSAMPLE;
+  const anchor = Math.round(anchorStartSample);
+  let count = 0;
+  while (
+    startFrameIdx + count < totalFrames &&
+    anchor + count * nominal + (AVOXA_BLOCK_SYMBOLS + 2) * OVERSAMPLE < n
+  ) {
+    count++;
+  }
+  if (count === 0) return null;
+
+  // UW correlation power around each block boundary k = 0..count (boundary k precedes block k)
+  const slope = (MAX_CLOCK_PPM * 1e-6) * nominal;
+  const profiles: Float32Array[] = [];
+  const reach = (k: number): number => Math.ceil(k * slope) + PROFILE_HALF + MAX_JUMP;
+  for (let k = 0; k <= count; k++) {
+    const half = reach(k);
+    const prof = new Float32Array(2 * half + 1);
+    const center = anchor + k * nominal - uwSpan;
+    for (let d = -half; d <= half; d++) {
+      const base = center + d;
+      if (base < 0 || base + uwSpan >= n) continue;
+      let cr = 0;
+      let ci = 0;
+      for (let s = 0; s < AVOXA_UW_SYMBOLS; s++) {
+        const i = base + s * OVERSAMPLE;
+        cr += matchedRe[i] * AVOXA_UW_RE[s] + matchedIm[i] * AVOXA_UW_IM[s];
+        ci += matchedIm[i] * AVOXA_UW_RE[s] - matchedRe[i] * AVOXA_UW_IM[s];
+      }
+      prof[d + half] = cr * cr + ci * ci;
+    }
+    profiles.push(prof);
+  }
+  const at = (k: number, d: number): number => {
+    const prof = profiles[k];
+    const x = d + ((prof.length - 1) >> 1);
+    const i = Math.floor(x);
+    if (i < 0 || i + 1 >= prof.length) return 0;
+    const f = x - i;
+    return prof[i] * (1 - f) + prof[i + 1] * f;
+  };
+
+  const lineProfile = (perBlock: number, from: number, to: number, offset: number, half: number): Float64Array => {
+    const acc = new Float64Array(2 * half + 1);
+    for (let k = from; k <= to; k++) {
+      const c = offset + k * perBlock;
+      for (let d = -half; d <= half; d++) acc[d + half] += at(k, c + d);
+    }
+    return acc;
+  };
+  const peakOf = (acc: Float64Array): number => {
+    let best = 0;
+    for (let i = 1; i < acc.length; i++) if (acc[i] > acc[best]) best = i;
+    return best;
+  };
+
+  // Line search in steps of one sample of accumulated drift at the last block, then parabolic refinement
+  let bestSlope = 0;
+  let bestVal = -1;
+  const fine = 1.0 / Math.max(4, count);
+  for (let i = Math.ceil(-slope / fine); i <= slope / fine; i++) {
+    const acc = lineProfile(i * fine, 0, count, 0, PROFILE_HALF);
+    const v = acc[peakOf(acc)];
+    if (v > bestVal) {
+      bestVal = v;
+      bestSlope = i * fine;
+    }
+  }
+  const valueAt = (s: number): number => {
+    const acc = lineProfile(s, 0, count, 0, PROFILE_HALF);
+    return acc[peakOf(acc)];
+  };
+  const wide = 2 * fine;
+  const vm = valueAt(bestSlope - wide);
+  const vp = valueAt(bestSlope + wide);
+  const den = vm - 2 * bestVal + vp;
+  if (den < 0) bestSlope += Math.max(-wide, Math.min(wide, (0.5 * wide * (vm - vp)) / den));
+
+  const profile = lineProfile(bestSlope, 0, count, 0, PROFILE_HALF);
+  const offset = parabolicPeak(Float32Array.from(profile), peakOf(profile)) - PROFILE_HALF;
+
+  // Capture gaps: the profile of the next blocks peaks far away from the line and barely on it
+  const shift = new Float64Array(count + 1);
+  const segmentStarts = [0];
+  let jump = 0;
+  for (let k = 1; k <= count; k++) {
+    const last = Math.min(count, k + JUMP_WINDOW - 1);
+    if (last - k + 1 >= 4) {
+      const local = lineProfile(bestSlope, k, last, offset + jump, MAX_JUMP);
+      let near = 0;
+      for (let d = -MIN_JUMP; d <= MIN_JUMP; d++) near = Math.max(near, local[d + MAX_JUMP]);
+      const pk = peakOf(local);
+      const move = pk - MAX_JUMP;
+      if (Math.abs(move) > MIN_JUMP && local[pk] > 2.5 * near) {
+        jump += parabolicPeak(Float32Array.from(local), pk) - MAX_JUMP;
+        // Boundary k is already displaced, so block k-1 straddles the gap and block k starts a new stretch
+        if (k < count) segmentStarts.push(k);
+      }
+    }
+    shift[k] = jump;
+  }
+
+  const starts = new Float64Array(count);
+  let usable = 0;
+  for (let k = 0; k < count; k++) {
+    starts[k] = anchor + k * (nominal + bestSlope) + offset + shift[k];
+    if (starts[k] + (AVOXA_BLOCK_SYMBOLS + 2) * OVERSAMPLE < n && starts[k] - uwSpan >= 2) usable = k + 1;
+  }
+  return {
+    starts: starts.subarray(0, usable),
+    clockScale: 1 + bestSlope / nominal,
+    segmentStarts: segmentStarts.filter((k) => k < usable),
+  };
+}
+
+/**
+ * Decides between the acoustic-room receiver (echoes beyond ~3.5 ms) and the short-delay HF tracker from
+ * the delay profile averaged over every Double-UW sounder, counting only statistically significant taps.
+ */
+function hasLongEchoes(sounders: readonly SounderEstimate[]): boolean {
+  if (sounders.length === 0) return false;
+  const L = AVOXA_UW_SYMBOLS;
+  const pdp = new Float64Array(L);
+  for (const s of sounders) for (let i = 0; i < L; i++) pdp[i] += (s.re[i] ** 2 + s.im[i] ** 2) / sounders.length;
+  const quiet = Array.from(pdp).sort((a, b) => a - b).slice(0, QUIET_TAPS);
+  const spread = 1 / Math.sqrt(sounders.length);
+  const floor = quiet.reduce((a, b) => a + b, 0) / QUIET_TAPS / Math.max(QUIET_TAP_BIAS, 1 - 1.1 * spread);
+  let long = 0;
+  let total = 0;
+  for (let i = 0; i < L; i++) {
+    const p = Math.max(0, pdp[i] - floor);
+    total += p;
+    if (i >= FIRST_LONG_TAP && i <= 31 && pdp[i] > floor * (1 + 3 * spread)) long += p;
+  }
+  return long > LONG_ECHO_POWER_RATIO * total;
+}
+
+interface SounderEstimate {
+  /** Block index the sounder belongs to (`-1` = Super-Header). */
+  readonly k: number;
+  readonly re: Float32Array;
+  readonly im: Float32Array;
+  readonly noiseVar: number;
+}
+
+function collectSounders(
+  matchedRe: Float32Array,
+  matchedIm: Float32Array,
+  timing: BlockTiming,
+  startFrameIdx: number,
+  meta: StreamMeta,
+): SounderEstimate[] {
+  const { starts, clockScale } = timing;
+  const out: SounderEstimate[] = [];
+  const add = (k: number, pos: number): void => {
+    if (pos - PRECURSOR_SYMS * OVERSAMPLE < 0 || pos + AVOXA_UW_SYMBOLS * OVERSAMPLE >= matchedRe.length) return;
+    const e = estimateDoubleUwChannel256(matchedRe, matchedIm, pos, clockScale);
+    out.push({ k, re: e.rawTapsRe, im: e.rawTapsIm, noiseVar: e.noiseVar });
+  };
+  if (startFrameIdx === 0) add(-1, starts[0] - AVOXA_BLOCK_SYMBOLS * OVERSAMPLE * clockScale);
+  for (let k = 0; k < starts.length; k++) if (meta.isBeaconFrame(startFrameIdx + k)) add(k, starts[k]);
+  return out;
+}
+
+interface EqualizedStream {
+  readonly blocks: DemodulatedFrameBlock[];
+  readonly rotationPerBlock: number;
+}
+
+/**
+ * Pass 2 for HF / cable channels: the smoothed channel at the UWs on both sides of a block is linearly
+ * interpolated, and the block is equalized in `SEGMENTS` time slices so fading inside it is followed.
+ */
+function equalizeShortChannelStream(
+  matchedRe: Float32Array,
+  matchedIm: Float32Array,
+  starts: Float64Array,
+  clockScale: number,
+  startFrameIdx: number,
+  meta: StreamMeta,
+): EqualizedStream {
+  const SEGMENTS = 5;
+  const symStep = OVERSAMPLE * clockScale;
+  const numBlocks = starts.length;
+  const sampleUw = (start: number, cyclic: boolean): UwObservation => {
+    const re = new Float64Array(AVOXA_UW_SYMBOLS);
+    const im = new Float64Array(AVOXA_UW_SYMBOLS);
+    for (let s = 0; s < AVOXA_UW_SYMBOLS; s++) {
+      const [a, b] = sampleComplexCubic(matchedRe, matchedIm, start + s * symStep);
+      re[s] = a;
+      im[s] = b;
+    }
+    return { re, im, cyclic };
+  };
+  // Boundary k = UW just before block k; boundary numBlocks = UW ending the last block
+  const uws: UwObservation[][] = [];
+  for (let k = 0; k <= numBlocks; k++) {
+    const list = [
+      k < numBlocks
+        ? sampleUw(starts[k] - AVOXA_UW_SYMBOLS * symStep, false)
+        : sampleUw(starts[k - 1] + AVOXA_DATA_SYMBOLS * symStep, false),
+    ];
+    if (k < numBlocks && meta.isBeaconFrame(startFrameIdx + k)) list.push(sampleUw(starts[k], true));
+    uws.push(list);
+  }
+  const track = trackShortChannel(uws, AVOXA_UW_RE, AVOXA_UW_IM);
+  const responses = track.tapsRe.map((re, k) => shortTapsToResponse(re, track.tapsIm[k]));
+
+  const N = AVOXA_BLOCK_SYMBOLS;
+  const blocks: DemodulatedFrameBlock[] = [];
+  const yRe = new Float32Array(N);
+  const yIm = new Float32Array(N);
+  const xRe = new Float32Array(N);
+  const xIm = new Float32Array(N);
+  const wRe = new Float32Array(N);
+  const wIm = new Float32Array(N);
+
+  for (let k = 0; k < numBlocks; k++) {
+    const inPow = new Float32Array(N);
+    for (let m = 0; m < N; m++) {
+      const [a, b] = sampleComplexCubic(matchedRe, matchedIm, starts[k] + (m - PRECURSOR_SYMS) * symStep);
+      yRe[m] = a;
+      yIm[m] = b;
+      inPow[m] = a * a + b * b;
+    }
+    fftInPlace(yRe, yIm, false);
+
+    const h0 = responses[k];
+    const h1 = responses[k + 1];
+    const errVar = 0.5 * (track.errVar[k] + track.errVar[k + 1]);
+    const n0 = 0.5 * (track.noiseVar[k] + track.noiseVar[k + 1]) + errVar;
+    const dataRe = new Float32Array(AVOXA_DATA_SYMBOLS);
+    const dataIm = new Float32Array(AVOXA_DATA_SYMBOLS);
+    const symbolSnr = new Float32Array(AVOXA_DATA_SYMBOLS);
+
+    // Static crashes hit a few ms of the block: find them from received power in excess of signal + noise
+    let p0 = 0;
+    let p1 = 0;
+    for (let q = 0; q < N; q++) {
+      p0 += (h0.re[q] ** 2 + h0.im[q] ** 2) / N;
+      p1 += (h1.re[q] ** 2 + h1.im[q] ** 2) / N;
+    }
+
+    for (let seg = 0; seg < SEGMENTS; seg++) {
+      const from = Math.round((seg * AVOXA_DATA_SYMBOLS) / SEGMENTS);
+      const to = Math.round(((seg + 1) * AVOXA_DATA_SYMBOLS) / SEGMENTS);
+      const alpha = (0.5 * (from + to) + 18) / N;
+      let g0r = 0, g0i = 0, g1r = 0, g1i = 0, wPow = 0, whPow = 0;
+      for (let q = 0; q < N; q++) {
+        const hr = (1 - alpha) * h0.re[q] + alpha * h1.re[q];
+        const hi = (1 - alpha) * h0.im[q] + alpha * h1.im[q];
+        const magSq = hr * hr + hi * hi;
+        const den = magSq + n0;
+        const wr = hr / den;
+        const wi = -hi / den;
+        wRe[q] = wr;
+        wIm[q] = wi;
+        wPow += (wr * wr + wi * wi) / N;
+        whPow += (magSq / den) ** 2 / N;
+        g0r += (wr * h0.re[q] - wi * h0.im[q]) / N;
+        g0i += (wr * h0.im[q] + wi * h0.re[q]) / N;
+        g1r += (wr * h1.re[q] - wi * h1.im[q]) / N;
+        g1i += (wr * h1.im[q] + wi * h1.re[q]) / N;
+        xRe[q] = yRe[q] * wr - yIm[q] * wi;
+        xIm[q] = yRe[q] * wi + yIm[q] * wr;
+      }
+      fftInPlace(xRe, xIm, true);
+      const gmr = (1 - alpha) * g0r + alpha * g1r;
+      const gmi = (1 - alpha) * g0i + alpha * g1i;
+      const isi = Math.max(0, whPow - gmr * gmr - gmi * gmi);
+      for (let m = from; m < to; m++) {
+        const a = (m + 18) / N;
+        const gr = (1 - a) * g0r + a * g1r;
+        const gi = (1 - a) * g0i + a * g1i;
+        const gSq = Math.max(1e-9, gr * gr + gi * gi);
+        const zr = xRe[m + PRECURSOR_SYMS];
+        const zi = xIm[m + PRECURSOR_SYMS];
+        dataRe[m] = (zr * gr + zi * gi) / gSq;
+        dataIm[m] = (zi * gr - zr * gi) / gSq;
+        // Local burst noise in excess of expected signal + noise power (+-5 symbols)
+        let loc = 0;
+        for (let j = m - 5; j <= m + 5; j++) loc += inPow[Math.max(0, Math.min(N - 1, j + PRECURSOR_SYMS))] / 11;
+        const expected = (1 - a) * p0 + a * p1 + n0;
+        const burst = loc > 2.6 * expected ? loc - expected : 0;
+        symbolSnr[m] = gSq / Math.max(1e-9, isi + (n0 + burst) * wPow);
+      }
+    }
+    blocks.push(makeBlock(startFrameIdx + k, dataRe, dataIm, symbolSnr));
+  }
+  return { blocks, rotationPerBlock: track.rotationPerBlock };
+}
+
+function makeBlock(
+  frameIndex: number,
+  dataRe: Float32Array,
+  dataIm: Float32Array,
+  symbolSnr: Float32Array,
+): DemodulatedFrameBlock {
+  let noise = 0;
+  for (let m = 0; m < symbolSnr.length; m++) noise += 1 / Math.max(1e-4, symbolSnr[m]);
+  const frameSnrDb = Math.max(-10, Math.min(42, -10 * Math.log10(noise / symbolSnr.length)));
+  return { frameIndex, dataRe, dataIm, symbolSnr, frameSnrDb };
+}
+
+/**
+ * Pass 2 for acoustic rooms (echoes up to 20 ms, longer than one UW can resolve next to data): the 36-tap
+ * response comes from Double-UW sounders, averaged over neighbouring beacons, and the UWs around each
+ * block track the common gain / phase in between.
+ */
+function equalizeLongEchoStream(
+  matchedRe: Float32Array,
+  matchedIm: Float32Array,
+  starts: Float64Array,
+  clockScale: number,
+  startFrameIdx: number,
+  /** Index of `starts[0]` in the numbering used by `sounders[].k`. */
+  firstBlock: number,
+  sounders: readonly SounderEstimate[],
+): EqualizedStream {
+  const numBlocks = starts.length;
+  const blockStep = AVOXA_BLOCK_SYMBOLS * OVERSAMPLE * clockScale;
+
+  const blocks: DemodulatedFrameBlock[] = [];
+  let rotRe = 0;
+  let rotIm = 0;
+  const cache = new Map<number, ChannelResponse>();
+  const channelNear = (k: number): ChannelResponse => {
+    let ref = 0;
+    for (let i = 1; i < sounders.length; i++) if (Math.abs(sounders[i].k - k) < Math.abs(sounders[ref].k - k)) ref = i;
+    let hit = cache.get(ref);
+    if (!hit) {
+      hit = averageSounders(sounders, ref);
+      cache.set(ref, hit);
+    }
+    return hit;
+  };
+
+  const errHistory: Array<{ readonly out: { dataRe: Float32Array; dataIm: Float32Array }; readonly mse: number; readonly gain: Float32Array }> = [];
+  for (let k = 0; k < numBlocks; k++) {
+    const ch = channelNear(firstBlock + k);
+    const eq = equalizeBlock256(matchedRe, matchedIm, starts[k], clockScale, ch.HRe, ch.HIm, ch.noiseVar);
+    const [cEndRe, cEndIm] = correlateUw(eq.uwRe, eq.uwIm);
+    let cStartRe = cEndRe;
+    let cStartIm = cEndIm;
+    if ((k > 0 || firstBlock === 0) && starts[k] - blockStep - AVOXA_UW_SYMBOLS * OVERSAMPLE >= 2) {
+      const prev = equalizeBlock256(matchedRe, matchedIm, starts[k] - blockStep, clockScale, ch.HRe, ch.HIm, ch.noiseVar);
+      [cStartRe, cStartIm] = correlateUw(prev.uwRe, prev.uwIm);
+      rotRe += cEndRe * cStartRe + cEndIm * cStartIm;
+      rotIm += cEndIm * cStartRe - cEndRe * cStartIm;
+    }
+    // Error of the UW around its own mean gain (1 complex degree of freedom removed)
+    let err = 0;
+    for (let s = 0; s < AVOXA_UW_SYMBOLS; s++) {
+      const er = eq.uwRe[s] - (cEndRe * AVOXA_UW_RE[s] - cEndIm * AVOXA_UW_IM[s]);
+      const ei = eq.uwIm[s] - (cEndRe * AVOXA_UW_IM[s] + cEndIm * AVOXA_UW_RE[s]);
+      err += (er * er + ei * ei) / (AVOXA_UW_SYMBOLS - 1);
+    }
+    const magStart = Math.hypot(cStartRe, cStartIm);
+    const magEnd = Math.hypot(cEndRe, cEndIm);
+    const phStart = Math.atan2(cStartIm, cStartRe);
+    let dPh = Math.atan2(cEndIm, cEndRe) - phStart;
+    while (dPh > Math.PI) dPh -= TWO_PI;
+    while (dPh < -Math.PI) dPh += TWO_PI;
+
+    const dataRe = new Float32Array(AVOXA_DATA_SYMBOLS);
+    const dataIm = new Float32Array(AVOXA_DATA_SYMBOLS);
+    const gain = new Float32Array(AVOXA_DATA_SYMBOLS);
+    for (let m = 0; m < AVOXA_DATA_SYMBOLS; m++) {
+      const alpha = (m + 18) / AVOXA_BLOCK_SYMBOLS;
+      const mag = Math.max(0.05, (1 - alpha) * magStart + alpha * magEnd);
+      const ph = phStart + alpha * dPh;
+      const c = Math.cos(ph) / mag;
+      const s = Math.sin(ph) / mag;
+      dataRe[m] = eq.dataRe[m] * c + eq.dataIm[m] * s;
+      dataIm[m] = eq.dataIm[m] * c - eq.dataRe[m] * s;
+      gain[m] = mag;
+    }
+    errHistory.push({ out: { dataRe, dataIm }, mse: err, gain });
+  }
+  // 36 symbols give a noisy error estimate: pool it over neighbouring blocks (median, robust to crashes)
+  for (let k = 0; k < numBlocks; k++) {
+    const win: number[] = [];
+    for (let j = Math.max(0, k - 3); j <= Math.min(numBlocks - 1, k + 3); j++) win.push(errHistory[j].mse);
+    win.sort((a, b) => a - b);
+    const pooled = win[win.length >> 1];
+    const own = errHistory[k].mse;
+    const mse = Math.max(1e-5, own > 2.5 * pooled ? own : pooled);
+    const { out, gain } = errHistory[k];
+    const symbolSnr = new Float32Array(AVOXA_DATA_SYMBOLS);
+    for (let m = 0; m < AVOXA_DATA_SYMBOLS; m++) symbolSnr[m] = (gain[m] * gain[m]) / mse;
+    blocks.push(makeBlock(startFrameIdx + k, out.dataRe, out.dataIm, symbolSnr));
+  }
+  return { blocks, rotationPerBlock: Math.atan2(rotIm, rotRe) };
+}
+
+interface ChannelResponse {
+  readonly HRe: Float32Array;
+  readonly HIm: Float32Array;
+  readonly noiseVar: number;
+}
+
+/** Phase-aligned average of the sounders around `ref`, weighted by how similar they are to it, then Wiener-shrunk per tap. */
+function averageSounders(
+  list: readonly SounderEstimate[],
+  ref: number,
+): ChannelResponse {
+  const L = AVOXA_UW_SYMBOLS;
+  const r0 = list[ref];
+  const sumRe = new Float64Array(L);
+  const sumIm = new Float64Array(L);
+  let wSum = 0;
+  let wSqNoise = 0;
+  let noiseVar = 0;
+  let e0 = 0;
+  for (let i = 0; i < L; i++) e0 += r0.re[i] ** 2 + r0.im[i] ** 2;
+  for (let j = Math.max(0, ref - 3); j <= Math.min(list.length - 1, ref + 3); j++) {
+    const s = list[j];
+    let cr = 0, ci = 0, e = 0;
+    for (let i = 0; i < L; i++) {
+      cr += r0.re[i] * s.re[i] + r0.im[i] * s.im[i];
+      ci += r0.im[i] * s.re[i] - r0.re[i] * s.im[i];
+      e += s.re[i] ** 2 + s.im[i] ** 2;
+    }
+    const mag = Math.max(1e-12, Math.hypot(cr, ci));
+    const coherence = (mag * mag) / Math.max(1e-18, e * e0);
+    // A moved microphone decorrelates the room response: such sounders must not blur the estimate
+    const w = j === ref ? 1 : Math.max(0, Math.min(1, (coherence - 0.7) / 0.2));
+    if (w <= 0) continue;
+    const g = mag / Math.max(1e-12, e); // gain-align (receiver AGC)
+    const ur = (cr / mag) * g;
+    const ui = (ci / mag) * g;
+    for (let i = 0; i < L; i++) {
+      sumRe[i] += w * (s.re[i] * ur - s.im[i] * ui);
+      sumIm[i] += w * (s.re[i] * ui + s.im[i] * ur);
+    }
+    wSum += w;
+    wSqNoise += w * w * s.noiseVar * g * g;
+    noiseVar += w * s.noiseVar * g * g;
+  }
+  noiseVar /= wSum;
+  const tapNoise = wSqNoise / (wSum * wSum) / L;
+  const HRe = new Float32Array(AVOXA_BLOCK_SYMBOLS);
+  const HIm = new Float32Array(AVOXA_BLOCK_SYMBOLS);
+  let residual = 0;
+  for (let i = 0; i < L; i++) {
+    const re = sumRe[i] / wSum;
+    const im = sumIm[i] / wSum;
+    const p = re * re + im * im;
+    const keep = Math.max(0, p - tapNoise) / Math.max(1e-18, p);
+    residual += tapNoise * keep;
+    const bin = i < 32 ? i : AVOXA_BLOCK_SYMBOLS - L + i;
+    HRe[bin] = re * keep;
+    HIm[bin] = im * keep;
+  }
+  fftInPlace(HRe, HIm, false);
+  return { HRe, HIm, noiseVar: noiseVar + residual };
 }
 
 /**
@@ -1353,7 +1708,7 @@ export function receiveAvoxaBaseband(
         1.0,
         ch.HRe,
         ch.HIm,
-        ch.noiseToSig,
+        ch.noiseVar,
       );
       const candHdr = decodeMicroHeaderSymbols(
         eqSuper.dataRe,
@@ -1418,14 +1773,12 @@ export function receiveAvoxaBaseband(
 
   // Fallback to Blind Mid-Transmission Late-Join Beacon Search if preamble missed or corrupted
   let anchorStartSample = 0;
-  let initSounderPos = 0;
   if (!header) {
     const lj = detectLateJoinBeacon(bbRe, bbIm);
     if (!lj) return null;
     header = lj.header;
     cfoHz = lj.cfoHz;
     const beaconFrameIdx = lj.header.beaconSlot * 10 + 9;
-    initSounderPos = lj.beaconFrameStartSample;
     startFrameIdx = beaconFrameIdx;
     anchorStartSample = lj.beaconFrameStartSample;
     // Rewind by exact 256-symbol (768-sample) blocks to recover ALL complete frames present before the locked beacon!
@@ -1438,7 +1791,6 @@ export function receiveAvoxaBaseband(
     lateJoin = true;
   } else {
     anchorStartSample = frame0DataStart;
-    initSounderPos = anchorStartSample - AVOXA_BLOCK_SYMBOLS * OVERSAMPLE;
   }
 
   const modeMeta = totalFramesForModeLookup(header);
@@ -1456,246 +1808,37 @@ export function receiveAvoxaBaseband(
   }
   const matchedAll = convolveComplexSymmetric(derotAllRe, derotAllIm, RRC_TAPS);
 
-  // Initialize channel estimate from Super-Header Double-UW (or locked Late-Join Beacon Double-UW)
-  let currentCh = estimateDoubleUwChannel256(matchedAll.re, matchedAll.im, initSounderPos, 1.0);
+  // 4. First pass: block-timing line (clock drift + offset) of the whole transmission
+  const timing = estimateBlockTiming(
+    matchedAll.re,
+    matchedAll.im,
+    anchorStartSample,
+    startFrameIdx,
+    modeMeta.totalFrames,
+  );
+  if (!timing || timing.starts.length === 0) return null;
+  const { starts, clockScale, segmentStarts } = timing;
 
-  // Check whether channel has significant long (>4ms, taps 5..31) acoustic room echoes vs short-delay HF fading
-  const computeLongEchoRatio = (ch: typeof currentCh): number => {
-    let longPwr = 0;
-    let totPwr = 1e-9;
-    for (let i = 0; i < AVOXA_UW_SYMBOLS; i++) {
-      const p = ch.hTapsRe[i] * ch.hTapsRe[i] + ch.hTapsIm[i] * ch.hTapsIm[i];
-      totPwr += p;
-      if (i >= 5 && i <= 31) longPwr += p;
-    }
-    return longPwr / totPwr;
-  };
-  let hasLongRoomEcho = computeLongEchoRatio(currentCh) > 0.05;
-
-  let isDynamicFading = false;
-
-  // 4. Frame-by-frame tracking loop (stateless Dual-UW [UW_{f-1}, UW_f] MMSE fading interpolator + clock DLL)
-  let clockScale = 1.0; // RX samples per nominal sample: 1 / (1 + txClockDrift)
-  let curFramePos = anchorStartSample;
-  let residualCfoSumHz = 0;
-  let residualCfoWeight = 0;
-
+  // 5. Second pass: channel estimation from every UW of the transmission, then equalization
+  const sounders = collectSounders(matchedAll.re, matchedAll.im, timing, startFrameIdx, modeMeta);
+  const longEcho = hasLongEchoes(sounders);
   const frames: DemodulatedFrameBlock[] = [];
+  let rotationSum = 0;
+  segmentStarts.forEach((from, i) => {
+    const part = starts.subarray(from, segmentStarts[i + 1] ?? starts.length);
+    const firstFrame = startFrameIdx + from;
+    const eq = longEcho
+      ? equalizeLongEchoStream(matchedAll.re, matchedAll.im, part, clockScale, firstFrame, from, sounders)
+      : equalizeShortChannelStream(matchedAll.re, matchedAll.im, part, clockScale, firstFrame, modeMeta);
+    frames.push(...eq.blocks);
+    rotationSum += eq.rotationPerBlock * part.length;
+  });
+
   let snrAcc = 0;
-
-  for (let f = startFrameIdx; f < modeMeta.totalFrames; f++) {
-    const nominalStart = curFramePos;
-    const blockStepSamples = AVOXA_BLOCK_SYMBOLS * OVERSAMPLE * clockScale;
-
-    if (
-      nominalStart - AVOXA_UW_SYMBOLS * OVERSAMPLE < 2 ||
-      nominalStart + (AVOXA_BLOCK_SYMBOLS + 2) * OVERSAMPLE >= n
-    ) {
-      break;
-    }
-
-    // Refresh full 36-tap multipath CIR whenever we hit a Beacon frame (`[UW_{f-1}, UW_sounder]`)!
-    if (modeMeta.isBeaconFrame(f)) {
-      currentCh = estimateDoubleUwChannel256(matchedAll.re, matchedAll.im, nominalStart, clockScale);
-      hasLongRoomEcho = computeLongEchoRatio(currentCh) > 0.05;
-    }
-
-    // In short-delay HF / Watterson fading channels (no >4ms room echo), re-estimate the instantaneous
-    // 6-tap frequency-selective channel EVERY 160 ms from `[UW_{f-1}, UW_f]`!
-    const uwPrevStart = nominalStart - AVOXA_UW_SYMBOLS * OVERSAMPLE * clockScale;
-    const uwCurrStart = nominalStart + AVOXA_DATA_SYMBOLS * OVERSAMPLE * clockScale;
-    let activeHRe = currentCh.HRe;
-    let activeHIm = currentCh.HIm;
-    let activeNoiseToSig = currentCh.noiseToSig;
-
-    if (!hasLongRoomEcho && isDynamicFading && !modeMeta.isBeaconFrame(f)) {
-      const fastCh = estimateFastShortChannel256(
-        matchedAll.re,
-        matchedAll.im,
-        uwPrevStart,
-        uwCurrStart,
-        clockScale,
-        currentCh.noiseToSig,
-      );
-      activeHRe = fastCh.HRe;
-      activeHIm = fastCh.HIm;
-      activeNoiseToSig = fastCh.noiseToSig;
-    }
-
-    // Equalize current 256-symbol block under `activeH`
-    const eq = equalizeBlock256(
-      matchedAll.re,
-      matchedAll.im,
-      nominalStart,
-      clockScale,
-      activeHRe,
-      activeHIm,
-      activeNoiseToSig,
-    );
-
-    // Measure complex pilot response `C_end = mean(eq.uw * conj(AVOXA_UW))` at end of Frame f
-    let cEndRe = 0;
-    let cEndIm = 0;
-    for (let s = 0; s < AVOXA_UW_SYMBOLS; s++) {
-      cEndRe += eq.uwRe[s] * AVOXA_UW_RE[s] + eq.uwIm[s] * AVOXA_UW_IM[s];
-      cEndIm += eq.uwIm[s] * AVOXA_UW_RE[s] - eq.uwRe[s] * AVOXA_UW_IM[s];
-    }
-    cEndRe /= AVOXA_UW_SYMBOLS;
-    cEndIm /= AVOXA_UW_SYMBOLS;
-
-    // Also measure `C_start` at `UW_{f-1}` under the EXACT SAME `activeH` (if preceding block fits in buffer)
-    // -> 100% stateless across Rayleigh deep fades (can NEVER cycle-slip 180 deg)!
-    let cStartRe = cEndRe;
-    let cStartIm = cEndIm;
-    if (nominalStart - blockStepSamples - AVOXA_UW_SYMBOLS * OVERSAMPLE >= 2) {
-      const eqPrev = equalizeBlock256(
-        matchedAll.re,
-        matchedAll.im,
-        nominalStart - blockStepSamples,
-        clockScale,
-        activeHRe,
-        activeHIm,
-        activeNoiseToSig,
-      );
-      let sr = 0;
-      let si = 0;
-      for (let s = 0; s < AVOXA_UW_SYMBOLS; s++) {
-        sr += eqPrev.uwRe[s] * AVOXA_UW_RE[s] + eqPrev.uwIm[s] * AVOXA_UW_IM[s];
-        si += eqPrev.uwIm[s] * AVOXA_UW_RE[s] - eqPrev.uwRe[s] * AVOXA_UW_IM[s];
-      }
-      cStartRe = sr / AVOXA_UW_SYMBOLS;
-      cStartIm = si / AVOXA_UW_SYMBOLS;
-
-      // Track residual CFO diagnostics from C_end * conj(C_start)
-      const dRe = cEndRe * cStartRe + cEndIm * cStartIm;
-      const dIm = cEndIm * cStartRe - cEndRe * cStartIm;
-      const w = Math.hypot(dRe, dIm);
-      residualCfoSumHz += (Math.atan2(dIm, dRe) / (TWO_PI * 0.16)) * w;
-      residualCfoWeight += w;
-
-      // Detect active Rayleigh multipath fading when complex UW gain shifts >22% across a 160 ms frame!
-      if (Math.hypot(cEndRe - cStartRe, cEndIm - cStartIm) > 0.24 || Math.abs(1 - Math.hypot(cEndRe, cEndIm)) > 0.28) {
-        isDynamicFading = true;
-      }
-    }
-
-    // Estimate instantaneous UW error variance & post-equalizer SNR
-    const endMagSq = cEndRe * cEndRe + cEndIm * cEndIm;
-    const endInvDen = 1 / Math.max(0.04, endMagSq);
-    let errSq = 0;
-    const eqUwCleanRe = new Float32Array(AVOXA_UW_SYMBOLS);
-    const eqUwCleanIm = new Float32Array(AVOXA_UW_SYMBOLS);
-    for (let s = 0; s < AVOXA_UW_SYMBOLS; s++) {
-      // Multiply eq.uw by conj(cEnd) / |cEnd|^2
-      const ur = (eq.uwRe[s] * cEndRe + eq.uwIm[s] * cEndIm) * endInvDen;
-      const ui = (eq.uwIm[s] * cEndRe - eq.uwRe[s] * cEndIm) * endInvDen;
-      eqUwCleanRe[s] = ur;
-      eqUwCleanIm[s] = ui;
-      const dr = ur - AVOXA_UW_RE[s];
-      const di = ui - AVOXA_UW_IM[s];
-      errSq += dr * dr + di * di;
-    }
-    const uwMse = Math.max(1e-4, errSq / AVOXA_UW_SYMBOLS);
-    const frameSnrDb = Math.max(-6, Math.min(42, 10 * Math.log10(1 / uwMse)));
-
-    // Post-equalizer frequency-domain phase-slope timing discriminator (immune to multipath echo bias)
-    const uwDft = dft36(eqUwCleanRe, eqUwCleanIm, false);
-    const rBinRe = new Float32Array(AVOXA_UW_SYMBOLS);
-    const rBinIm = new Float32Array(AVOXA_UW_SYMBOLS);
-    for (let q = 0; q < AVOXA_UW_SYMBOLS; q++) {
-      const ar = uwDft.re[q];
-      const ai = uwDft.im[q];
-      const br = UW_UNSHIFTED_DFT36.re[q];
-      const bi = UW_UNSHIFTED_DFT36.im[q];
-      rBinRe[q] = ar * br + ai * bi;
-      rBinIm[q] = ai * br - ar * bi;
-    }
-    let slopeRe = 0;
-    let slopeIm = 0;
-    for (let q = 0; q < AVOXA_UW_SYMBOLS; q++) {
-      if (q > 10 && q < 25) continue;
-      const qNext = (q + 1) % AVOXA_UW_SYMBOLS;
-      if (qNext > 11 && qNext < 25) continue;
-      slopeRe += rBinRe[qNext] * rBinRe[q] + rBinIm[qNext] * rBinIm[q];
-      slopeIm += rBinIm[qNext] * rBinRe[q] - rBinRe[qNext] * rBinIm[q];
-    }
-    const timingShiftSyms = (-AVOXA_UW_SYMBOLS / TWO_PI) * Math.atan2(slopeIm, slopeRe);
-    const clampedShiftSamples = Math.max(-1.5, Math.min(1.5, timingShiftSyms * OVERSAMPLE));
-
-    let activeEq = eq;
-    if (Math.abs(timingShiftSyms) > 0.08) {
-      activeEq = equalizeBlock256(
-        matchedAll.re,
-        matchedAll.im,
-        nominalStart + clampedShiftSamples,
-        clockScale,
-        activeHRe,
-        activeHIm,
-        activeNoiseToSig,
-      );
-      let ar = 0;
-      let ai = 0;
-      for (let s = 0; s < AVOXA_UW_SYMBOLS; s++) {
-        ar += activeEq.uwRe[s] * AVOXA_UW_RE[s] + activeEq.uwIm[s] * AVOXA_UW_IM[s];
-        ai += activeEq.uwIm[s] * AVOXA_UW_RE[s] - activeEq.uwRe[s] * AVOXA_UW_IM[s];
-      }
-      cEndRe = ar / AVOXA_UW_SYMBOLS;
-      cEndIm = ai / AVOXA_UW_SYMBOLS;
-    }
-
-    // Polar magnitude + unwrapped shortest-arc phase interpolation from C_start (UW_{f-1}) to C_end (UW_f)
-    // with MMSE regularization so deep Rayleigh nulls never amplify noise or suffer chord droop!
-    const magStart = Math.hypot(cStartRe, cStartIm);
-    const magEnd = Math.hypot(cEndRe, cEndIm);
-    const phStart = Math.atan2(cStartIm, cStartRe);
-    const phEnd = Math.atan2(cEndIm, cEndRe);
-    let dPh = phEnd - phStart;
-    while (dPh > Math.PI) dPh -= TWO_PI;
-    while (dPh < -Math.PI) dPh += TWO_PI;
-
-    const reg = Math.min(0.18, uwMse * 0.25);
-    const outDataRe = new Float32Array(AVOXA_DATA_SYMBOLS);
-    const outDataIm = new Float32Array(AVOXA_DATA_SYMBOLS);
-    for (let m = 0; m < AVOXA_DATA_SYMBOLS; m++) {
-      const alpha = (m + 18) / AVOXA_BLOCK_SYMBOLS;
-      const mag = (1 - alpha) * magStart + alpha * magEnd;
-      const ph = phStart + alpha * dPh;
-      const denom = Math.max(0.05, mag * mag + reg);
-      const scale = mag / denom;
-      const wr = Math.cos(-ph) * scale;
-      const wi = Math.sin(-ph) * scale;
-      const dr = activeEq.dataRe[m];
-      const di = activeEq.dataIm[m];
-      outDataRe[m] = dr * wr - di * wi;
-      outDataIm[m] = dr * wi + di * wr;
-    }
-
-    // Advance frame sample pointer with low-jitter 2nd-order clock-drift DLL (gated when UW is in deep fade)
-    const fadeConfidence = Math.min(1.0, Math.hypot(cEndRe, cEndIm) / 0.5);
-    const effShift = clampedShiftSamples * fadeConfidence;
-    clockScale = Math.max(
-      0.9985,
-      Math.min(1.0015, clockScale + (0.065 * effShift) / (AVOXA_BLOCK_SYMBOLS * OVERSAMPLE)),
-    );
-    curFramePos =
-      nominalStart +
-      0.35 * effShift +
-      AVOXA_BLOCK_SYMBOLS * OVERSAMPLE * clockScale;
-
-    frames.push({
-      frameIndex: f,
-      dataRe: outDataRe,
-      dataIm: outDataIm,
-      frameSnrDb,
-    });
-    snrAcc += frameSnrDb;
-  }
-
-  const avgSnrDb = frames.length > 0 ? snrAcc / frames.length : currentCh.snrDb;
-  const finalCfoHz =
-    cfoHz + (residualCfoWeight > 1e-3 ? residualCfoSumHz / residualCfoWeight : 0);
+  for (const fr of frames) snrAcc += fr.frameSnrDb;
+  const avgSnrDb = snrAcc / frames.length;
+  const finalCfoHz = cfoHz + rotationSum / starts.length / (TWO_PI * 0.16);
   const estClockDriftPpm = Math.round((1 / clockScale - 1) * 1e6);
-
   return {
     header,
     frames,
