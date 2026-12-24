@@ -42,7 +42,7 @@ import {
 } from './modem';
 import {
   decodeL1TilePacket,
-  encodeL1TilePacket,
+  encodeL1Layer,
   getMacroTreeGrid,
 } from './tileCoder';
 import type {
@@ -374,11 +374,7 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
   for (let i = 0; i < rawL0.length; i++) l0Sq += rawL0[i] * rawL0[i];
   const rawL0Rms = Math.max(4.0, Math.sqrt(l0Sq / Math.max(1, rawL0.length)));
 
-  // 4. Encode all L1 spatial tiles and compute exact TX-side L1 quantized reconstruction
-  const reconL = new Float32Array(waveL.length);
-  const reconA = mode.color && waveA ? new Float32Array(waveA.length) : null;
-  const reconB = mode.color && waveB ? new Float32Array(waveB.length) : null;
-
+  // 4. Encode the L1 layer (content-adaptive packets) with its exact decoder-side reconstruction
   const isDx = mode.profile === 'dx';
   const l1PacketBytes = isDx ? AVOXA_L1_BYTES_DX : AVOXA_L1_BYTES_STD;
   const sliceSpec = {
@@ -386,34 +382,24 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
     height,
     color: mode.color,
     levels: mode.waveletLevels,
-    totalL1Tiles: mode.l1Frames,
   };
 
-  const l1Packets: Uint8Array[] = new Array(mode.l1Frames);
-  for (let t = 0; t < mode.l1Frames; t++) {
-    l1Packets[t] = encodeL1TilePacket(
-      sliceSpec,
-      t,
-      l1PacketBytes,
-      waveL,
-      waveA,
-      waveB,
-      reconL,
-      reconA,
-      reconB,
-    );
-  }
+  const wavePlanes = waveA && waveB ? [waveL, waveA, waveB] : [waveL];
+  const { packets: l1Packets, recon: recPlanes } = encodeL1Layer(
+    sliceSpec,
+    mode.l1Frames,
+    l1PacketBytes,
+    wavePlanes,
+  );
 
   // 5. Compute exact L2 residual vector `E = W - W_L1_recon` across prioritized AC subbands
   const rawL2 = new Float32Array(l2Capacity);
-  const origPlanes = [waveL, waveA ?? waveL, waveB ?? waveL];
-  const recPlanes = [reconL, reconA ?? reconL, reconB ?? reconL];
   let l2Sq = 0;
   for (let i = 0; i < l2Capacity; i++) {
     const fIdx = maps.l2FlatIdx[i];
     if (fIdx >= 0) {
       const pId = maps.l2PlaneId[i];
-      const err = origPlanes[pId][fIdx] - recPlanes[pId][fIdx];
+      const err = wavePlanes[pId][fIdx] - recPlanes[pId][fIdx];
       rawL2[i] = err;
       l2Sq += err * err;
     }
@@ -678,10 +664,10 @@ export function decodeAvoxaOffline(
     height,
     color: mode.color,
     levels: mode.waveletLevels,
-    totalL1Tiles: mode.l1Frames,
   };
   const { totalMacroTrees } = getMacroTreeGrid(sliceSpec);
   const validMacroTrees = new Uint8Array(totalMacroTrees);
+  const l1Planes = l1WaveletA && l1WaveletB ? [l1WaveletL, l1WaveletA, l1WaveletB] : [l1WaveletL];
 
   const l2Residual = new Float32Array(l2Capacity);
   const l2ReceivedMask = new Uint8Array(l2Capacity);
@@ -771,16 +757,7 @@ export function decodeAvoxaOffline(
       }
       const dec = decodeL1DigitalFrame(tileRe, tileIm, isDx, 0, symWeights);
       if (dec && (dec.tileTag & 0x3) === (tileIdx & 0x3)) {
-        decodeL1TilePacket(
-          sliceSpec,
-          tileIdx,
-          dec.payload,
-          l1WaveletL,
-          l1WaveletA,
-          l1WaveletB,
-          validMacroTrees,
-        );
-        validL1Tiles++;
+        if (decodeL1TilePacket(sliceSpec, dec.payload, l1Planes, validMacroTrees)) validL1Tiles++;
       }
     }
   }
