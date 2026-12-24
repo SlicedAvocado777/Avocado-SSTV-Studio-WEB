@@ -24,6 +24,7 @@ import {
   decodeAvoxaOffline,
   decodeSstvOffline,
   demapSoftAnalogSymbols,
+  estimateBasePlane,
   encodeAvoxa,
   encodeSstv,
   forwardWavelet2D,
@@ -481,11 +482,11 @@ function rxDiagnose(modeId: AvoxaModeId, txAudio: Float32Array, rxAudio: Float32
     const role = sched[b.frameIndex]?.role ?? '?';
     let trueAnalog = NaN;
     if (role === 'l0' || role === 'l2') {
-      const dr = demapSoftAnalogSymbols(b.dataRe, b.dataIm, 0, AVOXA_DATA_SYMBOLS);
-      const dref = demapSoftAnalogSymbols(r.dataRe, r.dataIm, 0, AVOXA_DATA_SYMBOLS);
+      const dr = demapSoftAnalogSymbols(b.dataRe, b.dataIm, 0, AVOXA_DATA_SYMBOLS, b.symbolSnr).values;
+      const dref = demapSoftAnalogSymbols(r.dataRe, r.dataIm, 0, AVOXA_DATA_SYMBOLS, r.symbolSnr).values;
       let ea = 0;
       for (let i = 0; i < AVOXA_SOFT_DIMS_PER_FRAME; i++) ea += (dr[i] - dref[i]) ** 2;
-      // Hadamard-scrambled chunk has unit variance per real dim -> analog SNR = 1 / noiseVarPerDim
+      // Hadamard-scrambled chunk has unit variance per real dim -> MMSE output SNR = 1 / errorPerDim
       trueAnalog = 10 * Math.log10(AVOXA_SOFT_DIMS_PER_FRAME / Math.max(1e-9, ea));
     }
     void p;
@@ -504,54 +505,24 @@ function rxDiagnose(modeId: AvoxaModeId, txAudio: Float32Array, rxAudio: Float32
   };
 }
 
-/** Measured L0 coefficient error vs TX truth, per plane, vs the noise std assumed by the RX denoiser. */
+/** Measured error of the estimated L0 `LL` thumbnails vs TX truth, in image plane units (0..255 scale). */
 function l0ErrorReport(st: AvoxaWaveletRetainedState, ref: ImageBuffer): string {
   const { width: w, height: h, levels } = st;
   const pl = imageToOklabPlanes(ref, st.color);
-  forwardWavelet2D(pl.planeL, w, h, levels);
-  if (pl.planeA && pl.planeB) {
-    forwardWavelet2D(pl.planeA, w >> 1, h >> 1, levels);
-    forwardWavelet2D(pl.planeB, w >> 1, h >> 1, levels);
-  }
-  const tw = w >> levels, th = h >> levels, cw = w >> (levels + 1), ch = h >> (levels + 1);
-  const lumaN = tw * th, chromaN = cw * ch;
-  const stat = (off: number, n: number, rowW: number, plane: Float32Array, stride: number) => {
+  const planes = pl.planeA && pl.planeB ? [pl.planeL, pl.planeA, pl.planeB] : [pl.planeL];
+  const parts = planes.map((plane, p) => {
+    const stride = p === 0 ? w : w >> 1;
+    forwardWavelet2D(plane, stride, p === 0 ? h : h >> 1, levels);
+    const { width: tw, height: th } = st.base.spec.planes[p];
+    const est = estimateBasePlane(st.base, p);
     const errs: number[] = [];
-    let wsum = 0, seen = 0;
-    for (let i = 0; i < n; i++) {
-      const wt = st.l0Weights[off + i];
-      if (wt <= 0) continue;
-      const x = i % rowW, y = Math.floor(i / rowW);
-      errs.push(Math.abs(st.l0Coeffs[off + i] / wt - plane[y * stride + x]));
-      wsum += wt; seen++;
-    }
+    for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) errs.push(Math.abs(est[y * tw + x] - plane[y * stride + x]) / st.base.spec.llGain);
     errs.sort((a, b) => a - b);
-    const rms = Math.sqrt(errs.reduce((a, e) => a + e * e, 0) / Math.max(1, errs.length));
-    return { rms, p50: errs[Math.floor(errs.length * 0.5)] ?? 0, p99: errs[Math.floor(errs.length * 0.99)] ?? 0, avgW: wsum / Math.max(1, seen), miss: n - seen };
-  };
-  const L = stat(0, lumaN, tw, pl.planeL, w);
-  const assumedL = st.l0Scale / Math.sqrt(Math.max(0.25, L.avgW));
-  let s = `L0 luma  err rms=${L.rms.toFixed(1)} p50=${L.p50.toFixed(1)} p99=${L.p99.toFixed(1)} | denoiser assumes sigma=${assumedL.toFixed(1)} (l0Scale=${st.l0Scale.toFixed(0)}, avgW=${L.avgW.toFixed(1)}, missing=${L.miss})`;
-  if (pl.planeA && pl.planeB) {
-    const A = stat(lumaN, chromaN, cw, pl.planeA, w >> 1);
-    const B = stat(lumaN + chromaN, chromaN, cw, pl.planeB, w >> 1);
-    const assumedC = st.l0Scale / 2.2 / Math.sqrt(Math.max(0.25, A.avgW));
-    s += `\n      L0 chroma a rms=${A.rms.toFixed(1)} p99=${A.p99.toFixed(1)} | b rms=${B.rms.toFixed(1)} p99=${B.p99.toFixed(1)} | denoiser assumes sigma=${assumedC.toFixed(1)}`;
-    // How much of the transmitted L0 power (which sets l0Scale) is just the per-plane DC (mean)?
-    const gather = (plane: Float32Array, rw: number, rh: number, stride: number, gain: number) => {
-      const v: number[] = [];
-      for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) v.push(plane[y * stride + x] * gain);
-      return v;
-    };
-    const parts = [gather(pl.planeL, tw, th, w, 1), gather(pl.planeA, cw, ch, w >> 1, 2.2), gather(pl.planeB, cw, ch, w >> 1, 2.2)];
-    let tot = 0, ac = 0, n = 0;
-    for (const p of parts) {
-      const mean = p.reduce((a, b) => a + b, 0) / p.length;
-      for (const x of p) { tot += x * x; ac += (x - mean) ** 2; n++; }
-    }
-    s += `\n      L0 TX power: rms(all)=${Math.sqrt(tot / n).toFixed(0)} rms(after removing 3 plane means)=${Math.sqrt(ac / n).toFixed(0)} -> DC removal would cut every L0 noise sigma by ${(20 * Math.log10(Math.sqrt(tot / ac))).toFixed(1)} dB`;
-  }
-  return s;
+    const rms = Math.sqrt(errs.reduce((a, e) => a + e * e, 0) / errs.length);
+    return `${'Lab'[p]} rms=${rms.toFixed(2)} p99=${errs[Math.floor(errs.length * 0.99)].toFixed(1)}`;
+  });
+  const missing = st.base.precision.reduce((n, v, i) => n + (v === 0 && st.base.variance[i] > 0 ? 1 : 0), 0);
+  return `L0 error: ${parts.join(' | ')} | coefficients never received: ${missing}/${st.base.precision.length}`;
 }
 
 // ============================================================================
@@ -738,7 +709,7 @@ function fig3(): void {
 
 /** Counterfactuals applied to the retained wavelet state only (no TX change, no src change). */
 function fig4(): void {
-  console.log('\n=== FIG 4: retained-state counterfactuals (candidate RX-side fixes) ===');
+  console.log('\n=== FIG 4: layers and redraw adjustments ===');
   const rows: GridRow[] = [];
   const cases: Array<[AvoxaModeId, ScenKey, ImageBuffer]> = [
     ['avoxa_m24', 'A', q640], ['avoxa_m24', 'B', q640], ['avoxa_xs6', 'A', q320],
@@ -747,44 +718,12 @@ function fig4(): void {
     const r = run(sys, sc, ref, 'qsl', true);
     if (!r.avoxa || !r.diag) continue;
     const st = r.avoxa.retainedState;
-    const mode = getAvoxaModeById(sys);
-    const sched = getAvoxaFrameSchedule(mode);
-    const est = r.diag.estByFrame;
-    const effSnr = r.diag.estEffDb;
-
-    // V2: L0 confidence gating — coefficients only seen in faded frames (total MRC weight < 2.5 ~ 4 dB) treated as missing -> Laplace inpaint
-    const gateL0 = (s: AvoxaWaveletRetainedState, thr: number): AvoxaWaveletRetainedState => {
-      const c = s.l0Coeffs.slice();
-      const w = s.l0Weights.slice();
-      let n = 0;
-      for (let i = 0; i < w.length; i++) if (w[i] > 0 && w[i] < thr) { w[i] = 0; c[i] = 0; n++; }
-      console.log(`      [${sys} ${sc}] L0 gating thr=${thr}: ${n}/${w.length} coefficients re-inpainted`);
-      return { ...s, l0Coeffs: c, l0Weights: w };
-    };
-    // V3: per-frame L2 LLSE — scale each L2 frame by w_f / w_global, where w = snr/(snr+1) with snr from that frame
-    const perFrameL2 = (s: AvoxaWaveletRetainedState, snrForGlobal: number): AvoxaWaveletRetainedState => {
-      const res = s.l2Residual.slice();
-      const g = Math.pow(10, snrForGlobal / 10);
-      const wGlobal = g / (g + 1);
-      for (const e of sched) {
-        if (e.role !== 'l2') continue;
-        const snr = est.get(e.frameIndex);
-        if (snr === undefined) continue;
-        const lin = Math.pow(10, (snr - 3) / 10); // -3 dB: analog-domain penalty measured in fig1 log
-        const k = lin / (lin + 1) / wGlobal;
-        for (let i = 0; i < AVOXA_SOFT_DIMS_PER_FRAME; i++) {
-          const idx = e.targetIndex * AVOXA_SOFT_DIMS_PER_FRAME + i;
-          if (idx < res.length) res[idx] *= snr < 4 ? 0 : k;
-        }
-      }
-      return { ...s, l2Residual: res };
-    };
     const variants: Array<[string, ImageBuffer]> = [
-      ['CURRENT', r.avoxa.image],
+      ['DEFAULT', r.avoxa.image],
+      ['L0 ONLY', reconstructAvoxaImage(variantL0Only(st))],
       ['L2 OFF (GAIN 0)', reconstructAvoxaImage(st, { residualGain: 0 })],
-      [`EFF SNR ${effSnr.toFixed(1)}DB (NOT MEAN ${st.estimatedSnrDb.toFixed(1)})`, reconstructAvoxaImage({ ...st, estimatedSnrDb: effSnr })],
-      ['L0 GATE W<2.5 -> INPAINT', reconstructAvoxaImage(gateL0(st, 2.5))],
-      ['COMBINED: EFF+GATE+L2 PER-FRAME', reconstructAvoxaImage(perFrameL2(gateL0({ ...st, estimatedSnrDb: effSnr }, 2.5), effSnr))],
+      ['DENOISE 0.5', reconstructAvoxaImage(st, { denoiseStrength: 0.5 })],
+      ['DENOISE 1.0', reconstructAvoxaImage(st, { denoiseStrength: 1 })],
     ];
     const box = callsignBox(ref.width, ref.height);
     const cells: Cell[] = variants.map(([name, im]) => {
@@ -794,8 +733,8 @@ function fig4(): void {
     });
     rows.push({ label: `${NAMES[sys]}  ${SCEN[sc].label}`, cells });
   }
-  renderGrid(path.join(OUT_DIR, 'fig4_whatif.png'), 'FIG 4  RX-ONLY COUNTERFACTUALS ON RETAINED STATE (NO CORE CHANGE)', rows, 640, 480, [
-    'SAME RECEIVED AUDIO. ONLY THE RECONSTRUCTION INPUTS ARE ALTERED IN THIS SCRIPT TO TEST CANDIDATE FIXES.',
+  renderGrid(path.join(OUT_DIR, 'fig4_whatif.png'), 'FIG 4  LAYERS AND REDRAW ADJUSTMENTS ON RETAINED STATE', rows, 640, 480, [
+    'SAME RECEIVED AUDIO, RECONSTRUCTED WITH DIFFERENT LAYERS / USER ADJUSTMENTS.',
   ]);
 }
 

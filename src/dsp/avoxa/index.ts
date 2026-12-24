@@ -2,6 +2,7 @@ export * from './types';
 export * from './modes';
 export * from './fft';
 export * from './fec';
+export * from './baseLayer';
 export * from './modem';
 export * from './wavelet';
 export * from './tileCoder';

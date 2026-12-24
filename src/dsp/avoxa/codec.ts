@@ -1,21 +1,32 @@
 /**
  * Avoxa Top-Level 3-Layer HDA Image Encoder, Decoder, and Lossless Post-Decode Redraw Engine:
- * - Layer L0: Orthonormal 2D-DCT Whitened Walsh-Hadamard Soft-Analog `LL` Base (with multi-pass & Beacon
- *   maximal-ratio combining and frequency-domain SoftCast Wiener de-whitening / Late-Join interpolation)
- * - Layer L1: Spatially-Tiled `EZBC` Zero-Tree FEC Edge Packets (`pi/4-QPSK R3/4` Std / `pi/4-QPSK R1/2` DX)
- * - Layer L2: Wiener/LLSE-Weighted Soft-Analog Mid/High-Band Residual
+ * - Layer L0: DCT-whitened, power-allocated soft-analog `LL` base (`baseLayer.ts`); its band statistics
+ *   travel digitally in every beacon
+ * - Layer L1: content-adaptive zero-tree FEC edge packets (`tileCoder.ts`, `pi/4-QPSK` R3/4 Std / R1/2 DX)
+ * - Layer L2: LLSE-weighted soft-analog refinement of the coarse detail bands
  */
 
 import { DEFAULT_RESAMPLE_METHOD, resampleImage } from '../resample';
 import { sharpenImage } from '../sharpen';
 import type { ImageBuffer } from '../types';
-import { scrambleFrameHadamard, unscrambleFrameHadamard } from './fft';
 import {
+  decodeBaseLayer,
+  encodeBaseLayer,
+  estimateBasePlane,
+  getBaseLayerSpec,
+  packBaseSideInfo,
+  receiveSoftFrame,
+  unpackBaseSideInfo,
+} from './baseLayer';
+import { scrambleFrameHadamard } from './fft';
+import {
+  accumulateSideInfo,
+  AVOXA_SIDE_INFO_SYMS,
   decodeL1DigitalFrame,
-  decodeMicroHeaderSymbols,
-  demapSoftAnalogSymbols,
+  decodeSideInfo,
   encodeL1DigitalFrame,
   encodeMicroHeaderSymbols,
+  encodeSideInfoSymbols,
   mapSoftAnalogSymbols,
 } from './fec';
 import type { AvoxaMicroHeader } from './fec';
@@ -44,6 +55,7 @@ import {
   decodeL1TilePacket,
   encodeL1Layer,
   getMacroTreeGrid,
+  MACRO_TREE_COMPLETE,
 } from './tileCoder';
 import type {
   AvoxaAspectCode,
@@ -56,7 +68,6 @@ import type {
 } from './types';
 import type { DemodulatedFrameBlock } from './modem';
 import {
-  denoiseL0GridDctWiener,
   forwardWavelet2D,
   imageToOklabPlanes,
   inverseWavelet2D,
@@ -64,11 +75,6 @@ import {
 } from './wavelet';
 
 const BEACON_HEADER_SYMS = 68; // 2 copies * 34 symbols
-const BEACON_SOFT_COMPLEX_SYMS = 116; // 220 - 36 (UW_sounder) - 68 (2x MicroHeader) = 116 complex = 232 real dims
-const BEACON_SOFT_REAL_DIMS = BEACON_SOFT_COMPLEX_SYMS * 2; // 232 (128 + 64 + 32 + 8)
-/** Perceptual chroma pre-emphasis (+6.8 dB) so 16x16 4:2:0 L0 chroma blocks never suffer rainbow sky blotches. */
-const CHROMA_L0_PREEMP = 2.2;
-
 /**
  * Partitions scheduled L1 frames into Late-Join-safe half-stream strided 4..5-frame time-diversity cohorts
  * (spaced ~1.0 to 4.0 seconds apart) so 0.35 Hz HF Watterson Rayleigh fades and QRN bursts are dispersed
@@ -94,37 +100,15 @@ function buildL1TimeCohorts(
   return result;
 }
 
-// ---- Exact Shared 8-bit Dual-Scale Quantizer (`5 bits L0 RMS` + `3 bits L2 RMS`) ----
+// ---- 8-bit L2 RMS Quantizer (carried by the Super-Header and every beacon) ----
 
-function packDualScaleCode(l0Rms: number, l2Rms: number): number {
-  const c0 = Math.max(4, Math.min(16384, l0Rms));
-  const q0 = Math.max(0, Math.min(31, Math.round((Math.log2(c0 / 4) / Math.log2(16384 / 4)) * 31)));
-  const c2 = Math.max(0.25, Math.min(256, l2Rms));
-  const q2 = Math.max(0, Math.min(7, Math.round((Math.log2(c2 / 0.25) / Math.log2(256 / 0.25)) * 7)));
-  return ((q0 & 0x1f) << 3) | (q2 & 0x07);
-}
-
-function unpackDualScaleCode(scaleCode: number): {
-  readonly l0Scale: number;
-  readonly l2Scale: number;
-} {
-  const q0 = (scaleCode >>> 3) & 0x1f;
-  const q2 = scaleCode & 0x07;
-  const l0Scale = 4 * Math.pow(16384 / 4, q0 / 31);
-  const l2Scale = 0.25 * Math.pow(256 / 0.25, q2 / 7);
-  return { l0Scale, l2Scale };
-}
+const packL2Scale = (rms: number): number =>
+  Math.max(0, Math.min(255, Math.round((Math.log2(Math.max(1e-3, rms)) + 4) * 20)));
+const unpackL2Scale = (code: number): number => Math.pow(2, code / 20 - 4);
 
 // ---- Deterministic Subband Coefficient Gather / Scatter Maps ----
 
 interface SubbandMaps {
-  readonly l0Count: number;
-  readonly lumaTopW: number;
-  readonly lumaTopH: number;
-  readonly chromaTopW: number;
-  readonly chromaTopH: number;
-  /** Interleaved golden-ratio order of L0 indices `0 .. l0Count - 1`. */
-  readonly l0Perm: Int32Array;
   /** Target AC residual pointers for L2 (`planeId` in `[0,1,2]`, `flatIdx` into wavelet plane, `macroTreeIdx`). */
   readonly l2PlaneId: Uint8Array;
   readonly l2FlatIdx: Int32Array;
@@ -138,23 +122,7 @@ function buildSubbandMaps(
   levels: 3 | 4,
   l2Capacity: number,
 ): SubbandMaps {
-  const lumaTopW = width >> levels;
-  const lumaTopH = height >> levels;
-  const chromaTopW = color ? width >> (levels + 1) : 0;
-  const chromaTopH = color ? height >> (levels + 1) : 0;
-
-  const lumaL0 = lumaTopW * lumaTopH;
-  const chromaL0 = chromaTopW * chromaTopH;
-  const l0Count = color ? lumaL0 + 2 * chromaL0 : lumaL0;
-
-  const step0 = findGoldenCoprimeStep(l0Count);
-  const l0Perm = new Int32Array(l0Count);
-  for (let i = 0; i < l0Count; i++) {
-    l0Perm[i] = (i * step0) % l0Count;
-  }
-
-  // Gather candidate AC residual positions ordered from coarsest detail level (`lv = levels - 1`) down to `lv = 0`
-  // prioritizing Luma before Chroma at each level, up to `l2Capacity`.
+  // Gather candidate AC residual positions from the coarsest detail level (`lv = levels - 1`) down to `lv = 0`
   const macroPx = 1 << (levels + 1);
   const gridW = width / macroPx;
 
@@ -186,20 +154,20 @@ function buildSubbandMaps(
     }
   };
 
-  // Perceptual priority order for L2 residual: horizontal & vertical Luma edges (HL, LH) across
-  // coarse & mid scales first, followed by Chroma HL/LH and diagonal HH bands!
+  // Coarse chroma detail first: L1 spends its bits on lightness edges, and what it leaves out of the
+  // chroma planes shows up as colour blotches in flat areas
   for (let lv = levels - 1; lv >= 0 && candIdx.length < l2Capacity * 2; lv--) {
-    const divL = levels - lv;
-    pushSubband(0, width, height, lv, divL, 1, 0); // Luma HL
-    pushSubband(0, width, height, lv, divL, 0, 1); // Luma LH
-    if (color && lv >= 1) {
-      const cDiv = levels - 1 - lv;
-      pushSubband(1, width >> 1, height >> 1, lv, cDiv, 1, 0);
-      pushSubband(1, width >> 1, height >> 1, lv, cDiv, 0, 1);
-      pushSubband(2, width >> 1, height >> 1, lv, cDiv, 1, 0);
-      pushSubband(2, width >> 1, height >> 1, lv, cDiv, 0, 1);
+    if (color) {
+      const chromaDiv = levels - 1 - lv;
+      for (const p of [1, 2] as const) {
+        pushSubband(p, width >> 1, height >> 1, lv, chromaDiv, 1, 0); // HL
+        pushSubband(p, width >> 1, height >> 1, lv, chromaDiv, 0, 1); // LH
+      }
     }
-    pushSubband(0, width, height, lv, divL, 1, 1); // Luma HH
+    const lumaDiv = levels - lv;
+    pushSubband(0, width, height, lv, lumaDiv, 1, 0); // HL
+    pushSubband(0, width, height, lv, lumaDiv, 0, 1); // LH
+    pushSubband(0, width, height, lv, lumaDiv, 1, 1); // HH
   }
 
   const actualL2 = Math.min(l2Capacity, candIdx.length);
@@ -217,122 +185,18 @@ function buildSubbandMaps(
   }
 
   return {
-    l0Count,
-    lumaTopW,
-    lumaTopH,
-    chromaTopW,
-    chromaTopH,
-    l0Perm,
     l2PlaneId,
     l2FlatIdx,
     l2MacroTree,
   };
 }
 
-function extractL0Vector(
-  maps: SubbandMaps,
-  waveL: Float32Array,
-  waveA: Float32Array | null,
-  waveB: Float32Array | null,
-  strideW: number,
-): Float32Array {
-  const out = new Float32Array(maps.l0Count);
-  let cursor = 0;
-  for (let y = 0; y < maps.lumaTopH; y++) {
-    const row = y * strideW;
-    for (let x = 0; x < maps.lumaTopW; x++) {
-      out[cursor++] = waveL[row + x];
-    }
-  }
-  if (waveA && waveB) {
-    const cw = strideW >> 1;
-    for (let y = 0; y < maps.chromaTopH; y++) {
-      const row = y * cw;
-      for (let x = 0; x < maps.chromaTopW; x++) {
-        out[cursor++] = waveA[row + x] * CHROMA_L0_PREEMP;
-      }
-    }
-    for (let y = 0; y < maps.chromaTopH; y++) {
-      const row = y * cw;
-      for (let x = 0; x < maps.chromaTopW; x++) {
-        out[cursor++] = waveB[row + x] * CHROMA_L0_PREEMP;
-      }
-    }
-  }
-  return out;
-}
-
-/**
- * Scatters received L0 coefficients into `LL_top`, smoothly inpaints any missing slots (35% Late-Join)
- * via 2D Laplace diffusion, and applies RX-only 2D-DCT empirical Wiener denoising using the exact
- * physical channel noise standard deviation `planeNoiseScale / sqrt(avgWeight)`.
- */
-function scatterAndInpaintL0Plane(
-  srcSlice: Float32Array,
-  weightSlice: Float32Array,
-  topW: number,
-  topH: number,
-  dstWave: Float32Array,
-  strideW: number,
-  planeNoiseScale: number,
-  denoiseMultiplier: number,
-): void {
-  const count = topW * topH;
-  const grid = new Float32Array(count);
-  const known = new Uint8Array(count);
-  let knownSum = 0;
-  let knownCount = 0;
-  let weightSum = 0;
-
-  for (let i = 0; i < count; i++) {
-    if (weightSlice[i] > 0) {
-      const v = srcSlice[i] / weightSlice[i];
-      grid[i] = v;
-      known[i] = 1;
-      knownSum += v;
-      weightSum += weightSlice[i];
-      knownCount++;
-    }
-  }
-
-  const mean = knownCount > 0 ? knownSum / knownCount : 0.0;
-  if (knownCount < count) {
-    for (let i = 0; i < count; i++) {
-      if (!known[i]) grid[i] = mean;
-    }
-    if (knownCount > 0) {
-      const next = new Float32Array(grid);
-      for (let iter = 0; iter < 28; iter++) {
-        for (let y = 0; y < topH; y++) {
-          for (let x = 0; x < topW; x++) {
-            const idx = y * topW + x;
-            if (known[idx]) continue;
-            let s = 0;
-            let c = 0;
-            if (x > 0) { s += grid[idx - 1]; c++; }
-            if (x + 1 < topW) { s += grid[idx + 1]; c++; }
-            if (y > 0) { s += grid[idx - topW]; c++; }
-            if (y + 1 < topH) { s += grid[idx + topW]; c++; }
-            next[idx] = c > 0 ? s / c : mean;
-          }
-        }
-        grid.set(next);
-      }
-    }
-  }
-
-  if (denoiseMultiplier > 0.01 && knownCount > 0) {
-    const avgWeight = Math.max(0.25, weightSum / knownCount);
-    const trueNoiseStd = (planeNoiseScale / Math.sqrt(avgWeight)) * denoiseMultiplier;
-    denoiseL0GridDctWiener(grid, topW, topH, trueNoiseStd);
-  }
-
-  for (let y = 0; y < topH; y++) {
-    const dstRow = y * strideW;
-    const srcRow = y * topW;
-    for (let x = 0; x < topW; x++) {
-      dstWave[dstRow + x] = grid[srcRow + x];
-    }
+/** Copies the top-left `LL` corner out of (`write = false`) or back into a wavelet plane. */
+function copyLlCorner(ll: Float32Array, llWidth: number, plane: Float32Array, stride: number, write: boolean): void {
+  for (let i = 0; i < ll.length; i += llWidth) {
+    const row = (i / llWidth) * stride;
+    if (write) plane.set(ll.subarray(i, i + llWidth), row);
+    else ll.set(plane.subarray(row, row + llWidth), i);
   }
 }
 
@@ -368,11 +232,17 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
   const l2Capacity = mode.l2Frames * AVOXA_SOFT_DIMS_PER_FRAME;
   const maps = buildSubbandMaps(width, height, mode.color, mode.waveletLevels, l2Capacity);
 
-  // 3. Extract L0 vector and compute L0 RMS
-  const rawL0 = extractL0Vector(maps, waveL, waveA, waveB, width);
-  let l0Sq = 0;
-  for (let i = 0; i < rawL0.length; i++) l0Sq += rawL0[i] * rawL0[i];
-  const rawL0Rms = Math.max(4.0, Math.sqrt(l0Sq / Math.max(1, rawL0.length)));
+  // 3. Encode the L0 base (`LL` thumbnails) as power-allocated soft-analog frames + digital side info
+  const wavePlanes = waveA && waveB ? [waveL, waveA, waveB] : [waveL];
+  const baseSpec = getBaseLayerSpec(width, height, mode.color, mode.waveletLevels);
+  const llPlanes = wavePlanes.map((plane, p) => {
+    const { width: llW, height: llH } = baseSpec.planes[p];
+    const ll = new Float32Array(llW * llH);
+    copyLlCorner(ll, llW, plane, p === 0 ? width : width >> 1, false);
+    return ll;
+  });
+  const base = encodeBaseLayer(baseSpec, llPlanes, mode.l0Frames);
+  const sideInfo = packBaseSideInfo(baseSpec, base.side);
 
   // 4. Encode the L1 layer (content-adaptive packets) with its exact decoder-side reconstruction
   const isDx = mode.profile === 'dx';
@@ -384,7 +254,6 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
     levels: mode.waveletLevels,
   };
 
-  const wavePlanes = waveA && waveB ? [waveL, waveA, waveB] : [waveL];
   const { packets: l1Packets, recon: recPlanes } = encodeL1Layer(
     sliceSpec,
     mode.l1Frames,
@@ -404,10 +273,8 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
       l2Sq += err * err;
     }
   }
-  const rawL2Rms = Math.max(0.25, Math.sqrt(l2Sq / Math.max(1, l2Capacity)));
-
-  const scaleCode = packDualScaleCode(rawL0Rms, rawL2Rms);
-  const { l0Scale, l2Scale } = unpackDualScaleCode(scaleCode);
+  const scaleCode = packL2Scale(Math.sqrt(l2Sq / Math.max(1, l2Capacity)));
+  const l2Scale = unpackL2Scale(scaleCode);
 
   // 6. Assemble all payload frame symbol blocks according to the mode's deterministic schedule
   const schedule = getAvoxaFrameSchedule(mode);
@@ -419,16 +286,9 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
     const im = new Float32Array(AVOXA_DATA_SYMBOLS);
 
     if (entry.role === 'l0') {
-      const basePermOffset = entry.targetIndex * AVOXA_SOFT_DIMS_PER_FRAME;
-      const chunk = new Float32Array(AVOXA_SOFT_DIMS_PER_FRAME);
-      for (let i = 0; i < AVOXA_SOFT_DIMS_PER_FRAME; i++) {
-        const l0Idx = maps.l0Perm[(basePermOffset + i) % maps.l0Count];
-        chunk[i] = rawL0[l0Idx] / l0Scale;
-      }
-      const scram = scrambleFrameHadamard(chunk, 0x1000 + entry.targetIndex);
-      mapSoftAnalogSymbols(scram, re, im, 0);
+      base.mapFrame(entry.targetIndex, re, im);
     } else if (entry.role === 'beacon') {
-      // [UW_sounder(36), 2x MicroHeader(68), Soft L0 Carousel(116 complex = 232 real)]
+      // [UW_sounder(36), 2x MicroHeader(68), L0 side info(116)]
       re.set(AVOXA_UW_RE, 0);
       im.set(AVOXA_UW_IM, 0);
       const bHdr: AvoxaMicroHeader = {
@@ -438,15 +298,7 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
         scaleCode,
       };
       encodeMicroHeaderSymbols(bHdr, re, im, AVOXA_UW_SYMBOLS, 2);
-
-      const basePermOffset = (entry.targetIndex * BEACON_SOFT_REAL_DIMS) % maps.l0Count;
-      const chunk = new Float32Array(BEACON_SOFT_REAL_DIMS);
-      for (let i = 0; i < BEACON_SOFT_REAL_DIMS; i++) {
-        const l0Idx = maps.l0Perm[(basePermOffset + i) % maps.l0Count];
-        chunk[i] = rawL0[l0Idx] / l0Scale;
-      }
-      const scram = scrambleFrameHadamard(chunk, 0x4000 + entry.targetIndex);
-      mapSoftAnalogSymbols(scram, re, im, AVOXA_UW_SYMBOLS + BEACON_HEADER_SYMS);
+      encodeSideInfoSymbols(sideInfo, re, im, AVOXA_UW_SYMBOLS + BEACON_HEADER_SYMS);
     } else if (entry.role === 'l1') {
       // Populated below via 4-frame strided time-diversity symbol cohort interleaving
     } else {
@@ -535,13 +387,9 @@ export function reconstructAvoxaImage(
   const workA = color && state.l1WaveletA ? state.l1WaveletA.slice() : null;
   const workB = color && state.l1WaveletB ? state.l1WaveletB.slice() : null;
 
-  // 1. Apply Wiener-weighted L2 soft residual onto valid Macro-Trees
-  const snrLin = Math.pow(10, Math.max(-6, state.estimatedSnrDb) / 10);
-  const mmseWeight = snrLin / (snrLin + 1.0);
-  const userGain = adjustments?.residualGain ?? 1.0;
-  const effL2Weight = Math.max(0, Math.min(1.6, userGain * mmseWeight));
-
-  if (effL2Weight > 0.005) {
+  // 1. Add the (already LLSE-weighted) L2 soft residual onto valid Macro-Trees
+  const l2Gain = Math.max(0, Math.min(1.6, adjustments?.residualGain ?? 1.0));
+  if (l2Gain > 0.005) {
     const planes = [workL, workA ?? workL, workB ?? workL];
     for (let i = 0; i < state.l2Residual.length; i++) {
       if (!state.l2ReceivedMask[i]) continue;
@@ -550,53 +398,18 @@ export function reconstructAvoxaImage(
       const mt = maps.l2MacroTree[i];
       // Only add AC residual where the underlying digital L1 Macro-Tree was decoded cleanly
       if (state.validMacroTrees[mt]) {
-        planes[maps.l2PlaneId[i]][fIdx] += effL2Weight * state.l2Residual[i];
+        planes[maps.l2PlaneId[i]][fIdx] += l2Gain * state.l2Residual[i];
       }
     }
   }
 
-  // 2. Reconstruct L0 top-level `LL` coefficients with Laplace Late-Join inpainting + exact-scale RX 2D-DCT Wiener denoise
+  // 2. Estimate the L0 `LL` thumbnails from all received copies
   const denoise = adjustments?.denoiseStrength ?? 0;
-  const lumaAuto = Math.max(0, Math.min(1.15, (15.5 - state.estimatedSnrDb) / 10.5));
-  const lumaMult = lumaAuto * 0.95 + denoise * 1.5;
-  const lumaCount = maps.lumaTopW * maps.lumaTopH;
-  scatterAndInpaintL0Plane(
-    state.l0Coeffs.subarray(0, lumaCount),
-    state.l0Weights.subarray(0, lumaCount),
-    maps.lumaTopW,
-    maps.lumaTopH,
-    workL,
-    width,
-    state.l0Scale,
-    lumaMult,
-  );
-
-  if (color && workA && workB) {
-    const chromaCount = maps.chromaTopW * maps.chromaTopH;
-    const chromaAuto = Math.max(0, Math.min(1.35, (17.5 - state.estimatedSnrDb) / 9.5));
-    const chromaMult = chromaAuto * 1.2 + denoise * 1.6;
-    const chromaNoiseScale = state.l0Scale / CHROMA_L0_PREEMP;
-    scatterAndInpaintL0Plane(
-      state.l0Coeffs.subarray(lumaCount, lumaCount + chromaCount),
-      state.l0Weights.subarray(lumaCount, lumaCount + chromaCount),
-      maps.chromaTopW,
-      maps.chromaTopH,
-      workA,
-      width >> 1,
-      chromaNoiseScale,
-      chromaMult,
-    );
-    scatterAndInpaintL0Plane(
-      state.l0Coeffs.subarray(lumaCount + chromaCount, lumaCount + 2 * chromaCount),
-      state.l0Weights.subarray(lumaCount + chromaCount, lumaCount + 2 * chromaCount),
-      maps.chromaTopW,
-      maps.chromaTopH,
-      workB,
-      width >> 1,
-      chromaNoiseScale,
-      chromaMult,
-    );
-  }
+  const work = workA && workB ? [workL, workA, workB] : [workL];
+  work.forEach((plane, p) => {
+    const ll = estimateBasePlane(state.base, p, denoise);
+    copyLlCorner(ll, state.base.spec.planes[p].width, plane, p === 0 ? width : width >> 1, true);
+  });
 
   // 3. Inverse 2D CDF 9/7 Wavelet Transform + OKLab -> sRGB
   inverseWavelet2D(workL, width, height, levels);
@@ -646,14 +459,13 @@ export function decodeAvoxaOffline(
   if (!mode) return null;
   const aspectCode = (rx.header.aspectCode & 0x3) as AvoxaAspectCode;
   const { width, height } = getAvoxaDimensions(mode.tier, aspectCode);
-  const { l0Scale, l2Scale } = unpackDualScaleCode(rx.header.scaleCode);
+  const l2Scale = unpackL2Scale(rx.header.scaleCode);
 
   const schedule = getAvoxaFrameSchedule(mode);
   const l2Capacity = mode.l2Frames * AVOXA_SOFT_DIMS_PER_FRAME;
-  const maps = buildSubbandMaps(width, height, mode.color, mode.waveletLevels, l2Capacity);
 
-  const l0Coeffs = new Float32Array(maps.l0Count);
-  const l0Weights = new Float32Array(maps.l0Count);
+  const l0Blocks: Array<DemodulatedFrameBlock | undefined> = new Array(mode.l0Frames).fill(undefined);
+  const sideInfoLlrs = new Float32Array(AVOXA_SIDE_INFO_SYMS * 2);
 
   const l1WaveletL = new Float32Array(width * height);
   const l1WaveletA = mode.color ? new Float32Array((width >> 1) * (height >> 1)) : null;
@@ -673,7 +485,6 @@ export function decodeAvoxaOffline(
   const l2ReceivedMask = new Uint8Array(l2Capacity);
 
   const isDx = mode.profile === 'dx';
-  const lumaL0Count = maps.lumaTopW * maps.lumaTopH;
   const rxByFrame: Array<DemodulatedFrameBlock | undefined> = new Array(mode.totalFrames);
   let validL1Tiles = 0;
 
@@ -682,51 +493,26 @@ export function decodeAvoxaOffline(
     if (f < 0 || f >= schedule.length) continue;
     rxByFrame[f] = blk;
     const entry = schedule[f];
-    // SNR-weighted coherent maximal-ratio combining for multi-pass L0 + Beacons!
-    const frameSnrWeight = Math.max(0.15, Math.min(25.0, Math.pow(10, blk.frameSnrDb / 10)));
 
     if (entry.role === 'l0') {
-      const demap = demapSoftAnalogSymbols(blk.dataRe, blk.dataIm, 0, AVOXA_DATA_SYMBOLS);
-      const chunk = unscrambleFrameHadamard(demap, 0x1000 + entry.targetIndex);
-      const basePermOffset = entry.targetIndex * AVOXA_SOFT_DIMS_PER_FRAME;
-      for (let i = 0; i < AVOXA_SOFT_DIMS_PER_FRAME; i++) {
-        const l0Idx = maps.l0Perm[(basePermOffset + i) % maps.l0Count];
-        const invGain = l0Idx >= lumaL0Count ? 1 / CHROMA_L0_PREEMP : 1.0;
-        l0Coeffs[l0Idx] += chunk[i] * l0Scale * invGain * frameSnrWeight;
-        l0Weights[l0Idx] += frameSnrWeight;
-      }
+      l0Blocks[entry.targetIndex] = blk;
     } else if (entry.role === 'beacon') {
-      // Optional cross-check of beacon micro-header; always harvest the 232 L0 carousel coefficients!
-      const bHdr = decodeMicroHeaderSymbols(blk.dataRe, blk.dataIm, AVOXA_UW_SYMBOLS, 2);
-      if (bHdr && bHdr.modeWireIndex !== mode.wireIndex) continue;
-
-      const demap = demapSoftAnalogSymbols(
-        blk.dataRe,
-        blk.dataIm,
-        AVOXA_UW_SYMBOLS + BEACON_HEADER_SYMS,
-        BEACON_SOFT_COMPLEX_SYMS,
-      );
-      const chunk = unscrambleFrameHadamard(demap, 0x4000 + entry.targetIndex);
-      const basePermOffset = (entry.targetIndex * BEACON_SOFT_REAL_DIMS) % maps.l0Count;
-      for (let i = 0; i < BEACON_SOFT_REAL_DIMS; i++) {
-        const l0Idx = maps.l0Perm[(basePermOffset + i) % maps.l0Count];
-        const invGain = l0Idx >= lumaL0Count ? 1 / CHROMA_L0_PREEMP : 1.0;
-        l0Coeffs[l0Idx] += chunk[i] * l0Scale * invGain * frameSnrWeight;
-        l0Weights[l0Idx] += frameSnrWeight;
-      }
+      accumulateSideInfo(sideInfoLlrs, blk.dataRe, blk.dataIm, AVOXA_UW_SYMBOLS + BEACON_HEADER_SYMS, blk.symbolSnr);
     } else if (entry.role === 'l2') {
-      const demap = demapSoftAnalogSymbols(blk.dataRe, blk.dataIm, 0, AVOXA_DATA_SYMBOLS);
-      const chunk = unscrambleFrameHadamard(demap, 0x8000 + entry.targetIndex);
+      // LLSE: the residual has (known) variance `l2Scale^2`
+      const soft = receiveSoftFrame(blk, 0x8000 + entry.targetIndex);
       const baseOffset = entry.targetIndex * AVOXA_SOFT_DIMS_PER_FRAME;
-      for (let i = 0; i < AVOXA_SOFT_DIMS_PER_FRAME; i++) {
-        const idx = baseOffset + i;
-        if (idx < l2Capacity) {
-          l2Residual[idx] = chunk[i] * l2Scale;
-          l2ReceivedMask[idx] = 1;
-        }
+      for (let i = 0; i < AVOXA_SOFT_DIMS_PER_FRAME && baseOffset + i < l2Capacity; i++) {
+        const g = soft.gain[i];
+        l2Residual[baseOffset + i] = (soft.values[i] * g * l2Scale) / (g * g + soft.noiseVar[i]);
+        l2ReceivedMask[baseOffset + i] = 1;
       }
     }
   }
+
+  const baseSpec = getBaseLayerSpec(width, height, mode.color, mode.waveletLevels);
+  const sideBits = decodeSideInfo(sideInfoLlrs);
+  const base = decodeBaseLayer(baseSpec, sideBits && unpackBaseSideInfo(baseSpec, sideBits), l0Blocks);
 
   // Demultiplex & CSI-weight L1 digital cohorts (recovers tiles across deep Watterson Rayleigh fades & partial Late-Join!)
   const tileRe = new Float32Array(AVOXA_DATA_SYMBOLS);
@@ -762,20 +548,21 @@ export function decodeAvoxaOffline(
     }
   }
 
+  // L2 refines the L1 result, so it only applies where a Macro-Tree arrived completely
+  for (let m = 0; m < totalMacroTrees; m++) validMacroTrees[m] = validMacroTrees[m] === MACRO_TREE_COMPLETE ? 1 : 0;
+
   const retainedState: AvoxaWaveletRetainedState = {
     width,
     height,
     color: mode.color,
     levels: mode.waveletLevels,
-    l0Coeffs,
-    l0Weights,
+    base,
     l1WaveletL,
     l1WaveletA,
     l1WaveletB,
     validMacroTrees,
     l2Residual,
     l2ReceivedMask,
-    l0Scale,
     estimatedSnrDb: rx.estimatedSnrDb,
   };
 

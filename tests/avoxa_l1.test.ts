@@ -3,6 +3,7 @@ import {
   decodeL1TilePacket,
   encodeL1Layer,
   getMacroTreeGrid,
+  MACRO_TREE_COMPLETE,
   MAX_RUN_LENGTH,
 } from '../src/dsp/avoxa/tileCoder';
 import { AVOXA_MODES, getAvoxaDimensions } from '../src/dsp/avoxa/modes';
@@ -46,7 +47,7 @@ describe('Avoxa content-adaptive L1 packets', () => {
           expect(run).not.toBeNull();
           expect(run!.count).toBeLessThanOrEqual(MAX_RUN_LENGTH);
         }
-        expect(valid.every((v) => v === 1)).toBe(true);
+        expect(valid.every((v) => v === MACRO_TREE_COMPLETE)).toBe(true);
         out.forEach((p, i) => {
           let mismatches = 0;
           for (let k = 0; k < p.length; k++) if (p[k] !== layer.recon[i][k]) mismatches++;
@@ -55,6 +56,19 @@ describe('Avoxa content-adaptive L1 packets', () => {
       }
     });
   }
+
+  it('spreads a Macro-Tree over several packets when one cannot hold its detail', () => {
+    const spec = { width: 320, height: 240, color: true, levels: 3 as const };
+    const planes = [new Float32Array(320 * 240), new Float32Array(160 * 120), new Float32Array(160 * 120)];
+    // Dense detail inside a single 16x16 block, finest level
+    for (let y = 40; y < 48; y++) for (let x = 200; x < 208; x++) planes[0][y * 320 + x] = (x * 7 + y * 13) % 5 < 2 ? 90 : -70;
+    const layer = encodeL1Layer(spec, 48, 24, planes);
+    const out = planes.map((p) => new Float32Array(p.length));
+    const valid = new Uint8Array(getMacroTreeGrid(spec).totalMacroTrees);
+    const runs = layer.packets.map((p) => decodeL1TilePacket(spec, p, out, valid)!);
+    expect(runs.some((r) => r.part > 0)).toBe(true);
+    expect(valid.every((v) => v === MACRO_TREE_COMPLETE)).toBe(true);
+  });
 
   it('gives busy regions shorter runs than flat ones', () => {
     const spec = { width: 640, height: 480, color: true, levels: 3 as const };

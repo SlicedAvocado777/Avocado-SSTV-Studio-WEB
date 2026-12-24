@@ -121,15 +121,15 @@ describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () =>
         if (isBeacon(f)) {
           const bh = decodeMicroHeaderSymbols(blk.dataRe, blk.dataIm, AVOXA_UW_SYMBOLS, 2);
           expect(bh?.beaconSlot).toBe(Math.floor(f / 10));
-          const demap = demapSoftAnalogSymbols(blk.dataRe, blk.dataIm, AVOXA_UW_SYMBOLS + 68, 116);
-          const rec = unscrambleFrameHadamard(demap, 1000 + f);
+          const demap = demapSoftAnalogSymbols(blk.dataRe, blk.dataIm, AVOXA_UW_SYMBOLS + 68, 116, blk.symbolSnr);
+          const rec = unscrambleFrameHadamard(demap.values, 1000 + f);
           const ref = txSoftMap.get(f)!;
           let mse = 0;
           for (let i = 0; i < 232; i++) mse += (rec[i] - ref[i]) ** 2;
           expect(mse / 232).toBeLessThan(0.005);
         } else if (f < 5) {
-          const demap = demapSoftAnalogSymbols(blk.dataRe, blk.dataIm, 0, AVOXA_DATA_SYMBOLS);
-          const rec = unscrambleFrameHadamard(demap, 2000 + f);
+          const demap = demapSoftAnalogSymbols(blk.dataRe, blk.dataIm, 0, AVOXA_DATA_SYMBOLS, blk.symbolSnr);
+          const rec = unscrambleFrameHadamard(demap.values, 2000 + f);
           const ref = txSoftMap.get(f)!;
           let mse = 0;
           for (let i = 0; i < 440; i++) mse += (rec[i] - ref[i]) ** 2;

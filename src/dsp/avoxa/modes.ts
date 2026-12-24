@@ -130,7 +130,7 @@ function buildMode(
   l1Frames: number,
 ): AvoxaModeSpec {
   const waveletLevels: 3 | 4 = tier === '1280p' ? 4 : 3;
-  // Every 10th frame (frames 9, 19, 29, ...) is a Late-Join Beacon + L0 carousel frame
+  // Every 10th frame (frames 9, 19, 29, ...) is a Late-Join Beacon + L0 side-info frame
   const beaconFrames = Math.floor(totalFrames / AVOXA_BEACON_PERIOD);
   const l2Frames = totalFrames - l0Frames - l1Frames - beaconFrames;
   if (l2Frames < 0) {
@@ -156,34 +156,34 @@ function buildMode(
 
 /**
  * Complete official 12-mode Avoxa specification lineup:
- * 1..8: Color series (Standard 8-PSK & Tough HF-DX QPSK)
+ * 1..8: Color series (Standard Rate-3/4 & Tough HF-DX Rate-1/2, both pi/4-QPSK)
  * 9..12: Monochrome / BW Express series (~33% faster, pure OKLab L channel)
  */
 export const AVOXA_MODES: readonly AvoxaModeSpec[] = [
   // 1. Avoxa XS6 — 6.40 s (320p Color Fast)
-  buildMode(0, 'avoxa_xs6', 'XS6', '320p', 'std', true, 36, 5, 22),
+  buildMode(0, 'avoxa_xs6', 'XS6', '320p', 'std', true, 36, 7, 23),
   // 2. Avoxa XS12 DX — 12.00 s (320p Color HF-DX Tough)
-  buildMode(1, 'avoxa_xs12_dx', 'XS12 DX', '320p', 'dx', true, 71, 10, 46),
+  buildMode(1, 'avoxa_xs12_dx', 'XS12 DX', '320p', 'dx', true, 71, 13, 48),
   // 3. Avoxa S16 — 16.00 s (512p Color Standard)
-  buildMode(2, 'avoxa_s16', 'S16', '512p', 'std', true, 96, 11, 56),
+  buildMode(2, 'avoxa_s16', 'S16', '512p', 'std', true, 96, 18, 63),
   // 4. Avoxa M24 — 24.00 s (640p Color Mainstay — PD120 replacement)
-  buildMode(3, 'avoxa_m24', 'M24', '640p', 'std', true, 146, 17, 82),
+  buildMode(3, 'avoxa_m24', 'M24', '640p', 'std', true, 146, 30, 94),
   // 5. Avoxa M36 DX — 36.00 s (640p Color HF-DX Tough — PD180/240 replacement in R36 time)
-  buildMode(4, 'avoxa_m36_dx', 'M36 DX', '640p', 'dx', true, 221, 26, 145),
+  buildMode(4, 'avoxa_m36_dx', 'M36 DX', '640p', 'dx', true, 221, 42, 149),
   // 6. Avoxa L48 — 48.00 s (960p Color HD — sub-1-minute TOT-safe)
-  buildMode(5, 'avoxa_l48', 'L48', '960p', 'std', true, 296, 37, 168),
+  buildMode(5, 'avoxa_l48', 'L48', '960p', 'std', true, 296, 60, 192),
   // 7. Avoxa L64 DX — 64.00 s (960p Color HD HF-DX Tough)
-  buildMode(6, 'avoxa_l64_dx', 'L64 DX', '960p', 'dx', true, 396, 46, 268),
+  buildMode(6, 'avoxa_l64_dx', 'L64 DX', '960p', 'dx', true, 396, 76, 268),
   // 8. Avoxa UHD72 — 72.00 s (1280p 1.23MP Color Flagship Ultra-HD, 4-level LL4 base)
-  buildMode(7, 'avoxa_uhd72', 'UHD72', '1280p', 'std', true, 446, 17, 278),
+  buildMode(7, 'avoxa_uhd72', 'UHD72', '1280p', 'std', true, 446, 40, 336),
   // 9. Avoxa XS5 BW — 4.96 s (~5.0 s, 320p Monochrome Express)
-  buildMode(8, 'avoxa_xs5_bw', 'XS5 BW', '320p', 'std', false, 27, 3, 18),
+  buildMode(8, 'avoxa_xs5_bw', 'XS5 BW', '320p', 'std', false, 27, 5, 18),
   // 10. Avoxa M16 BW — 16.00 s (640p Monochrome Chart / Text)
-  buildMode(9, 'avoxa_m16_bw', 'M16 BW', '640p', 'std', false, 96, 11, 56),
+  buildMode(9, 'avoxa_m16_bw', 'M16 BW', '640p', 'std', false, 96, 18, 63),
   // 11. Avoxa L32 BW — 32.00 s (960p Monochrome Fine Map / Weather)
-  buildMode(10, 'avoxa_l32_bw', 'L32 BW', '960p', 'std', false, 196, 25, 112),
+  buildMode(10, 'avoxa_l32_bw', 'L32 BW', '960p', 'std', false, 196, 42, 126),
   // 12. Avoxa UHD48 BW — 48.00 s (1280p 1.23MP Monochrome Document, TOT-safe)
-  buildMode(11, 'avoxa_uhd48_bw', 'UHD48 BW', '1280p', 'std', false, 296, 11, 188),
+  buildMode(11, 'avoxa_uhd48_bw', 'UHD48 BW', '1280p', 'std', false, 296, 24, 226),
 ];
 
 const MODE_BY_ID = new Map<AvoxaModeId, AvoxaModeSpec>(AVOXA_MODES.map((m) => [m.id, m]));
@@ -228,10 +228,9 @@ const SCHEDULE_CACHE = new Map<string, readonly AvoxaFrameScheduleEntry[]>();
 
 /**
  * Builds the deterministic per-frame transmission schedule for a given Avoxa mode:
- * - Every 10th frame (`frameIndex % 10 === 9`) is a Late-Join Beacon + L0 carousel repeat.
- * - For modes with 2x L0 protection (`l0Frames >= 2 * baseL0`), the second pass of L0 frames
- *   is time-separated after the first half of L1 (> 4 seconds apart) so a 2-second HF QSB
- *   deep fade never wipes out both copies of any L0 base block.
+ * - Every 10th frame (`frameIndex % 10 === 9`) is a Late-Join Beacon with the L0 side info.
+ * - L0 opens with one pass over all base coefficients; the remaining L0 frames repeat the strongest ones
+ *   between and after the two L1 halves, so a deep QSB fade never hits every copy.
  * - L1 spatial tiles are ordered with a golden-ratio coprime stride for uniform screen sharpening
  *   and time-spatial burst-noise dispersion.
  */
@@ -247,7 +246,8 @@ export function getAvoxaFrameSchedule(mode: AvoxaModeSpec): readonly AvoxaFrameS
   const singlePassL0Frames = Math.ceil(totalL0Coeffs / AVOXA_SOFT_DIMS_PER_FRAME);
 
   const primaryL0 = Math.min(mode.l0Frames, singlePassL0Frames);
-  const secondaryL0 = mode.l0Frames - primaryL0; // > 0 on DX modes for time-separated diversity
+  const repeatL0 = mode.l0Frames - primaryL0;
+  const midL0 = primaryL0 + Math.ceil(repeatL0 / 2);
   const firstHalfL1 = Math.ceil(mode.l1Frames * 0.5);
 
   const l1Step = findGoldenCoprimeStep(mode.l1Frames);
@@ -276,7 +276,7 @@ export function getAvoxaFrameSchedule(mode: AvoxaModeSpec): readonly AvoxaFrameS
         frameIndex: f,
         role: 'l0',
         roleSlot: l0Slot,
-        targetIndex: l0Slot % singlePassL0Frames,
+        targetIndex: l0Slot,
       });
       l0Slot++;
     } else if (l1Slot < firstHalfL1) {
@@ -288,13 +288,13 @@ export function getAvoxaFrameSchedule(mode: AvoxaModeSpec): readonly AvoxaFrameS
         targetIndex: tileIdx,
       });
       l1Slot++;
-    } else if (l0Slot < primaryL0 + secondaryL0) {
-      // Time-separated 2nd L0 diversity pass (> 4s after primary L0!)
+    } else if (l0Slot < midL0 || (l1Slot >= mode.l1Frames && l0Slot < mode.l0Frames)) {
+      // Time-separated L0 repeats: half between the L1 halves, half after them
       entries.push({
         frameIndex: f,
         role: 'l0',
         roleSlot: l0Slot,
-        targetIndex: l0Slot % singlePassL0Frames,
+        targetIndex: l0Slot,
       });
       l0Slot++;
     } else if (l1Slot < mode.l1Frames) {

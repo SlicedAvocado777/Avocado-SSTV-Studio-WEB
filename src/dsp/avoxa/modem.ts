@@ -1024,7 +1024,7 @@ function equalizeBlock256(
 
   fftInPlace(yRe, yIm, true);
 
-  // Unbiased MMSE amplitude restoration (`1 / mu`, crucial for accurate 8-PSK & Soft-Analog radii!)
+  // Unbiased MMSE amplitude restoration (`1 / mu`, needed for correct soft-analog radii)
   const unbiasedScale = AVOXA_BLOCK_SYMBOLS / Math.max(1e-3, gainAcc);
   for (let m = 0; m < AVOXA_BLOCK_SYMBOLS; m++) {
     yRe[m] *= unbiasedScale;

@@ -128,8 +128,8 @@ export function getMacroTreeGrid(spec: MacroTreeSliceSpec): {
 }
 
 /**
- * Gathers all wavelet plane index pointers for `tileIndex` in Luma-first perceptual order:
- * All Luma trees (`4` per Macro-Tree) first, followed by Chroma `a` and `b` trees (`1` each per Macro-Tree).
+ * Gathers the wavelet plane indices of every tree in a run, luma trees first so lightness edges get
+ * bitplane priority over chroma.
  */
 function buildTileNodeMapping(
   spec: MacroTreeSliceSpec,
@@ -137,60 +137,34 @@ function buildTileNodeMapping(
 ): {
   readonly topo: TreeTopology;
   readonly numTrees: number;
+  readonly lumaTrees: number;
   readonly planeIdPerTree: Uint8Array; // 0 = L, 1 = A, 2 = B
   readonly planeIndices: Int32Array;   // length = numTrees * nodesPerTree
 } {
   const topo = getTreeTopology(spec.levels);
   const { gridW } = getMacroTreeGrid(spec);
-  const mtStart = run.start;
-  const mtCount = run.count;
-  const mtEnd = mtStart + mtCount;
-  const treesPerMt = spec.color ? 6 : 4;
-  const numTrees = mtCount * treesPerMt;
-
-  const planeIdPerTree = new Uint8Array(numTrees);
-  const planeIndices = new Int32Array(numTrees * topo.nodesPerTree);
-
-  let tCursor = 0;
-  // Pass 1: All Luma trees (4 per Macro-Tree) so luminance edges always get top bitplane priority
-  for (let mt = mtStart; mt < mtEnd; mt++) {
+  const quarters = PART_QUARTERS[run.part];
+  const trees: Array<{ readonly plane: number; readonly x: number; readonly y: number }> = [];
+  for (let mt = run.start; mt < run.start + run.count; mt++) {
     const gx = mt % gridW;
     const gy = Math.floor(mt / gridW);
-    for (let dy = 0; dy < 2; dy++) {
-      for (let dx = 0; dx < 2; dx++) {
-        planeIdPerTree[tCursor] = 0;
-        buildTreePlaneIndices(
-          topo,
-          spec.width,
-          spec.height,
-          gx * 2 + dx,
-          gy * 2 + dy,
-          planeIndices,
-          tCursor * topo.nodesPerTree,
-        );
-        tCursor++;
+    for (const q of quarters) trees.push({ plane: 0, x: gx * 2 + (q & 1), y: gy * 2 + (q >> 1) });
+  }
+  const lumaTrees = trees.length;
+  if (spec.color) {
+    for (let mt = run.start; mt < run.start + run.count; mt++) {
+      for (const q of quarters) {
+        if (CHROMA_OF_QUARTER[q]) trees.push({ plane: CHROMA_OF_QUARTER[q], x: mt % gridW, y: Math.floor(mt / gridW) });
       }
     }
   }
-
-  // Pass 2: Chroma A & B trees (1 each per Macro-Tree)
-  if (spec.color) {
-    const cw = spec.width >> 1;
-    const ch = spec.height >> 1;
-    for (let mt = mtStart; mt < mtEnd; mt++) {
-      const gx = mt % gridW;
-      const gy = Math.floor(mt / gridW);
-      planeIdPerTree[tCursor] = 1;
-      buildTreePlaneIndices(topo, cw, ch, gx, gy, planeIndices, tCursor * topo.nodesPerTree);
-      tCursor++;
-
-      planeIdPerTree[tCursor] = 2;
-      buildTreePlaneIndices(topo, cw, ch, gx, gy, planeIndices, tCursor * topo.nodesPerTree);
-      tCursor++;
-    }
-  }
-
-  return { topo, numTrees, planeIdPerTree, planeIndices };
+  const planeIdPerTree = Uint8Array.from(trees, (t) => t.plane);
+  const planeIndices = new Int32Array(trees.length * topo.nodesPerTree);
+  trees.forEach((t, i) => {
+    const shift = t.plane === 0 ? 0 : 1;
+    buildTreePlaneIndices(topo, spec.width >> shift, spec.height >> shift, t.x, t.y, planeIndices, i * topo.nodesPerTree);
+  });
+  return { topo, numTrees: trees.length, lumaTrees, planeIdPerTree, planeIndices };
 }
 
 // Item kinds in queue:
@@ -215,10 +189,9 @@ interface VirtualSuperForest {
 function buildVirtualSuperForest(
   topo: TreeTopology,
   numTrees: number,
-  color: boolean,
+  lumaTrees: number,
 ): VirtualSuperForest {
   const totalReal = numTrees * topo.nodesPerTree;
-  const lumaTrees = color ? Math.round((numTrees * 4) / 6) : numTrees;
   const chromaTrees = numTrees - lumaTrees;
 
   const leftList: number[] = [];
@@ -274,15 +247,25 @@ function buildVirtualSuperForest(
   };
 }
 
-/** Consecutive Macro-Trees (raster order) coded by one packet. */
+/** What one packet codes: consecutive whole Macro-Trees (raster order), or a fraction of a single one. */
 export interface MacroTreeRun {
   readonly start: number;
   readonly count: number;
+  /** `0` = whole Macro-Trees, `1..2` = upper / lower half, `3..6` = one quarter. */
+  readonly part: number;
 }
+
+/** Luma quarters (`0..3`, raster order) contained in each `part`. */
+const PART_QUARTERS: ReadonlyArray<readonly number[]> = [[0, 1, 2, 3], [0, 1], [2, 3], [0], [1], [2], [3]];
+/** Chroma plane that travels with each luma quarter (`0` = none). */
+const CHROMA_OF_QUARTER = [1, 0, 2, 0] as const;
+/** `validMacroTrees` value once all four quarters of a Macro-Tree have arrived. */
+export const MACRO_TREE_COMPLETE = 0b1111;
 
 const RUN_START_BITS = 12; // up to 2704 Macro-Trees (960p)
 const RUN_COUNT_BITS = 7;
-export const MAX_RUN_LENGTH = 1 << RUN_COUNT_BITS;
+/** The top count codes name the six fractions of a single Macro-Tree. */
+export const MAX_RUN_LENGTH = (1 << RUN_COUNT_BITS) - 6;
 const SCALE_BITS = 6;
 const HEADER_BITS = RUN_START_BITS + RUN_COUNT_BITS + SCALE_BITS;
 
@@ -343,7 +326,7 @@ function runEzbc(
   src: TreeValues | null,
   outMag: Float32Array,
   outSign: Int8Array,
-): number {
+): void {
   let queue: QueueEntry[] = [...forest.initialRoots];
   const lsp: number[] = [];
   const v = forest;
@@ -375,7 +358,7 @@ function runEzbc(
       if (item.kind === 3) {
         const known = implied.has(q);
         const sig = known ? 1 : coder.code(contextOf(0, 0, ch), src && src.maxSub[g] >= thresh ? 1 : 0);
-        if (sig < 0) return thresh;
+        if (sig < 0) return;
         if (!sig) {
           next.push(item);
           continue;
@@ -387,7 +370,7 @@ function runEzbc(
         const leftLv = left.kind === 0 ? topo.relLevelShift[left.gNode % topo.nodesPerTree] : 0;
         const leftCtx = left.kind === 3 ? contextOf(0, 1, ch) : contextOf(1, leftLv, ch);
         const leftSig = coder.code(leftCtx, src && src.maxSub[left.gNode] >= thresh ? 1 : 0);
-        if (leftSig < 0) return thresh;
+        if (leftSig < 0) return;
         if (leftSig) {
           implied.add(queue.length);
           queue.push(left);
@@ -404,30 +387,30 @@ function runEzbc(
       const fc = topo.firstChild[local];
       if (item.kind === 1) {
         const sig = coder.code(contextOf(4, lv, ch), src && Math.abs(src.vals[g]) >= thresh ? 1 : 0);
-        if (sig < 0) return thresh;
+        if (sig < 0) return;
         if (!sig) next.push(item);
-        else if (!setSignificant(g, lv, ch)) return thresh;
+        else if (!setSignificant(g, lv, ch)) return;
         continue;
       }
 
       let descSig: number;
       if (item.kind === 0) {
         const sub = implied.has(q) ? 1 : coder.code(contextOf(1, lv, ch), src && src.maxSub[g] >= thresh ? 1 : 0);
-        if (sub < 0) return thresh;
+        if (sub < 0) return;
         if (!sub) {
           next.push(item);
           continue;
         }
         const self = fc < 0 ? 1 : coder.code(contextOf(2, lv, ch), src && Math.abs(src.vals[g]) >= thresh ? 1 : 0);
-        if (self < 0) return thresh;
+        if (self < 0) return;
         if (!self) next.push({ gNode: g, kind: 1 });
-        else if (!setSignificant(g, lv, ch)) return thresh;
+        else if (!setSignificant(g, lv, ch)) return;
         if (fc < 0) continue;
         descSig = self ? coder.code(contextOf(3, lv, ch), src && src.maxDesc[g] >= thresh ? 1 : 0) : 1;
       } else {
         descSig = coder.code(contextOf(3, lv, ch), src && src.maxDesc[g] >= thresh ? 1 : 0);
       }
-      if (descSig < 0) return thresh;
+      if (descSig < 0) return;
       if (!descSig) {
         next.push({ gNode: g, kind: 2 });
         continue;
@@ -439,12 +422,11 @@ function runEzbc(
     for (let k = 0; k < refineCount; k++) {
       const g = lsp[k];
       const hi = coder.code(contextOf(6, 0, 0), src && Math.abs(src.vals[g]) >= outMag[g] ? 1 : 0);
-      if (hi < 0) return thresh;
+      if (hi < 0) return;
       outMag[g] += (hi ? 0.46 : -0.42) * thresh;
     }
     queue = next;
   }
-  return thresh;
 }
 
 function gatherTreeValues(
@@ -503,7 +485,7 @@ function scatterTreeValues(
 
 /**
  * Encodes one Macro-Tree run into a fixed-size packet and writes the exact decoder-side reconstruction
- * into `recon`. Returns the significance threshold reached (smaller = finer detail delivered).
+ * into `recon`.
  */
 export function encodeL1TilePacket(
   spec: MacroTreeSliceSpec,
@@ -511,12 +493,12 @@ export function encodeL1TilePacket(
   packetByteLen: number,
   planes: readonly Float32Array[],
   recon: readonly Float32Array[],
-): { readonly bytes: Uint8Array; readonly threshold: number } {
+): Uint8Array {
   const bytes = new Uint8Array(packetByteLen);
   writeBits(bytes, 0, run.start, RUN_START_BITS);
-  writeBits(bytes, RUN_START_BITS, run.count - 1, RUN_COUNT_BITS);
-  const { topo, numTrees, planeIdPerTree, planeIndices } = buildTileNodeMapping(spec, run);
-  const forest = buildVirtualSuperForest(topo, numTrees, spec.color);
+  writeBits(bytes, RUN_START_BITS, run.part > 0 ? MAX_RUN_LENGTH + run.part - 1 : run.count - 1, RUN_COUNT_BITS);
+  const { topo, numTrees, lumaTrees, planeIdPerTree, planeIndices } = buildTileNodeMapping(spec, run);
+  const forest = buildVirtualSuperForest(topo, numTrees, lumaTrees);
   const src = gatherTreeValues(topo, numTrees, planeIdPerTree, planeIndices, forest, planes);
   const code = peakToCode(src.peak);
   writeBits(bytes, RUN_START_BITS + RUN_COUNT_BITS, code, SCALE_BITS);
@@ -524,7 +506,6 @@ export function encodeL1TilePacket(
   const totalReal = numTrees * topo.nodesPerTree;
   const mag = new Float32Array(totalReal);
   const sign = new Int8Array(totalReal);
-  let threshold = 0;
   if (code > 0) {
     const enc = new BitEncoder(bytes, HEADER_BITS, new BitModels(CTX_COUNT));
     const coder: SymbolCoder = {
@@ -534,104 +515,130 @@ export function encodeL1TilePacket(
         return bit;
       },
     };
-    const lumaNodes = (spec.color ? run.count * 4 : numTrees) * topo.nodesPerTree;
-    threshold = runEzbc(coder, topo, totalReal, lumaNodes, forest, codeToPeak(code), src, mag, sign);
+    runEzbc(coder, topo, totalReal, lumaTrees * topo.nodesPerTree, forest, codeToPeak(code), src, mag, sign);
     enc.finish();
   }
   scatterTreeValues(topo, numTrees, planeIdPerTree, planeIndices, mag, sign, recon);
-  return { bytes, threshold };
+  return bytes;
 }
 
-/** Decodes a CRC-verified packet into `out` planes and marks its Macro-Trees valid. Returns `null` if malformed. */
+/** Decodes a CRC-verified packet into `out` planes and marks its Macro-Tree quarters in `validMacroTrees`. Returns `null` if malformed. */
 export function decodeL1TilePacket(
   spec: MacroTreeSliceSpec,
   bytes: Uint8Array,
   out: readonly Float32Array[],
   validMacroTrees: Uint8Array,
 ): MacroTreeRun | null {
-  const run = { start: readBits(bytes, 0, RUN_START_BITS), count: readBits(bytes, RUN_START_BITS, RUN_COUNT_BITS) + 1 };
+  const start = readBits(bytes, 0, RUN_START_BITS);
+  const countCode = readBits(bytes, RUN_START_BITS, RUN_COUNT_BITS);
+  const run =
+    countCode < MAX_RUN_LENGTH
+      ? { start, count: countCode + 1, part: 0 }
+      : { start, count: 1, part: countCode - MAX_RUN_LENGTH + 1 };
   if (run.start + run.count > getMacroTreeGrid(spec).totalMacroTrees) return null;
   const code = readBits(bytes, RUN_START_BITS + RUN_COUNT_BITS, SCALE_BITS);
-  validMacroTrees.fill(1, run.start, run.start + run.count);
+  let mask = 0;
+  for (const q of PART_QUARTERS[run.part]) mask |= 1 << q;
+  for (let mt = run.start; mt < run.start + run.count; mt++) validMacroTrees[mt] |= mask;
   if (code === 0) return run;
 
-  const { topo, numTrees, planeIdPerTree, planeIndices } = buildTileNodeMapping(spec, run);
-  const forest = buildVirtualSuperForest(topo, numTrees, spec.color);
+  const { topo, numTrees, lumaTrees, planeIdPerTree, planeIndices } = buildTileNodeMapping(spec, run);
+  const forest = buildVirtualSuperForest(topo, numTrees, lumaTrees);
   const totalReal = numTrees * topo.nodesPerTree;
   const mag = new Float32Array(totalReal);
   const sign = new Int8Array(totalReal);
   const dec = new BitDecoder(bytes, HEADER_BITS, new BitModels(CTX_COUNT));
   const coder: SymbolCoder = { code: (ctx) => (dec.fits(ctx) ? dec.decode(ctx) : -1) };
-  const lumaNodes = (spec.color ? run.count * 4 : numTrees) * topo.nodesPerTree;
-  runEzbc(coder, topo, totalReal, lumaNodes, forest, codeToPeak(code), null, mag, sign);
+  runEzbc(coder, topo, totalReal, lumaTrees * topo.nodesPerTree, forest, codeToPeak(code), null, mag, sign);
   scatterTreeValues(topo, numTrees, planeIdPerTree, planeIndices, mag, sign, out);
   return run;
 }
 
 // ---- Content-adaptive packet allocation ----
 
-/** Encode passes per demand threshold (each one re-balances the runs of the previous). */
-const REBALANCE_ROUNDS = 2;
+/** Candidate thresholds for the demand estimate. */
+const DEMAND_THRESHOLDS = [8, 16, 32, 45, 64, 90, 128];
+/** Macro-Trees needing more than this many packets' share of detail are split over 2 (or 4) packets. */
+const SPLIT_DEMAND = 1.4;
 
-/** Rough bits needed per Macro-Tree to code every coefficient above threshold `t`. */
+/** Rough bits needed per Macro-Tree quarter (`[mt * 4 + q]`) to code every coefficient above threshold `t`. */
 function estimateDemand(spec: MacroTreeSliceSpec, planes: readonly Float32Array[], t: number): Float64Array {
   const { gridW, totalMacroTrees } = getMacroTreeGrid(spec);
-  const demand = new Float64Array(totalMacroTrees).fill(0.6);
-  const count = spec.color ? 3 : 1;
-  for (let p = 0; p < count; p++) {
+  const demand = new Float64Array(totalMacroTrees * 4).fill(0.15);
+  planes.forEach((plane, p) => {
     const w = p === 0 ? spec.width : spec.width >> 1;
     const h = p === 0 ? spec.height : spec.height >> 1;
     const weight = p === 0 ? 1 : CHROMA_DETAIL_WEIGHT;
     for (let lv = 0; lv < spec.levels; lv++) {
       const subW = w >> (lv + 1);
       const subH = h >> (lv + 1);
-      const shift = spec.levels - lv - (p === 0 ? 0 : 1);
+      const shift = spec.levels - 1 - lv; // to tree-root coordinates
       for (let band = 1; band < 4; band++) {
         const ox = band & 1 ? subW : 0;
         const oy = band & 2 ? subH : 0;
         for (let y = 0; y < subH; y++) {
           for (let x = 0; x < subW; x++) {
-            const a = Math.abs(planes[p][(oy + y) * w + ox + x]) * weight;
-            if (a >= t) demand[(y >> shift) * gridW + (x >> shift)] += 3.5 + Math.log2(a / t);
+            const a = Math.abs(plane[(oy + y) * w + ox + x]) * weight;
+            if (a < t) continue;
+            const tx = x >> shift;
+            const ty = y >> shift;
+            const unit =
+              p === 0
+                ? ((ty >> 1) * gridW + (tx >> 1)) * 4 + (ty & 1) * 2 + (tx & 1)
+                : (ty * gridW + tx) * 4 + CHROMA_OF_QUARTER.indexOf(p === 1 ? 1 : 2);
+            demand[unit] += 3.5 + Math.log2(a / t);
           }
         }
       }
     }
-  }
+  });
   return demand;
 }
 
-/** Splits the raster-ordered Macro-Trees into `packets` runs of roughly equal accumulated demand. */
+/** Splits the raster-ordered Macro-Trees into exactly `packets` runs of roughly equal demand. */
 function partitionByDemand(demand: Float64Array, packets: number): MacroTreeRun[] {
-  const n = demand.length;
+  const n = demand.length / 4;
+  const perMt = Float64Array.from({ length: n }, (_, m) => demand[m * 4] + demand[m * 4 + 1] + demand[m * 4 + 2] + demand[m * 4 + 3]);
   const runs: MacroTreeRun[] = [];
-  let remaining = 0;
-  for (let i = 0; i < n; i++) remaining += demand[i];
+  let remaining = perMt.reduce((a, b) => a + b, 0);
   let start = 0;
-  for (let p = 0; p < packets && start < n; p++) {
-    const packetsLeft = packets - p - 1;
-    const target = remaining / (packetsLeft + 1);
-    // Every later packet needs a Macro-Tree, and must be able to cover what is left
-    const minCount = Math.max(1, n - start - packetsLeft * MAX_RUN_LENGTH);
-    const maxCount = Math.max(minCount, Math.min(MAX_RUN_LENGTH, n - start - packetsLeft));
+  while (start < n) {
+    const packetsLeft = packets - runs.length;
+    const target = remaining / packetsLeft;
+    const first = perMt[start];
+
+    // One packet caps the detail of its Macro-Trees: dense ones (small text) are spread over 2 or 4
+    const parts = first > 2 * SPLIT_DEMAND * target ? 4 : first > SPLIT_DEMAND * target ? 2 : 1;
+    if (parts > 1 && packetsLeft - parts >= Math.ceil((n - start - 1) / MAX_RUN_LENGTH)) {
+      for (let k = 0; k < parts; k++) runs.push({ start, count: 1, part: parts === 2 ? 1 + k : 3 + k });
+      remaining -= first;
+      start++;
+      continue;
+    }
+
+    // Every later packet must be able to cover what is left
+    const minCount = Math.max(1, n - start - (packetsLeft - 1) * MAX_RUN_LENGTH);
+    const maxCount = Math.min(MAX_RUN_LENGTH, n - start);
     let count = 0;
     let acc = 0;
     while (count < maxCount) {
-      const d = demand[start + count];
-      if (count >= minCount && acc + 0.5 * d > target) break;
+      const d = perMt[start + count];
+      if (count >= minCount && (packetsLeft > 1 && acc + 0.5 * d > target)) break;
       acc += d;
       count++;
     }
-    runs.push({ start, count });
+    runs.push({ start, count, part: 0 });
     remaining -= acc;
     start += count;
   }
+  // Spare airtime repeats packets for extra time diversity
+  for (let k = 0; runs.length < packets; k++) runs.push(runs[k]);
   return runs;
 }
 
 /**
- * Encodes all L1 packets, searching for the allocation with the least total coefficient error: runs are
- * sized by estimated demand, then re-balanced from the threshold every packet actually reached.
+ * Encodes all L1 packets. Runs are sized by estimated demand; which threshold describes the image best
+ * depends on its content, so every candidate is encoded and the least total coefficient error wins.
  */
 export function encodeL1Layer(
   spec: MacroTreeSliceSpec,
@@ -641,50 +648,33 @@ export function encodeL1Layer(
 ): { readonly packets: Uint8Array[]; readonly recon: Float32Array[] } {
   let best: { packets: Uint8Array[]; recon: Float32Array[] } | null = null;
   let bestError = Infinity;
-  const used = spec.color ? planes : planes.slice(0, 1);
-  const attempt = (runs: readonly MacroTreeRun[]): Float64Array => {
-    const recon = used.map((p) => new Float32Array(p.length));
-    const thresholds = new Float64Array(runs.length);
-    const out = runs.map((run, i) => {
-      const r = encodeL1TilePacket(spec, run, packetByteLen, used, recon);
-      thresholds[i] = Math.max(0.5, r.threshold);
-      return r.bytes;
-    });
-    let error = 0;
-    used.forEach((plane, p) => {
-      const w = p === 0 ? spec.width : spec.width >> 1;
-      const h = p === 0 ? spec.height : spec.height >> 1;
-      const weight = p === 0 ? 1 : CHROMA_DETAIL_WEIGHT ** 2;
-      const topW = w >> spec.levels;
-      const topH = h >> spec.levels;
-      for (let y = 0, i = 0; y < h; y++) {
-        for (let x = 0; x < w; x++, i++) {
-          if (y < topH && x < topW) continue; // LL belongs to L0
-          const d = plane[i] - recon[p][i];
-          error += weight * d * d;
-        }
-      }
-    });
+  for (const threshold of DEMAND_THRESHOLDS) {
+    const runs = partitionByDemand(estimateDemand(spec, planes, threshold), packets);
+    const recon = planes.map((p) => new Float32Array(p.length));
+    const encoded = runs.map((run) => encodeL1TilePacket(spec, run, packetByteLen, planes, recon));
+    const error = detailError(spec, planes, recon);
     if (error < bestError) {
       bestError = error;
-      best = { packets: out, recon };
-    }
-    return thresholds;
-  };
-
-  for (const t of [8, 16, 32, 64]) {
-    const demand = estimateDemand(spec, used, t);
-    for (let round = 0; round < REBALANCE_ROUNDS; round++) {
-      const runs = partitionByDemand(demand, packets);
-      const reached = attempt(runs);
-      let logMean = 0;
-      for (const r of reached) logMean += Math.log2(r) / reached.length;
-      runs.forEach((run, i) => {
-        const scale = 2 ** (0.35 * (Math.log2(reached[i]) - logMean));
-        for (let m = run.start; m < run.start + run.count; m++) demand[m] *= scale;
-      });
+      best = { packets: encoded, recon };
     }
   }
   if (!best) throw new Error('Avoxa L1 allocation needs at least one packet');
   return best;
+}
+
+/** Weighted squared error of all detail coefficients (the `LL` corner belongs to L0). */
+function detailError(spec: MacroTreeSliceSpec, planes: readonly Float32Array[], recon: readonly Float32Array[]): number {
+  let error = 0;
+  planes.forEach((plane, p) => {
+    const w = p === 0 ? spec.width : spec.width >> 1;
+    const h = p === 0 ? spec.height : spec.height >> 1;
+    const weight = p === 0 ? 1 : CHROMA_DETAIL_WEIGHT ** 2;
+    for (let y = 0, i = 0; y < h; y++) {
+      for (let x = 0; x < w; x++, i++) {
+        if (y < h >> spec.levels && x < w >> spec.levels) continue;
+        error += weight * (plane[i] - recon[p][i]) ** 2;
+      }
+    }
+  });
+  return error;
 }

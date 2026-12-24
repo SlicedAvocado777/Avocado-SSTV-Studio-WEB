@@ -1,4 +1,5 @@
 import type { ImageBuffer, ResampleMethod } from '../types';
+import type { BaseLayerState } from './baseLayer';
 
 export type AvoxaModeId =
   | 'avoxa_xs6'
@@ -42,13 +43,13 @@ export interface AvoxaModeSpec {
   readonly waveletLevels: 3 | 4;
   /** Total payload UW-SC-FDE blocks (each 256 symbols = 160.0 ms at 1600 Bd). */
   readonly totalFrames: number;
-  /** Number of dedicated initial L0 (soft-analog LL base) frames. */
+  /** Number of L0 (soft-analog LL base) frames. */
   readonly l0Frames: number;
   /** Number of L1 (spatially-tiled FEC wavelet edge) frames. */
   readonly l1Frames: number;
   /** Number of L2 (Wiener soft-analog fine residual) frames. */
   readonly l2Frames: number;
-  /** Number of periodic Late-Join Beacon + L0 carousel frames (1 every 10 frames). */
+  /** Number of periodic Late-Join Beacon + L0 side-info frames (1 every 10 frames). */
   readonly beaconFrames: number;
   /** Exact total audio transmission duration in milliseconds (640 ms preamble + totalFrames * 160 ms). */
   readonly durationMs: number;
@@ -61,7 +62,7 @@ export interface AvoxaFrameScheduleEntry {
   readonly role: AvoxaFrameRole;
   /** Role-local sequential index (e.g. 0..l1Frames-1 for 'l1'). */
   readonly roleSlot: number;
-  /** Dispersed spatial tile index for 'l1' frames (0..l1Frames-1), or L0 chunk index for 'l0'/'beacon'. */
+  /** Dispersed packet index for 'l1' frames (0..l1Frames-1), sequential index for all other roles. */
   readonly targetIndex: number;
 }
 
@@ -121,20 +122,17 @@ export interface AvoxaWaveletRetainedState {
   readonly height: number;
   readonly color: boolean;
   readonly levels: 3 | 4;
-  /** Accumulated L0 soft-analog LL top-subband coefficients (L, and optional a, b). */
-  readonly l0Coeffs: Float32Array;
-  /** Per-coefficient accumulation weight / observation count for L0. */
-  readonly l0Weights: Float32Array;
+  /** Combined soft-analog observations of the L0 `LL` thumbnails and their band statistics. */
+  readonly base: BaseLayerState;
   /** Decoded digital L1 AC wavelet coefficients across the full wavelet buffers. */
   readonly l1WaveletL: Float32Array;
   readonly l1WaveletA: Float32Array | null;
   readonly l1WaveletB: Float32Array | null;
   /** Per-macro-tree boolean mask (1 = valid CRC-checked L1 tile received, 0 = fallback to L0). */
   readonly validMacroTrees: Uint8Array;
-  /** Soft-analog L2 residual observations aligned to the L2 target coefficient map. */
+  /** LLSE-weighted L2 residual estimates aligned to the L2 target coefficient map. */
   readonly l2Residual: Float32Array;
   readonly l2ReceivedMask: Uint8Array;
-  readonly l0Scale: number;
   readonly estimatedSnrDb: number;
 }
 

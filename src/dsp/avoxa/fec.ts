@@ -222,7 +222,7 @@ function deinterleaveLlrs(llrs: Float32Array): Float32Array {
   return out;
 }
 
-// ---- Constellations: pi/4-QPSK (PAPR ~2.6 dB) and Gray 8-PSK (PAPR ~2.8 dB) ----
+// ---- Constellation: pi/4-QPSK (PAPR ~2.6 dB) ----
 
 const INV_SQRT2 = Math.SQRT1_2;
 
@@ -284,7 +284,7 @@ export interface AvoxaMicroHeader {
   readonly modeWireIndex: number; // 4 bits (0..11)
   readonly aspectCode: number;    // 2 bits (0..3)
   readonly beaconSlot: number;    // 6 bits (0..62 = beacon slot -> frameIndex = slot*10 + 9; 63 = preamble super-header)
-  readonly scaleCode: number;     // 8 bits (5 bits L0 RMS + 3 bits L2 RMS)
+  readonly scaleCode: number;     // 8 bits (log-quantized L2 RMS)
 }
 
 export const AVOXA_MICRO_HEADER_SYMS = 34; // (28 info bits + 6 tail) * 2 = 68 coded bits = 34 pi/4-QPSK symbols per copy
@@ -467,8 +467,6 @@ const SOFT_GAIN = 0.68;
  * Maps `2 * numComplex` unit-variance Hadamard-scrambled real floats into `numComplex`
  * complex symbols with hyperbolic radial bounding (`|z| <= 1.42`, keeping single-carrier
  * RRC Envelope PAPR at `~3.65 dB` for maximum Equal-PEP RF power!).
- * On RX, `atanh` inversion is capped at `0.86 * SOFT_RADIUS_CAP` (max derivative <= 3.8x vs 33x)
- * to prevent non-linear noise spikes from creating low-frequency L0 blotches.
  */
 export function mapSoftAnalogSymbols(
   realValues: Float32Array,
@@ -493,31 +491,147 @@ export function mapSoftAnalogSymbols(
   }
 }
 
+// MMSE demapper table: `E[x | received radius]` for unit-variance Gaussian input over a grid of symbol SNRs
+const DEMAP_SNR_MIN_DB = -10;
+const DEMAP_SNR_STEPS = 46; // 1 dB apart
+const DEMAP_RADIUS_STEP = 0.04;
+const DEMAP_RADIUS_STEPS = 90;
+
+interface DemapTable {
+  /** Estimated input radius, `[snr][radius]`. */
+  readonly radius: Float32Array;
+  /** Reliability `E[|x_hat|^2] / E[|x|^2]` per SNR step. */
+  readonly reliability: Float32Array;
+}
+let demapTable: DemapTable | null = null;
+
+/** Exponentially scaled modified Bessel functions `[I0(x), I1(x)] * exp(-x)`. */
+function scaledBessel(x: number): readonly [number, number] {
+  if (x > 12) {
+    const lead = 1 / Math.sqrt(2 * Math.PI * x);
+    const u = 1 / (8 * x);
+    return [lead * (1 + u + 4.5 * u * u), lead * (1 - 3 * u - 7.5 * u * u)];
+  }
+  const q = (x * x) / 4;
+  let t0 = 1;
+  let t1 = 1;
+  let i0 = 1;
+  let i1 = 1;
+  for (let n = 1; n < 40; n++) {
+    t0 *= q / (n * n);
+    t1 *= q / (n * (n + 1));
+    i0 += t0;
+    i1 += t1;
+  }
+  const e = Math.exp(-x);
+  return [i0 * e, (x / 2) * i1 * e];
+}
+
+function getDemapTable(): DemapTable {
+  if (demapTable) return demapTable;
+  const radius = new Float32Array(DEMAP_SNR_STEPS * DEMAP_RADIUS_STEPS);
+  const reliability = new Float32Array(DEMAP_SNR_STEPS);
+  const INPUT_STEPS = 240;
+  const inputStep = 5.5 / INPUT_STEPS;
+  for (let q = 0; q < DEMAP_SNR_STEPS; q++) {
+    const n0 = Math.pow(10, -(DEMAP_SNR_MIN_DB + q) / 10);
+    let mass = 0;
+    let power = 0;
+    for (let y = 0; y < DEMAP_RADIUS_STEPS; y++) {
+      const rx = y * DEMAP_RADIUS_STEP;
+      let w = 0;
+      let wr = 0;
+      for (let j = 0; j < INPUT_STEPS; j++) {
+        const r = (j + 0.5) * inputStep;
+        const sent = SOFT_RADIUS_CAP * Math.tanh((r * SOFT_GAIN) / SOFT_RADIUS_CAP);
+        const [i0, i1] = scaledBessel((2 * rx * sent) / n0);
+        const p = r * Math.exp(-0.5 * r * r - (rx - sent) ** 2 / n0);
+        w += p * i0;
+        wr += p * i1 * r;
+      }
+      const est = w > 1e-280 ? wr / w : radius[q * DEMAP_RADIUS_STEPS + Math.max(0, y - 1)];
+      radius[q * DEMAP_RADIUS_STEPS + y] = est;
+      mass += w * rx;
+      power += w * rx * est * est;
+    }
+    reliability[q] = Math.max(1e-4, Math.min(0.9999, power / mass / 2));
+  }
+  demapTable = { radius, reliability };
+  return demapTable;
+}
+
+/**
+ * Bayesian inverse of `mapSoftAnalogSymbols` given the SNR of every symbol. Unlike a plain `atanh`
+ * inversion it never expands noise. `values` has gain `reliability` towards the sent input.
+ */
 export function demapSoftAnalogSymbols(
   inRe: Float32Array,
   inIm: Float32Array,
   symOffset: number,
   numSyms: number,
-): Float32Array {
-  const out = new Float32Array(numSyms * 2);
-  const maxSafe = SOFT_RADIUS_CAP * 0.89;
+  symbolSnr: Float32Array,
+): { readonly values: Float32Array; readonly reliability: Float32Array } {
+  const table = getDemapTable();
+  const values = new Float32Array(numSyms * 2);
+  const reliability = new Float32Array(numSyms);
   for (let k = 0; k < numSyms; k++) {
     const u = inRe[symOffset + k];
     const v = inIm[symOffset + k];
-    const rComp = Math.hypot(u, v);
-    if (rComp < 1e-7) {
-      out[k * 2] = 0;
-      out[k * 2 + 1] = 0;
-    } else {
-      const clamped = Math.min(maxSafe, rComp);
-      const rLin =
-        SOFT_RADIUS_CAP *
-        0.5 *
-        Math.log((1 + clamped / SOFT_RADIUS_CAP) / (1 - clamped / SOFT_RADIUS_CAP));
-      const scale = rLin / (rComp * SOFT_GAIN);
-      out[k * 2] = u * scale;
-      out[k * 2 + 1] = v * scale;
-    }
+    const snrDb = 10 * Math.log10(Math.max(1e-3, symbolSnr[symOffset + k]));
+    const q = Math.max(0, Math.min(DEMAP_SNR_STEPS - 1.001, snrDb - DEMAP_SNR_MIN_DB));
+    const q0 = Math.floor(q);
+    const fq = q - q0;
+    const rx = Math.hypot(u, v);
+    const y = Math.min(DEMAP_RADIUS_STEPS - 1.001, rx / DEMAP_RADIUS_STEP);
+    const y0 = Math.floor(y);
+    const fy = y - y0;
+    const at = (row: number): number => {
+      const o = row * DEMAP_RADIUS_STEPS + y0;
+      return table.radius[o] * (1 - fy) + table.radius[o + 1] * fy;
+    };
+    const est = at(q0) * (1 - fq) + at(q0 + 1) * fq;
+    reliability[k] = table.reliability[q0] * (1 - fq) + table.reliability[q0 + 1] * fq;
+    const scale = rx > 1e-9 ? est / rx : 0;
+    values[k * 2] = u * scale;
+    values[k * 2 + 1] = v * scale;
   }
-  return out;
+  return { values, reliability };
+}
+
+// ---- Beacon Side-Info Block (`94` bits + CRC-16 + tail at Rate 1/2 = `116` pi/4-QPSK symbols) ----
+
+const SIDE_INFO_BITS = 94;
+export const AVOXA_SIDE_INFO_SYMS = SIDE_INFO_BITS + 16 + 6;
+
+export function encodeSideInfoSymbols(
+  info: Uint8Array,
+  outRe: Float32Array,
+  outIm: Float32Array,
+  symOffset: number,
+): void {
+  const bits = new Uint8Array(SIDE_INFO_BITS + 16);
+  bits.set(info);
+  const crc = computeCrc16Bits(bits, SIDE_INFO_BITS);
+  for (let k = 0; k < 16; k++) bits[SIDE_INFO_BITS + k] = (crc >>> (15 - k)) & 1;
+  modulatePi4Qpsk(interleaveBits(convEncodeRateHalf(bits)), outRe, outIm, symOffset);
+}
+
+/** Adds the reliability-weighted soft bits of one received copy to `acc` (`2 * AVOXA_SIDE_INFO_SYMS` long). */
+export function accumulateSideInfo(
+  acc: Float32Array,
+  inRe: Float32Array,
+  inIm: Float32Array,
+  symOffset: number,
+  symbolSnr: Float32Array,
+): void {
+  const llrs = demodulatePi4QpskLlrs(inRe, inIm, symOffset, AVOXA_SIDE_INFO_SYMS);
+  for (let i = 0; i < llrs.length; i++) acc[i] += llrs[i] * Math.min(100, symbolSnr[symOffset + (i >> 1)]);
+}
+
+/** Decodes the combined copies; `null` when the CRC fails. */
+export function decodeSideInfo(acc: Float32Array): Uint8Array | null {
+  const bits = viterbiDecodeRateHalf(deinterleaveLlrs(acc), SIDE_INFO_BITS + 16);
+  let crc = 0;
+  for (let k = 0; k < 16; k++) crc = (crc << 1) | bits[SIDE_INFO_BITS + k];
+  return crc === computeCrc16Bits(bits, SIDE_INFO_BITS) ? bits.slice(0, SIDE_INFO_BITS) : null;
 }

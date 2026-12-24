@@ -180,6 +180,81 @@ export function unscrambleFrameHadamard(received: Float32Array, seed: number): F
   return out;
 }
 
+/** Calls `visit(offset, length)` for every dyadic Hadamard block of an `n`-dimensional frame. */
+function forEachDyadicBlock(n: number, visit: (offset: number, length: number) => void): void {
+  let offset = 0;
+  while (offset < n) {
+    let blk = 1;
+    while (blk << 1 <= n - offset) blk <<= 1;
+    visit(offset, blk);
+    offset += blk;
+  }
+}
+
+/** Mean of `perInput` over the Hadamard block each scrambler *input* lands in (`1` for all-zero blocks). */
+export function scrambleBlockPower(perInput: Float32Array, seed: number): Float32Array {
+  const n = perInput.length;
+  const step = findIntraCoprime(n, seed);
+  const out = new Float32Array(n);
+  forEachDyadicBlock(n, (offset, length) => {
+    let sum = 0;
+    for (let i = offset; i < offset + length; i++) sum += perInput[(i * step + (seed & 0xff)) % n];
+    const mean = sum > 0 ? sum / length : 1;
+    for (let i = offset; i < offset + length; i++) out[(i * step + (seed & 0xff)) % n] = mean;
+  });
+  return out;
+}
+
+/** Mean of `perOutput` (one value per *transmitted* dimension) over the block of each scrambler input. */
+export function receivedBlockMean(perOutput: Float32Array, seed: number): Float32Array {
+  const n = perOutput.length;
+  const step = findIntraCoprime(n, seed);
+  const out = new Float32Array(n);
+  forEachDyadicBlock(n, (offset, length) => {
+    let sum = 0;
+    for (let i = offset; i < offset + length; i++) sum += perOutput[i];
+    for (let i = offset; i < offset + length; i++) out[(i * step + (seed & 0xff)) % n] = sum / length;
+  });
+  return out;
+}
+
+const DCT_BASIS = new Map<number, Float64Array>();
+
+function dctBasis(n: number): Float64Array {
+  let basis = DCT_BASIS.get(n);
+  if (!basis) {
+    basis = new Float64Array(n * n);
+    for (let k = 0; k < n; k++) {
+      const scale = Math.sqrt((k === 0 ? 1 : 2) / n);
+      for (let i = 0; i < n; i++) basis[k * n + i] = scale * Math.cos((Math.PI * (i + 0.5) * k) / n);
+    }
+    DCT_BASIS.set(n, basis);
+  }
+  return basis;
+}
+
+/** Orthonormal 2D DCT-II (or its inverse) of a small raster of any size. */
+export function dct2D(input: Float32Array, width: number, height: number, inverse: boolean): Float32Array {
+  const bw = dctBasis(width);
+  const bh = dctBasis(height);
+  const rows = new Float64Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let k = 0; k < width; k++) {
+      let sum = 0;
+      for (let i = 0; i < width; i++) sum += input[y * width + i] * (inverse ? bw[i * width + k] : bw[k * width + i]);
+      rows[y * width + k] = sum;
+    }
+  }
+  const out = new Float64Array(width * height);
+  for (let k = 0; k < height; k++) {
+    for (let i = 0; i < height; i++) {
+      const c = inverse ? bh[i * height + k] : bh[k * height + i];
+      for (let x = 0; x < width; x++) out[k * width + x] += c * rows[i * width + x];
+    }
+  }
+  return Float32Array.from(out);
+}
+
 function findIntraCoprime(n: number, seed: number): number {
   if (n <= 1) return 1;
   let cand = ((seed >>> 3) % (n - 1)) + 1;
