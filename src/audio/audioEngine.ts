@@ -46,8 +46,8 @@ import type {
   CaptureDisposition,
   WorkspaceMode,
 } from './sessionPolicy';
+import type { RadioProtocol } from './protocol';
 import type {
-  RadioProtocol,
   ScanLinePatch,
   SerializedFrameSummary,
   SerializedWefaxFrameSummary,
@@ -530,7 +530,7 @@ export class SstvAudioEngine {
     });
     if (protocol === 'sstv' && this.micActive && this.autoVis) {
       this.worker.setFreeRunMode(this.freeRunFallbackModeId);
-    } else if (protocol === 'wefax') {
+    } else if (protocol !== 'sstv') {
       this.worker.setFreeRunMode(null);
     }
   }
@@ -793,97 +793,22 @@ export class SstvAudioEngine {
     mode: SstvModeSpec,
     options?: { includeVis?: boolean; includeVox?: boolean; volume?: number },
   ): void {
-    const initialCtx = this.prepareTxPlaybackSync();
-    this.stopTxPlayback({ preserveAudioSession: true });
-
     const includeVis = options?.includeVis ?? true;
     const includeVox = options?.includeVox ?? false;
-    const volume = options?.volume ?? this.txVolume;
-    this.txHeaderMs =
-      (includeVox ? 800 : 0) + (includeVis ? 910 : 0) + (mode.isScottie ? mode.syncMs : 0);
-    this.txDurationMs =
-      (samples.length / sampleRate) * 1000 || estimateTransmissionMs(mode, { includeVis, includeVox });
-    this.txMode = mode;
-    this.txProtocol = 'sstv';
-    this.txLabel = mode.name;
-    this.txLineMs = mode.frameMs;
-    this.txLinesPerFrame = mode.linesPerFrame;
-    this.txTotalLines = mode.height;
-    this.txPlaying = true;
-    this.txAudioStarted = false;
-    const token = ++this.txPlaybackToken;
-
-    if (this.txTailTimer !== null) {
-      window.clearTimeout(this.txTailTimer);
-      this.txTailTimer = null;
-    }
-    this.txMonitor.onTxStart();
-    this.syncWorkletConfig();
-    void this.updateWakeLock();
-    this.emitLifecycle();
-
-    const attachAndStart = (activeCtx: AudioContext) => {
-      if (!this.txPlaying || this.txPlaybackToken !== token) return;
-
-      const buffer = activeCtx.createBuffer(1, samples.length, sampleRate);
-      buffer.getChannelData(0).set(samples);
-
-      const source = activeCtx.createBufferSource();
-      source.buffer = buffer;
-
-      const gain = activeCtx.createGain();
-      gain.gain.setValueAtTime(volume, activeCtx.currentTime);
-
-      source.connect(gain);
-      gain.connect(activeCtx.destination);
-
-      this.txSource = source;
-      this.txSources = [source];
-      this.txGainNode = gain;
-      this.txStartedAtCtxTime = activeCtx.currentTime;
-      this.txAudioStarted = true;
-
-      source.onended = () => {
-        if (this.txSource === source) {
-          this.finishTxPlayback();
-        }
-      };
-
-      source.start(0);
-      this.startTxProgressLoop();
-    };
-
-    if (initialCtx.state === 'running') {
-      attachAndStart(initialCtx);
-      return;
-    }
-
-    // AudioContext was suspended/interrupted: wait for synchronous resume() to settle,
-    // or recreate a fresh AudioContext if iOS Safari refuses to transition to 'running'.
-    initialCtx
-      .resume()
-      .then(() => {
-        if (!this.txPlaying || this.txPlaybackToken !== token) return;
-        if ((initialCtx.state as AudioInterruptionState) === 'running') {
-          attachAndStart(initialCtx);
-          return;
-        }
-        const fresh = this.createFreshAudioContextSync();
-        return fresh.resume().then(() => {
-          attachAndStart(fresh);
-        });
-      })
-      .catch(() => {
-        if (!this.txPlaying || this.txPlaybackToken !== token) return;
-        const fresh = this.createFreshAudioContextSync();
-        fresh
-          .resume()
-          .then(() => attachAndStart(fresh))
-          .catch(() => {
-            this.needsUserResume = true;
-            this.finishTxPlayback();
-          });
-      });
+    this.startTxPlayback(samples, sampleRate, {
+      protocol: 'sstv',
+      label: mode.name,
+      mode,
+      headerMs:
+        (includeVox ? 800 : 0) + (includeVis ? 910 : 0) + (mode.isScottie ? mode.syncMs : 0),
+      durationMs:
+        (samples.length / sampleRate) * 1000 ||
+        estimateTransmissionMs(mode, { includeVis, includeVox }),
+      lineMs: mode.frameMs,
+      linesPerFrame: mode.linesPerFrame,
+      totalLines: mode.height,
+      volume: options?.volume,
+    });
   }
 
   /**
@@ -915,25 +840,62 @@ export class SstvAudioEngine {
       volume?: number;
     },
   ): void {
-    const initialCtx = this.prepareTxPlaybackSync();
-    this.stopTxPlayback({ preserveAudioSession: true });
-
     const timing = resolveWefaxTiming(meta.timingPreset);
     const lineMs = getWefaxLineMs(meta.lpm);
     const phasingLines = Math.max(0, Math.round((timing.phasingSec * 1000) / lineMs));
-    const volume = meta.volume ?? this.txVolume;
     const isColor = meta.color ?? false;
+    this.startTxPlayback(samples, sampleRate, {
+      protocol: 'wefax',
+      label: isColor
+        ? `WEFAX IOC ${meta.ioc} Color · ${meta.lpm} LPM`
+        : `WEFAX IOC ${meta.ioc} · ${meta.lpm} LPM`,
+      mode: null,
+      headerMs: timing.startSec * 1000 + phasingLines * lineMs,
+      durationMs: (samples.length / sampleRate) * 1000,
+      lineMs: lineMs * (isColor ? 3 : 1),
+      linesPerFrame: 1,
+      totalLines: meta.height,
+      volume: meta.volume,
+      segmented: true,
+    });
+  }
 
-    this.txHeaderMs = timing.startSec * 1000 + phasingLines * lineMs;
-    this.txDurationMs = (samples.length / sampleRate) * 1000;
-    this.txMode = null;
-    this.txProtocol = 'wefax';
-    this.txLabel = isColor
-      ? `WEFAX IOC ${meta.ioc} Color · ${meta.lpm} LPM`
-      : `WEFAX IOC ${meta.ioc} · ${meta.lpm} LPM`;
-    this.txLineMs = lineMs * (isColor ? 3 : 1);
-    this.txLinesPerFrame = 1;
-    this.txTotalLines = meta.height;
+  /**
+   * Starts playback of an encoded transmission of any protocol, with progress callbacks aligned to the
+   * hardware audio clock. Prepares the audio session synchronously (must run inside the user gesture).
+   */
+  private startTxPlayback(
+    samples: Float32Array,
+    sampleRate: number,
+    tx: {
+      readonly protocol: RadioProtocol;
+      readonly label: string;
+      readonly mode: SstvModeSpec | null;
+      readonly headerMs: number;
+      readonly durationMs: number;
+      readonly lineMs: number;
+      readonly linesPerFrame: number;
+      readonly totalLines: number;
+      readonly volume?: number;
+      /**
+       * Schedules long audio in gapless 60-second segments so mobile browsers never allocate a single
+       * >100 MB contiguous AudioBuffer (reducing OS underrun & GC risk).
+       */
+      readonly segmented?: boolean;
+    },
+  ): void {
+    const initialCtx = this.prepareTxPlaybackSync();
+    this.stopTxPlayback({ preserveAudioSession: true });
+
+    const volume = tx.volume ?? this.txVolume;
+    this.txHeaderMs = tx.headerMs;
+    this.txDurationMs = tx.durationMs;
+    this.txMode = tx.mode;
+    this.txProtocol = tx.protocol;
+    this.txLabel = tx.label;
+    this.txLineMs = tx.lineMs;
+    this.txLinesPerFrame = tx.linesPerFrame;
+    this.txTotalLines = tx.totalLines;
     this.txPlaying = true;
     this.txAudioStarted = false;
     const token = ++this.txPlaybackToken;
@@ -950,32 +912,26 @@ export class SstvAudioEngine {
     const attachAndStart = (activeCtx: AudioContext) => {
       if (!this.txPlaying || this.txPlaybackToken !== token) return;
 
-      // Schedule long WEFAX audio in gapless 60-second segments so mobile browsers never
-      // allocate a single >100 MB contiguous AudioBuffer (reducing OS underrun & GC risk).
-      // Every scheduled AudioBufferSourceNode is tracked in `this.txSources` for instant cleanup!
-      const segmentSamples = Math.max(sampleRate * 10, sampleRate * 60);
+      const segmentSamples = tx.segmented
+        ? Math.max(sampleRate * 10, sampleRate * 60)
+        : Math.max(1, samples.length);
       const gain = activeCtx.createGain();
       gain.gain.setValueAtTime(volume, activeCtx.currentTime);
       gain.connect(activeCtx.destination);
 
-      const startAt = activeCtx.currentTime + 0.02;
+      // Every scheduled AudioBufferSourceNode is tracked in `this.txSources` for instant cleanup!
+      const startAt = activeCtx.currentTime + (tx.segmented ? 0.02 : 0);
       const scheduledSources: AudioBufferSourceNode[] = [];
-      let offsetSamples = 0;
-
-      while (offsetSamples < samples.length) {
-        const endSamples = Math.min(samples.length, offsetSamples + segmentSamples);
-        const segLen = endSamples - offsetSamples;
-        const buffer = activeCtx.createBuffer(1, segLen, sampleRate);
-        buffer.getChannelData(0).set(samples.subarray(offsetSamples, endSamples));
+      for (let offset = 0; offset < samples.length; offset += segmentSamples) {
+        const segment = samples.subarray(offset, offset + segmentSamples);
+        const buffer = activeCtx.createBuffer(1, segment.length, sampleRate);
+        buffer.getChannelData(0).set(segment);
 
         const src = activeCtx.createBufferSource();
         src.buffer = buffer;
         src.connect(gain);
-
-        const segStartTime = startAt + offsetSamples / sampleRate;
-        src.start(segStartTime);
+        src.start(startAt + offset / sampleRate);
         scheduledSources.push(src);
-        offsetSamples = endSamples;
       }
 
       const lastSource = scheduledSources[scheduledSources.length - 1] ?? null;
@@ -1001,6 +957,8 @@ export class SstvAudioEngine {
       return;
     }
 
+    // AudioContext was suspended/interrupted: wait for synchronous resume() to settle,
+    // or recreate a fresh AudioContext if iOS Safari refuses to transition to 'running'.
     initialCtx
       .resume()
       .then(() => {
@@ -1010,7 +968,9 @@ export class SstvAudioEngine {
           return;
         }
         const fresh = this.createFreshAudioContextSync();
-        return fresh.resume().then(() => attachAndStart(fresh));
+        return fresh.resume().then(() => {
+          attachAndStart(fresh);
+        });
       })
       .catch(() => {
         if (!this.txPlaying || this.txPlaybackToken !== token) return;
@@ -1217,6 +1177,16 @@ export class SstvAudioEngine {
       if (mode) this.worker.forceStartRx(mode.id);
     }
 
+    this.streamInRealtime(samples, sampleRate, monitorAudio, isSoftwareLoopback);
+  }
+
+  /** Feeds PCM into the receiver at true 1x timing until it ends or `stopRealtimeStream` is called. */
+  private streamInRealtime(
+    samples: Float32Array,
+    sampleRate: number,
+    monitorAudio: boolean,
+    isSoftwareLoopback: boolean,
+  ): void {
     if (monitorAudio && this.ctx) {
       const buf = this.ctx.createBuffer(1, samples.length, sampleRate);
       buf.getChannelData(0).set(samples);
@@ -1412,44 +1382,7 @@ export class SstvAudioEngine {
       this.worker.forceStartWefax(options.ioc, options.lpm, this.wefaxColor);
     }
 
-    if (monitorAudio && this.ctx) {
-      const buf = this.ctx.createBuffer(1, samples.length, sampleRate);
-      buf.getChannelData(0).set(samples);
-      const src = this.ctx.createBufferSource();
-      src.buffer = buf;
-      src.connect(this.ctx.destination);
-      src.start();
-      this.realtimeMonitorSource = src;
-    }
-
-    this.realtimeActive = true;
-    void this.updateWakeLock();
-    this.emitLifecycle();
-
-    const startWallMs = performance.now();
-    let sampleCursor = 0;
-    const chunkSamples = Math.max(1024, Math.round(sampleRate * 0.045));
-
-    this.realtimeTimer = window.setInterval(() => {
-      if (!this.realtimeActive) return;
-      const elapsedSec = (performance.now() - startWallMs) / 1000;
-      const targetSample = Math.min(samples.length, Math.floor(elapsedSec * sampleRate));
-
-      while (sampleCursor < targetSample) {
-        const end = Math.min(targetSample, sampleCursor + chunkSamples);
-        const slice = samples.slice(sampleCursor, end);
-        sampleCursor = end;
-        this.worker.pushRxSamples(slice, {
-          isSoftwareLoopback,
-          transfer: true,
-        });
-      }
-
-      if (sampleCursor >= samples.length) {
-        this.worker.flushRx();
-        this.stopRealtimeStream();
-      }
-    }, 30);
+    this.streamInRealtime(samples, sampleRate, monitorAudio, isSoftwareLoopback);
   }
 
   async runWefaxSoftwareLoopback(

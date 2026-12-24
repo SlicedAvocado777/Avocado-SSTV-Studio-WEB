@@ -35,6 +35,7 @@ import {
 import type { CapturedGalleryItem } from '../../hooks/useSstvSession';
 import { formatMessage, useI18n } from '../../i18n';
 import {
+  PROTOCOL_UPSCALE_KEYS,
   EXPORT_UPSCALE_FACTORS,
   buildExportFilename,
   ensurePixelWatermarkFontLoaded,
@@ -1016,7 +1017,7 @@ export function AdjustWorkspace({
     scheduleRedraw(0, 0, 0, null, false, 0, 0);
   };
 
-  const activeUpscaleKey = isWefax ? 'wefaxUpscale' : 'sstvUpscale';
+  const activeUpscaleKey = PROTOCOL_UPSCALE_KEYS[item.protocol];
   const activeUpscale = watermarkSettings[activeUpscaleKey];
   const baseExportImageH =
     !isWefax && forceAspect43
@@ -1080,7 +1081,7 @@ export function AdjustWorkspace({
       const resp = await fetch(exported.dataUrl);
       const blob = await resp.blob();
       const fileName = buildExportFilename({
-        prefix: isWefax ? 'wefax' : isImported ? 'img' : 'sstv',
+        prefix: isImported ? 'img' : item.protocol,
         modeTag: isImported ? item.mode.name : item.mode.shortName,
         timestamp: item.timestamp,
         ext: 'png',

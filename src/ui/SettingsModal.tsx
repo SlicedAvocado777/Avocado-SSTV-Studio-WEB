@@ -9,6 +9,7 @@ import {
 import { useI18n } from '../i18n';
 import { useBodyScrollLock } from './useBodyScrollLock';
 import {
+  PROTOCOL_UPSCALE_KEYS,
   EXPORT_UPSCALE_FACTORS,
   WATERMARK_SEPARATOR_PRESETS,
   buildExportFilename,
@@ -76,7 +77,7 @@ export function SettingsModal() {
     const baseW = previewMeta?.previewWidth ?? 320;
     const baseH = previewMeta?.previewHeight ?? Math.round((baseW * 3) / 4);
     const protocol = previewMeta?.protocol ?? 'sstv';
-    const upscaleCfg = protocol === 'wefax' ? settings.wefaxUpscale : settings.sstvUpscale;
+    const upscaleCfg = settings[PROTOCOL_UPSCALE_KEYS[protocol]];
     const safe = upscaleCfg.enabled
       ? resolveSafeUpscaleFactor(baseW, baseH, upscaleCfg.factor)
       : { width: baseW, height: baseH, effectiveFactor: 1 };
@@ -85,7 +86,7 @@ export function SettingsModal() {
       timestamp: previewMeta?.timestamp ?? fallbackTimestamp,
       previewWidth: safe.width,
     };
-  }, [previewMeta, fallbackTimestamp, settings.sstvUpscale, settings.wefaxUpscale]);
+  }, [previewMeta, fallbackTimestamp, settings]);
 
   // Render preview text even when master toggle is currently off so user sees what turning it on produces
   const previewCaption = useMemo(

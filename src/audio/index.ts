@@ -4,8 +4,8 @@ export * from './iosAudioSession';
 export * from './wakeLock';
 export * from './workerClient';
 export * from './audioEngine';
+export * from './protocol';
 export type {
-  RadioProtocol,
   ScanLinePatch,
   SerializedFrameSummary,
   SerializedWefaxFrameSummary,

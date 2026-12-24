@@ -25,6 +25,7 @@ import type {
 } from '../dsp';
 import { formatMessage, useI18n } from '../i18n';
 import {
+  PROTOCOL_UPSCALE_KEYS,
   buildExportFilename,
   ensurePixelWatermarkFontLoaded,
   renderExportDataUrl,
@@ -227,7 +228,7 @@ export function resolveProtocolUpscaleFactor(
   settings?: WatermarkSettings,
 ): number {
   if (!settings) return 1;
-  const cfg = protocol === 'wefax' ? settings.wefaxUpscale : settings.sstvUpscale;
+  const cfg = settings[PROTOCOL_UPSCALE_KEYS[protocol ?? 'sstv']];
   return cfg.enabled ? cfg.factor : 1;
 }
 
@@ -279,7 +280,7 @@ export function triggerImageDownload(
   const a = document.createElement('a');
   a.href = res.dataUrl;
   a.download = buildExportFilename({
-    prefix: item.protocol === 'wefax' ? 'wefax' : item.sourceKind === 'imported' ? 'img' : 'sstv',
+    prefix: item.sourceKind === 'imported' ? 'img' : (item.protocol ?? 'sstv'),
     modeTag: item.sourceKind === 'imported' ? item.mode.name : item.mode.shortName,
     timestamp: item.timestamp,
     ext: format,
@@ -446,6 +447,31 @@ export function useSstvSession(isMobile: boolean) {
     [showToast],
   );
 
+  /** Adds a received picture to the gallery and saves it if Auto-Save is on. */
+  const storeCapture = useCallback((item: CapturedGalleryItem) => {
+    registerDecodedCapture(item);
+
+    if (autoSaveRef.current) {
+      const wm = watermarkSettingsRef.current;
+      const runAutoDownload = () => {
+        const res = triggerImageDownload(item, 'png', false, wm);
+        if (res.clamped) {
+          showToast(
+            formatMessage(t.modal.toastUpscaleClamped, {
+              requested: res.requestedFactor,
+              effective: res.effectiveFactor,
+            }),
+          );
+        }
+      };
+      if (wm.enabled && wm.fontStyle === 'pixel') {
+        void ensurePixelWatermarkFontLoaded().then(runAutoDownload);
+      } else {
+        runAutoDownload();
+      }
+    }
+  }, [registerDecodedCapture, showToast, t.modal.toastUpscaleClamped]);
+
   const handleCompletedCapture = useCallback((event: CompletedCaptureEvent) => {
     const { frame, isTxMonitor, disposition, timestamp } = event;
     // TX Monitor frames NEVER auto-capture, NEVER open adjust tab,
@@ -473,28 +499,8 @@ export function useSstvSession(isMobile: boolean) {
       isTxMonitor,
     };
 
-    registerDecodedCapture(item);
-
-    if (autoSaveRef.current) {
-      const wm = watermarkSettingsRef.current;
-      const runAutoDownload = () => {
-        const res = triggerImageDownload(item, 'png', false, wm);
-        if (res.clamped) {
-          showToast(
-            formatMessage(t.modal.toastUpscaleClamped, {
-              requested: res.requestedFactor,
-              effective: res.effectiveFactor,
-            }),
-          );
-        }
-      };
-      if (wm.enabled && wm.fontStyle === 'pixel') {
-        void ensurePixelWatermarkFontLoaded().then(runAutoDownload);
-      } else {
-        runAutoDownload();
-      }
-    }
-  }, [registerDecodedCapture, showToast, t.modal.toastUpscaleClamped]);
+    storeCapture(item);
+  }, [storeCapture]);
 
   const handleCompletedWefaxCapture = useCallback((event: CompletedWefaxCaptureEvent) => {
     const { frame, isTxMonitor, disposition, timestamp } = event;
@@ -529,28 +535,8 @@ export function useSstvSession(isMobile: boolean) {
       isTxMonitor,
     };
 
-    registerDecodedCapture(item);
-
-    if (autoSaveRef.current) {
-      const wm = watermarkSettingsRef.current;
-      const runAutoDownload = () => {
-        const res = triggerImageDownload(item, 'png', false, wm);
-        if (res.clamped) {
-          showToast(
-            formatMessage(t.modal.toastUpscaleClamped, {
-              requested: res.requestedFactor,
-              effective: res.effectiveFactor,
-            }),
-          );
-        }
-      };
-      if (wm.enabled && wm.fontStyle === 'pixel') {
-        void ensurePixelWatermarkFontLoaded().then(runAutoDownload);
-      } else {
-        runAutoDownload();
-      }
-    }
-  }, [registerDecodedCapture, showToast, t.modal.toastUpscaleClamped]);
+    storeCapture(item);
+  }, [storeCapture]);
 
   if (!engineRef.current) {
     engineRef.current = new SstvAudioEngine({

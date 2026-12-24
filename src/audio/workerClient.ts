@@ -13,8 +13,8 @@ import type {
   WefaxTimingPreset,
 } from '../dsp';
 import type { SpectrumFrame } from './spectrum';
+import type { RadioProtocol } from './protocol';
 import type {
-  RadioProtocol,
   ScanLinePatch,
   SerializedFrameSummary,
   SerializedWefaxFrameSummary,

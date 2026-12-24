@@ -42,8 +42,8 @@ import type {
 } from '../dsp';
 import { SstvSpectrumAnalyzer } from './spectrum';
 import type { SpectrumFrame } from './spectrum';
-
-export type RadioProtocol = 'sstv' | 'wefax';
+import { unhandledProtocol } from './protocol';
+import type { RadioProtocol } from './protocol';
 
 // ---- Worker Request Messages ----
 export type WorkerRequest =
@@ -741,20 +741,25 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
         const spec = rxSpectrum.pushSamples(msg.samples);
         postMsg({ type: 'spectrum', frame: spec }, [spec.bins.buffer]);
 
-        if (activeRxProtocol === 'wefax') {
-          if (!wefaxDecoder) {
-            initWefaxPipeline(currentSampleRate);
-          }
-          wefaxDecoder!.processSamples(msg.samples);
-          flushWefaxScanPatches();
-          postMsg({ type: 'wefaxStatus', status: wefaxDecoder!.getStatus() });
-        } else {
-          if (!rxDecoder) {
-            initRxPipeline(currentSampleRate, currentAutoVis);
-          }
-          rxDecoder!.processSamples(msg.samples);
-          flushDirtyScanPatch();
-          postMsg({ type: 'rxStatus', status: rxDecoder!.getStatus() });
+        switch (activeRxProtocol) {
+          case 'sstv':
+            if (!rxDecoder) {
+              initRxPipeline(currentSampleRate, currentAutoVis);
+            }
+            rxDecoder!.processSamples(msg.samples);
+            flushDirtyScanPatch();
+            postMsg({ type: 'rxStatus', status: rxDecoder!.getStatus() });
+            break;
+          case 'wefax':
+            if (!wefaxDecoder) {
+              initWefaxPipeline(currentSampleRate);
+            }
+            wefaxDecoder!.processSamples(msg.samples);
+            flushWefaxScanPatches();
+            postMsg({ type: 'wefaxStatus', status: wefaxDecoder!.getStatus() });
+            break;
+          default:
+            unhandledProtocol(activeRxProtocol);
         }
         break;
       }
@@ -803,16 +808,23 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
       }
 
       case 'rxFlush': {
-        if (activeRxProtocol === 'wefax') {
-          if (wefaxDecoder) {
-            wefaxDecoder.flush();
-            flushWefaxScanPatches();
-            postMsg({ type: 'wefaxStatus', status: wefaxDecoder.getStatus() });
-          }
-        } else if (rxDecoder) {
-          rxDecoder.flush();
-          flushDirtyScanPatch();
-          postMsg({ type: 'rxStatus', status: rxDecoder.getStatus() });
+        switch (activeRxProtocol) {
+          case 'sstv':
+            if (rxDecoder) {
+              rxDecoder.flush();
+              flushDirtyScanPatch();
+              postMsg({ type: 'rxStatus', status: rxDecoder.getStatus() });
+            }
+            break;
+          case 'wefax':
+            if (wefaxDecoder) {
+              wefaxDecoder.flush();
+              flushWefaxScanPatches();
+              postMsg({ type: 'wefaxStatus', status: wefaxDecoder.getStatus() });
+            }
+            break;
+          default:
+            unhandledProtocol(activeRxProtocol);
         }
         break;
       }
@@ -993,26 +1005,33 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
         if (msg.wefaxLpm) currentWefaxLpm = msg.wefaxLpm;
         if (msg.wefaxColor !== undefined) currentWefaxColor = msg.wefaxColor;
         if (msg.wefaxAutoApt !== undefined) currentWefaxAutoApt = msg.wefaxAutoApt;
-        if (msg.protocol === 'wefax') {
-          if (!wefaxDecoder || wefaxDecoder.sampleRate !== currentSampleRate) {
-            initWefaxPipeline(
-              currentSampleRate,
-              currentWefaxIoc,
-              currentWefaxLpm,
-              currentWefaxAutoApt,
-              currentWefaxColor,
-            );
-          } else {
-            wefaxDecoder.setConfig({
-              ioc: currentWefaxIoc,
-              lpm: currentWefaxLpm,
-              color: currentWefaxColor,
-              autoApt: currentWefaxAutoApt,
-            });
-            postMsg({ type: 'wefaxStatus', status: wefaxDecoder.getStatus() });
-          }
-        } else if (rxDecoder) {
-          postMsg({ type: 'rxStatus', status: rxDecoder.getStatus() });
+        switch (msg.protocol) {
+          case 'sstv':
+            if (rxDecoder) {
+              postMsg({ type: 'rxStatus', status: rxDecoder.getStatus() });
+            }
+            break;
+          case 'wefax':
+            if (!wefaxDecoder || wefaxDecoder.sampleRate !== currentSampleRate) {
+              initWefaxPipeline(
+                currentSampleRate,
+                currentWefaxIoc,
+                currentWefaxLpm,
+                currentWefaxAutoApt,
+                currentWefaxColor,
+              );
+            } else {
+              wefaxDecoder.setConfig({
+                ioc: currentWefaxIoc,
+                lpm: currentWefaxLpm,
+                color: currentWefaxColor,
+                autoApt: currentWefaxAutoApt,
+              });
+              postMsg({ type: 'wefaxStatus', status: wefaxDecoder.getStatus() });
+            }
+            break;
+          default:
+            unhandledProtocol(msg.protocol);
         }
         break;
       }

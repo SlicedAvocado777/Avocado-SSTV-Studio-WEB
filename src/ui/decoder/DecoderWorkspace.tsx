@@ -58,6 +58,7 @@ import {
   ensurePixelWatermarkFontLoaded,
   useWatermarkSettings,
 } from '../../settings';
+import { ProtocolSwitch } from '../ProtocolSwitch';
 import { CoalescedRedrawScheduler } from './redrawScheduler';
 import { SpectrumWaterfall } from './SpectrumWaterfall';
 import { WefaxLiveCanvas } from './WefaxLiveCanvas';
@@ -1701,36 +1702,7 @@ export function DecoderWorkspace({
             </h2>
           </div>
 
-          <div
-            role="group"
-            aria-label={t.wefax.protocolSwitchAria}
-            className="flex rounded-[2px] border border-[var(--border-hairline)] text-xs"
-          >
-            <button
-              type="button"
-              aria-pressed={!isWefax}
-              onClick={() => onChangeProtocol('sstv')}
-              className={`touch-target px-3 tracking-wider ${
-                !isWefax
-                  ? 'bg-[var(--ink-primary)] font-medium text-[var(--bg-paper)]'
-                  : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-              }`}
-            >
-              SSTV
-            </button>
-            <button
-              type="button"
-              aria-pressed={isWefax}
-              onClick={() => onChangeProtocol('wefax')}
-              className={`touch-target px-3 tracking-wider ${
-                isWefax
-                  ? 'bg-[var(--ink-primary)] font-medium text-[var(--bg-paper)]'
-                  : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-              }`}
-            >
-              WEFAX
-            </button>
-          </div>
+          <ProtocolSwitch protocol={protocol} onChange={onChangeProtocol} />
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

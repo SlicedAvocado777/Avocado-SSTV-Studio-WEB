@@ -1,3 +1,4 @@
+import type { RadioProtocol } from '../audio/protocol';
 import type { ImageBuffer } from '../dsp';
 
 export type WatermarkTimezone = 'utc' | 'local';
@@ -53,7 +54,7 @@ export interface WatermarkMetadata {
   readonly timestamp: number;
   readonly previewWidth?: number;
   readonly previewHeight?: number;
-  readonly protocol?: 'sstv' | 'wefax';
+  readonly protocol?: RadioProtocol;
 }
 
 export interface WatermarkRenderResult {
@@ -78,6 +79,12 @@ export const PIXEL_FONT_NATIVE_PX = 12;
 export const PIXEL_FONT_FAMILY = '"Cubic 11", monospace';
 
 export const EXPORT_UPSCALE_FACTORS: readonly ExportUpscaleFactor[] = [2, 3, 4];
+
+/** Settings field holding the export upscale of each protocol. */
+export const PROTOCOL_UPSCALE_KEYS = {
+  sstv: 'sstvUpscale',
+  wefax: 'wefaxUpscale',
+} as const satisfies Record<RadioProtocol, keyof WatermarkSettings>;
 
 export const DEFAULT_PROTOCOL_UPSCALE: ProtocolUpscaleConfig = {
   enabled: false,
@@ -267,7 +274,7 @@ export function formatLocalFilenameTimestamp(timestampMs: number): string {
  * honoring the user's global ordering preference (`date-first` default vs `mode-first`).
  */
 export function buildExportFilename(params: {
-  readonly prefix: 'sstv' | 'wefax' | 'img';
+  readonly prefix: RadioProtocol | 'img';
   readonly modeTag: string;
   readonly timestamp: number;
   readonly ext: string;
