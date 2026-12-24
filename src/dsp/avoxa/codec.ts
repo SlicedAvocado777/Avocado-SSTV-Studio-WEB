@@ -75,29 +75,24 @@ import {
 } from './wavelet';
 
 const BEACON_HEADER_SYMS = 68; // 2 copies * 34 symbols
-/**
- * Partitions scheduled L1 frames into Late-Join-safe half-stream strided 4..5-frame time-diversity cohorts
- * (spaced ~1.0 to 4.0 seconds apart) so 0.35 Hz HF Watterson Rayleigh fades and QRN bursts are dispersed
- * across 4+ independent channel realizations with CSI-weighted Viterbi soft combining!
- */
-function buildL1TimeCohorts(
-  schedule: readonly AvoxaFrameScheduleEntry[],
-): ReadonlyArray<ReadonlyArray<AvoxaFrameScheduleEntry>> {
-  const l1All = schedule.filter((e) => e.role === 'l1');
-  const mid = Math.ceil(l1All.length * 0.5);
-  const halves = [l1All.slice(0, mid), l1All.slice(mid)];
-  const result: AvoxaFrameScheduleEntry[][] = [];
+const L1_SPREAD_FRAMES = 4;
+/** Largest spacing (in L1 frames) between the parts of a packet: 3 * 12 L1 frames, ~6.5 s on air. */
+const L1_MAX_SPREAD_STEP = 12;
 
-  for (const half of halves) {
-    if (half.length === 0) continue;
-    const numCohorts = Math.max(1, Math.floor(half.length / 4));
-    const groups: AvoxaFrameScheduleEntry[][] = Array.from({ length: numCohorts }, () => []);
-    for (let i = 0; i < half.length; i++) {
-      groups[i % numCohorts].push(half[i]);
-    }
-    result.push(...groups);
-  }
-  return result;
+/**
+ * Sliding time-diversity interleaver: every L1 packet is spread over 4 frames, `step` L1 frames apart,
+ * so fades and QRN bursts only hit part of it. The packets are staggered by one frame each, so after the
+ * first ones they complete at a steady rate and a live picture keeps improving (no long standstill).
+ *
+ * Returns the L1 frame that carries symbol `s` of the packet in L1 slot `slot`. For a given `s` this is a
+ * cyclic shift of the slots, so symbols keep their index (and with it their pi/4-QPSK even/odd phase).
+ */
+function createL1Interleaver(
+  l1Entries: readonly AvoxaFrameScheduleEntry[],
+): (slot: number, s: number) => number {
+  const count = l1Entries.length;
+  const step = Math.max(1, Math.min(L1_MAX_SPREAD_STEP, Math.floor(count / 8)));
+  return (slot, s) => l1Entries[(slot + (s % L1_SPREAD_FRAMES) * step) % count].frameIndex;
 }
 
 // ---- 8-bit L2 RMS Quantizer (carried by the Super-Header and every beacon) ----
@@ -300,7 +295,7 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
       encodeMicroHeaderSymbols(bHdr, re, im, AVOXA_UW_SYMBOLS, 2);
       encodeSideInfoSymbols(sideInfo, re, im, AVOXA_UW_SYMBOLS + BEACON_HEADER_SYMS);
     } else if (entry.role === 'l1') {
-      // Populated below via 4-frame strided time-diversity symbol cohort interleaving
+      // Populated below by the L1 time-diversity interleaver
     } else {
       // entry.role === 'l2'
       const baseOffset = entry.targetIndex * AVOXA_SOFT_DIMS_PER_FRAME;
@@ -319,30 +314,19 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
     payloadIm[entry.frameIndex] = im;
   }
 
-  // Multiplex L1 pi/4-QPSK symbols across time-dispersed 4..5-frame cohorts (preserving index `s` even/odd phase!)
-  for (const cohort of buildL1TimeCohorts(schedule)) {
-    const C = cohort.length;
-    const tileReList: Float32Array[] = new Array(C);
-    const tileImList: Float32Array[] = new Array(C);
-    for (let j = 0; j < C; j++) {
-      const tRe = new Float32Array(AVOXA_DATA_SYMBOLS);
-      const tIm = new Float32Array(AVOXA_DATA_SYMBOLS);
-      const tileIdx = cohort[j].targetIndex;
-      encodeL1DigitalFrame(l1Packets[tileIdx], tileIdx & 0x3, isDx, tRe, tIm, 0);
-      tileReList[j] = tRe;
-      tileImList[j] = tIm;
+  // Spread every L1 packet's pi/4-QPSK symbols over time
+  const l1Entries = schedule.filter((e) => e.role === 'l1');
+  const l1FrameOf = createL1Interleaver(l1Entries);
+  const tileRe = new Float32Array(AVOXA_DATA_SYMBOLS);
+  const tileIm = new Float32Array(AVOXA_DATA_SYMBOLS);
+  l1Entries.forEach(({ targetIndex }, slot) => {
+    encodeL1DigitalFrame(l1Packets[targetIndex], targetIndex & 0x3, isDx, tileRe, tileIm, 0);
+    for (let s = 0; s < AVOXA_DATA_SYMBOLS; s++) {
+      const f = l1FrameOf(slot, s);
+      payloadRe[f][s] = tileRe[s];
+      payloadIm[f][s] = tileIm[s];
     }
-    for (let k = 0; k < C; k++) {
-      const fIdx = cohort[k].frameIndex;
-      const dstRe = payloadRe[fIdx];
-      const dstIm = payloadIm[fIdx];
-      for (let s = 0; s < AVOXA_DATA_SYMBOLS; s++) {
-        const j = (k + s) % C;
-        dstRe[s] = tileReList[j][s];
-        dstIm[s] = tileImList[j][s];
-      }
-    }
-  }
+  });
 
   const superHeader: AvoxaMicroHeader = {
     modeWireIndex: mode.wireIndex,
@@ -514,39 +498,26 @@ export function decodeAvoxaOffline(
   const sideBits = decodeSideInfo(sideInfoLlrs);
   const base = decodeBaseLayer(baseSpec, sideBits && unpackBaseSideInfo(baseSpec, sideBits), l0Blocks);
 
-  // Demultiplex & CSI-weight L1 digital cohorts (recovers tiles across deep Watterson Rayleigh fades & partial Late-Join!)
+  // Collect every L1 packet from its frames, weighted by symbol SNR (missing frames are erasures)
   const tileRe = new Float32Array(AVOXA_DATA_SYMBOLS);
   const tileIm = new Float32Array(AVOXA_DATA_SYMBOLS);
   const symWeights = new Float32Array(AVOXA_DATA_SYMBOLS);
-  for (const cohort of buildL1TimeCohorts(schedule)) {
-    const C = cohort.length;
-    let presentCount = 0;
-    for (let k = 0; k < C; k++) {
-      if (rxByFrame[cohort[k].frameIndex]) presentCount++;
+  const l1Entries = schedule.filter((e) => e.role === 'l1');
+  const l1FrameOf = createL1Interleaver(l1Entries);
+  l1Entries.forEach(({ targetIndex }, slot) => {
+    let received = false;
+    for (let s = 0; s < AVOXA_DATA_SYMBOLS; s++) {
+      const blk = rxByFrame[l1FrameOf(slot, s)];
+      if (blk) received = true;
+      tileRe[s] = blk ? blk.dataRe[s] : 0;
+      tileIm[s] = blk ? blk.dataIm[s] : 0;
+      symWeights[s] = blk ? Math.max(0.02, Math.min(100.0, blk.symbolSnr[s])) : 0;
     }
-    if (presentCount === 0) continue;
-
-    for (let j = 0; j < C; j++) {
-      const tileIdx = cohort[j].targetIndex;
-      for (let s = 0; s < AVOXA_DATA_SYMBOLS; s++) {
-        const k = (((j - s) % C) + C) % C;
-        const blk = rxByFrame[cohort[k].frameIndex];
-        if (blk) {
-          tileRe[s] = blk.dataRe[s];
-          tileIm[s] = blk.dataIm[s];
-          symWeights[s] = Math.max(0.02, Math.min(100.0, blk.symbolSnr[s]));
-        } else {
-          tileRe[s] = 0;
-          tileIm[s] = 0;
-          symWeights[s] = 0;
-        }
-      }
-      const dec = decodeL1DigitalFrame(tileRe, tileIm, isDx, 0, symWeights);
-      if (dec && (dec.tileTag & 0x3) === (tileIdx & 0x3)) {
-        if (decodeL1TilePacket(sliceSpec, dec.payload, l1Planes, validMacroTrees)) validL1Tiles++;
-      }
-    }
-  }
+    if (!received) return;
+    const dec = decodeL1DigitalFrame(tileRe, tileIm, isDx, 0, symWeights);
+    if (!dec || (dec.tileTag & 0x3) !== (targetIndex & 0x3)) return;
+    if (decodeL1TilePacket(sliceSpec, dec.payload, l1Planes, validMacroTrees)) validL1Tiles++;
+  });
 
   // L2 refines the L1 result, so it only applies where a Macro-Tree arrived completely
   for (let m = 0; m < totalMacroTrees; m++) validMacroTrees[m] = validMacroTrees[m] === MACRO_TREE_COMPLETE ? 1 : 0;

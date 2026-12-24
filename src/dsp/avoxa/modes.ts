@@ -193,6 +193,7 @@ export function getAvoxaModeById(id: string): AvoxaModeSpec {
   return MODE_BY_ID.get(id as AvoxaModeId) ?? AVOXA_MODES[3]; // default: Avoxa M24
 }
 
+/** `null` for wire indices 12..15: they are reserved for future formats, so receivers must not guess a mode. */
 export function getAvoxaModeByWireIndex(wireIndex: number): AvoxaModeSpec | null {
   return MODE_BY_WIRE.get(wireIndex) ?? null;
 }

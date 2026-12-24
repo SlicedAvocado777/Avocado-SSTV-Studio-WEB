@@ -6,7 +6,8 @@ import {
   MACRO_TREE_COMPLETE,
   MAX_RUN_LENGTH,
 } from '../src/dsp/avoxa/tileCoder';
-import { AVOXA_MODES, getAvoxaDimensions } from '../src/dsp/avoxa/modes';
+import { decodeAvoxaOffline, encodeAvoxa } from '../src/dsp/avoxa/codec';
+import { AVOXA_MODES, getAvoxaDimensions, getAvoxaModeByWireIndex } from '../src/dsp/avoxa/modes';
 import type { AvoxaAspectCode } from '../src/dsp/avoxa/types';
 
 /** Deterministic Laplacian-ish coefficients whose energy is concentrated in one busy corner. */
@@ -98,5 +99,23 @@ describe('Avoxa content-adaptive L1 packets', () => {
     }
     expect(decodeL1TilePacket(spec, new Uint8Array(24).fill(0xff), out, new Uint8Array(totalMacroTrees))).toBeNull();
     expect(out.every((p) => p.every(Number.isFinite))).toBe(true);
+  });
+
+  it('keeps completing packets at a steady rate while a transmission arrives', () => {
+    const sampleRate = 12000;
+    const data = Uint8ClampedArray.from({ length: 640 * 480 * 4 }, (_, i) => (i % 4 === 3 ? 255 : (i * 7) % 251));
+    const { samples } = encodeAvoxa({ width: 640, height: 480, data }, { sampleRate, mode: 'avoxa_m36_dx', aspectCode: 0 });
+    let previous = 0;
+    for (const seconds of [11.5, 14.5, 17.5, 20.5, 23.5, 26.5]) {
+      const { validL1Tiles } = decodeAvoxaOffline(samples.subarray(0, seconds * sampleRate), sampleRate)!;
+      expect(validL1Tiles).toBeGreaterThan(previous);
+      previous = validL1Tiles;
+    }
+    expect(decodeAvoxaOffline(samples, sampleRate)!.validL1Tiles).toBe(149);
+  });
+
+  it('keeps wire indices 12..15 reserved for future formats', () => {
+    expect(AVOXA_MODES.map((m) => m.wireIndex)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    for (const reserved of [12, 13, 14, 15]) expect(getAvoxaModeByWireIndex(reserved)).toBeNull();
   });
 });
