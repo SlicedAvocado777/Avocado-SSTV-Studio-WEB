@@ -39,6 +39,8 @@ export interface ChannelImpairmentConfig {
   readonly equalPepNormalization?: boolean;
   /** Sample-rate clock drift in ppm (e.g. +150 = +0.015% RX faster clock). */
   readonly clockDriftPpm?: number;
+  /** Extra clock error at the start that decays linearly to zero (audio devices settling after they start). */
+  readonly clockSettle?: { readonly ppm: number; readonly seconds: number };
   /** Watterson 2-path HF Rayleigh fading parameters. */
   readonly fading?: {
     readonly secondPathGainLinear: number;
@@ -114,15 +116,23 @@ export function measurePaprDb(samples: Float32Array): {
 /**
  * Applies fractional cubic resampling to simulate TX/RX soundcard sample-rate mismatch (`ppm`).
  */
-function applyClockDrift(samples: Float32Array, ppm: number): Float32Array {
-  if (!ppm || Math.abs(ppm) < 1e-3) return samples;
+function applyClockDrift(
+  samples: Float32Array,
+  sampleRate: number,
+  ppm: number,
+  settle?: ChannelImpairmentConfig['clockSettle'],
+): Float32Array {
+  if (Math.abs(ppm) < 1e-3 && !settle) return samples;
+  const settleLen = settle ? settle.seconds * sampleRate : 1;
+  const settleRate = settle ? settle.ppm * 1e-6 : 0;
   const ratio = 1 + ppm * 1e-6; // RX clock faster -> fewer samples or stretched step
   const outLen = Math.max(1, Math.floor(samples.length / ratio));
   const out = new Float32Array(outLen);
   const n = samples.length;
 
   for (let i = 0; i < outLen; i++) {
-    const pos = i * ratio;
+    const u = Math.min(i, settleLen);
+    const pos = i * ratio + settleRate * (u - (u * u) / (2 * settleLen));
     const i1 = Math.floor(pos);
     const f = pos - i1;
     const p0 = samples[Math.max(0, Math.min(n - 1, i1 - 1))];
@@ -247,8 +257,8 @@ export function simulateImpairedChannel(
   }
 
   // 1. Clock Drift (Slant)
-  if (config.clockDriftPpm) {
-    work = applyClockDrift(work, config.clockDriftPpm);
+  if (config.clockDriftPpm || config.clockSettle) {
+    work = applyClockDrift(work, sampleRate, config.clockDriftPpm ?? 0, config.clockSettle);
   }
 
   // 2. Watterson HF 2-Path Rayleigh Fading + 4. SSB Frequency Offset (in analytic RF domain)

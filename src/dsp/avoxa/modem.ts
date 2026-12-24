@@ -7,8 +7,8 @@
  * - 256-symbol (`160 ms`) Unique-Word Single-Carrier Frequency-Domain Equalization blocks with
  *   36-symbol (`22.5 ms`) Zadoff-Chu UW (`4` precursor + `32` causal echo guard symbols) and periodic
  *   Double-UW zero-ISI channel sounding every 1.6 s
- * - Two-pass offline receiver: a global block-timing line (`+-600 ppm` clock error, capture gaps
- *   re-anchored), then channel estimation from every UW of the transmission, either smoothed short-delay
+ * - Two-pass offline receiver: a global block-timing line (`+-1500 ppm` clock error, capture gaps
+ *   re-anchored, slow clock wander straightened), then channel estimation from every UW of the transmission, either smoothed short-delay
  *   taps (HF fading, `channelTracker.ts`) or averaged 20 ms sounders (acoustic rooms)
  */
 
@@ -1093,8 +1093,8 @@ function correlateUw(re: Float32Array, im: Float32Array): readonly [number, numb
   return [cr / AVOXA_UW_SYMBOLS, ci / AVOXA_UW_SYMBOLS];
 }
 
-/** Largest TX/RX sound-card clock mismatch searched (`+-600 ppm`). */
-const MAX_CLOCK_PPM = 600;
+/** Largest TX/RX sound-card clock mismatch searched. A phone and a USB microphone measured 880 ppm apart. */
+const MAX_CLOCK_PPM = 1500;
 /** Half width of the delay-profile window examined around the block-timing line, in baseband samples. */
 const PROFILE_HALF = 24;
 /** Largest dropped / repeated audio stretch that is re-anchored (`160` samples = 33 ms). */
@@ -1102,6 +1102,14 @@ const MAX_JUMP = 160;
 /** Peak moves below this (`2.5 ms`) are multipath, not a capture gap. */
 const MIN_JUMP = 12;
 const JUMP_WINDOW = 10;
+/** Slow clock wander followed around the block-timing line: largest deviation and its change per block, in samples. */
+const WANDER_REACH = 80;
+const WANDER_MAX_RATE = 4;
+const WANDER_GRID = 0.5;
+/** Cost of changing the wander rate by one grid step, relative to one full-strength UW. */
+const WANDER_RATE_COST = 0.3;
+/** Wander below this (`0.4 ms`) is left to the channel tracking. */
+const MIN_WANDER = 2;
 
 interface BlockTiming {
   /** First data sample of every block fully contained in the buffer. */
@@ -1110,6 +1118,10 @@ interface BlockTiming {
   readonly clockScale: number;
   /** First block of every gap-free stretch (`[0]` unless the capture dropped or repeated audio). */
   readonly segmentStarts: readonly number[];
+  /** Same blocks on the straight line, for a signal straightened by `wander`. */
+  readonly lineStarts: Float64Array;
+  /** Slow arrival-time deviation from the line per block boundary, or `null` when there is none. */
+  readonly wander: Float64Array | null;
 }
 
 /**
@@ -1189,9 +1201,15 @@ function estimateBlockTiming(
   let bestSlope = 0;
   let bestVal = -1;
   const fine = 1.0 / Math.max(4, count);
+  const scan = new Float64Array(2 * PROFILE_HALF + 1);
   for (let i = Math.ceil(-slope / fine); i <= slope / fine; i++) {
-    const acc = lineProfile(i * fine, 0, count, 0, PROFILE_HALF);
-    const v = acc[peakOf(acc)];
+    scan.fill(0);
+    for (let k = 0; k <= count; k++) {
+      const prof = profiles[k];
+      const first = ((prof.length - 1) >> 1) + Math.round(k * i * fine) - PROFILE_HALF;
+      for (let d = 0; d < scan.length; d++) scan[d] += prof[first + d];
+    }
+    const v = scan[peakOf(scan)];
     if (v > bestVal) {
       bestVal = v;
       bestSlope = i * fine;
@@ -1201,6 +1219,7 @@ function estimateBlockTiming(
     const acc = lineProfile(s, 0, count, 0, PROFILE_HALF);
     return acc[peakOf(acc)];
   };
+  bestVal = valueAt(bestSlope);
   const wide = 2 * fine;
   const vm = valueAt(bestSlope - wide);
   const vp = valueAt(bestSlope + wide);
@@ -1232,16 +1251,148 @@ function estimateBlockTiming(
   }
 
   const starts = new Float64Array(count);
+  const lineStarts = new Float64Array(count);
   let usable = 0;
   for (let k = 0; k < count; k++) {
-    starts[k] = anchor + k * (nominal + bestSlope) + offset + shift[k];
+    lineStarts[k] = anchor + k * (nominal + bestSlope) + offset;
+    starts[k] = lineStarts[k] + shift[k];
     if (starts[k] + (AVOXA_BLOCK_SYMBOLS + 2) * OVERSAMPLE < n && starts[k] - uwSpan >= 2) usable = k + 1;
   }
   return {
     starts: starts.subarray(0, usable),
     clockScale: 1 + bestSlope / nominal,
     segmentStarts: segmentStarts.filter((k) => k < usable),
+    lineStarts: lineStarts.subarray(0, usable),
+    wander: findClockWander(count, (k, d) => at(k, offset + k * bestSlope + d)),
   };
+}
+
+/**
+ * Audio devices run off-speed for the first seconds after playback or capture starts (a phone recording
+ * measured 3600 ppm settling to 880 ppm within 4 s), which bends the block-timing line. Finds the smooth
+ * path of largest UW correlation power around the line (Viterbi search over deviation and its rate).
+ */
+function findClockWander(count: number, power: (k: number, d: number) => number): Float64Array | null {
+  const numD = Math.round((2 * WANDER_REACH) / WANDER_GRID) + 1;
+  const numV = Math.round((2 * WANDER_MAX_RATE) / WANDER_GRID) + 1;
+  const midV = (numV - 1) >> 1;
+  const gains: Float32Array[] = [];
+  let level = 0;
+  for (let k = 0; k <= count; k++) {
+    const g = Float32Array.from({ length: numD }, (_, i) => power(k, i * WANDER_GRID - WANDER_REACH));
+    level += g.reduce((a, b) => Math.max(a, b), 0) / (count + 1);
+    gains.push(g);
+  }
+  if (level <= 0) return null;
+
+  // State = deviation index * numV + rate index; the rate changes by at most one grid step per block
+  let score = new Float64Array(numD * numV);
+  let next = new Float64Array(numD * numV);
+  const from: Int8Array[] = [];
+  for (let d = 0; d < numD; d++) score.fill(gains[0][d] / level, d * numV, (d + 1) * numV);
+  for (let k = 1; k <= count; k++) {
+    const back = new Int8Array(numD * numV);
+    for (let d = 0; d < numD; d++) {
+      const gain = Math.min(2, gains[k][d] / level);
+      for (let v = 0; v < numV; v++) {
+        const prevD = d - (v - midV);
+        let best = -Infinity;
+        if (prevD >= 0 && prevD < numD) {
+          for (let step = -1; step <= 1; step++) {
+            const u = v + step;
+            if (u < 0 || u >= numV) continue;
+            const s = score[prevD * numV + u] - (step === 0 ? 0 : WANDER_RATE_COST);
+            if (s > best) {
+              best = s;
+              back[d * numV + v] = step;
+            }
+          }
+        }
+        next[d * numV + v] = best + gain;
+      }
+    }
+    from.push(back);
+    [score, next] = [next, score];
+  }
+
+  let state = 0;
+  for (let i = 1; i < score.length; i++) if (score[i] > score[state]) state = i;
+  const path = new Float64Array(count + 1);
+  for (let k = count; k >= 0; k--) {
+    const d = Math.floor(state / numV);
+    const v = state % numV;
+    path[k] = d * WANDER_GRID - WANDER_REACH;
+    if (k > 0) state = (d - (v - midV)) * numV + v + from[k - 1][state];
+  }
+  if (path.every((d) => Math.abs(d) < MIN_WANDER)) return null;
+
+  // Remove the grid steps: local straight-line fit over +-4 blocks
+  return path.map((_, k) => {
+    let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (let j = Math.max(0, k - 4); j <= Math.min(count, k + 4); j++) {
+      const x = j - k;
+      n++;
+      sx += x;
+      sy += path[j];
+      sxx += x * x;
+      sxy += x * path[j];
+    }
+    const den = n * sxx - sx * sx;
+    return den > 0 ? (sy * sxx - sx * sxy) / den : path[k];
+  });
+}
+
+/**
+ * Resamples the matched-filter output so that the arrival-time deviations `wander` disappear. The clock
+ * also scaled the 1500 Hz carrier, so each time shift is undone together with its carrier phase.
+ */
+function straightenClock(
+  re: Float32Array,
+  im: Float32Array,
+  timing: BlockTiming,
+  wander: Float64Array,
+): { readonly re: Float32Array; readonly im: Float32Array } {
+  const outRe = new Float32Array(re.length);
+  const outIm = new Float32Array(re.length);
+  const step = AVOXA_BLOCK_SYMBOLS * OVERSAMPLE * timing.clockScale;
+  const first = timing.lineStarts[0] - AVOXA_UW_SYMBOLS * OVERSAMPLE;
+  for (let i = 0; i < re.length; i++) {
+    // Linear between block boundaries; the first slope also covers the Super-Header before block 0
+    const x = Math.max(-2, Math.min(wander.length - 1, (i - first) / step));
+    const k = Math.max(0, Math.min(wander.length - 2, Math.floor(x)));
+    const d = wander[k] + (x - k) * (wander[k + 1] - wander[k]);
+    const [a, b] = sampleComplexCubic(re, im, i + d);
+    const ph = (TWO_PI * AVOXA_CENTER_HZ * d) / AVOXA_BASEBAND_RATE;
+    const c = Math.cos(ph);
+    const s = Math.sin(ph);
+    outRe[i] = a * c - b * s;
+    outIm[i] = a * s + b * c;
+  }
+  return { re: outRe, im: outIm };
+}
+
+/** Residual carrier offset (`+-22 Hz` unambiguous) from both halves of every Double-UW sounder. */
+function measureSounderCfo(
+  re: Float32Array,
+  im: Float32Array,
+  starts: Float64Array,
+  startFrameIdx: number,
+  meta: StreamMeta,
+): number {
+  const lag = AVOXA_UW_SYMBOLS * OVERSAMPLE;
+  let cr = 0;
+  let ci = 0;
+  starts.forEach((start, k) => {
+    if (!meta.isBeaconFrame(startFrameIdx + k)) return;
+    const second = Math.round(start);
+    if (second < lag) return;
+    // The first symbols of the first copy still carry echoes of the data before it
+    for (let i = second + 8 * OVERSAMPLE; i < second + lag; i++) {
+      cr += re[i] * re[i - lag] + im[i] * im[i - lag];
+      ci += im[i] * re[i - lag] - re[i] * im[i - lag];
+    }
+  });
+  return (Math.atan2(ci, cr) * AVOXA_BASEBAND_RATE) / (TWO_PI * lag);
 }
 
 /**
@@ -1587,6 +1738,41 @@ function averageSounders(
   return { HRe, HIm, noiseVar: noiseVar + residual };
 }
 
+/** Residual carrier offset the equalizers follow on their own (half a turn per block is `3.1 Hz`). */
+const MAX_TRACKED_CFO_HZ = 2.5;
+
+/** Pass 2 for every gap-free stretch, with the equalizer that suits the echo length. */
+function equalizeStream(
+  re: Float32Array,
+  im: Float32Array,
+  timing: BlockTiming,
+  startFrameIdx: number,
+  meta: StreamMeta,
+): {
+  readonly frames: DemodulatedFrameBlock[];
+  readonly rotationSum: number;
+  /** Sum of `log2(1 + SNR)` over all symbols: what the signal can carry as received. */
+  readonly information: number;
+} {
+  const { starts, clockScale, segmentStarts } = timing;
+  const sounders = collectSounders(re, im, timing, startFrameIdx, meta);
+  const longEcho = hasLongEchoes(sounders);
+  const frames: DemodulatedFrameBlock[] = [];
+  let rotationSum = 0;
+  segmentStarts.forEach((from, i) => {
+    const part = starts.subarray(from, segmentStarts[i + 1] ?? starts.length);
+    const firstFrame = startFrameIdx + from;
+    const eq = longEcho
+      ? equalizeLongEchoStream(re, im, part, clockScale, firstFrame, from, sounders)
+      : equalizeShortChannelStream(re, im, part, clockScale, firstFrame, meta);
+    frames.push(...eq.blocks);
+    rotationSum += eq.rotationPerBlock * part.length;
+  });
+  let information = 0;
+  for (const { symbolSnr } of frames) for (const snr of symbolSnr) information += Math.log2(1 + snr);
+  return { frames, rotationSum, information };
+}
+
 /**
  * Demodulates and equalizes an entire received Avoxa baseband stream (`4800 Hz`),
  * handling both normal Dual-Chirp preamble acquisition and blind mid-stream Late-Join!
@@ -1796,43 +1982,45 @@ export function receiveAvoxaBaseband(
   const modeMeta = totalFramesForModeLookup(header);
   if (!modeMeta) return null;
 
-  // 3. Derotate entire active stream by initial CFO and apply matched RRC filter once
-  const derotAllRe = new Float32Array(n);
-  const derotAllIm = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const ph = (-TWO_PI * cfoHz * i) / AVOXA_BASEBAND_RATE;
-    const c = Math.cos(ph);
-    const s = Math.sin(ph);
-    derotAllRe[i] = bbRe[i] * c - bbIm[i] * s;
-    derotAllIm[i] = bbRe[i] * s + bbIm[i] * c;
+  // 3. Derotate the entire stream, matched-filter it once and find its block-timing line (pass 1)
+  const align = (cfo: number) => {
+    const derotRe = new Float32Array(n);
+    const derotIm = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const ph = (-TWO_PI * cfo * i) / AVOXA_BASEBAND_RATE;
+      const c = Math.cos(ph);
+      const s = Math.sin(ph);
+      derotRe[i] = bbRe[i] * c - bbIm[i] * s;
+      derotIm[i] = bbRe[i] * s + bbIm[i] * c;
+    }
+    const matched = convolveComplexSymmetric(derotRe, derotIm, RRC_TAPS);
+    const timing = estimateBlockTiming(matched.re, matched.im, anchorStartSample, startFrameIdx, modeMeta.totalFrames);
+    return timing && timing.starts.length > 0 ? { matched, timing } : null;
+  };
+  let aligned = align(cfoHz);
+  if (!aligned) return null;
+  // The preamble alone can be one block-phase turn (6.25 Hz) off, e.g. while the audio devices settle
+  const cfoError = measureSounderCfo(aligned.matched.re, aligned.matched.im, aligned.timing.starts, startFrameIdx, modeMeta);
+  if (Math.abs(cfoError) > MAX_TRACKED_CFO_HZ) {
+    const corrected = align(cfoHz + cfoError);
+    if (corrected) {
+      cfoHz += cfoError;
+      aligned = corrected;
+    }
   }
-  const matchedAll = convolveComplexSymmetric(derotAllRe, derotAllIm, RRC_TAPS);
 
-  // 4. First pass: block-timing line (clock drift + offset) of the whole transmission
-  const timing = estimateBlockTiming(
-    matchedAll.re,
-    matchedAll.im,
-    anchorStartSample,
-    startFrameIdx,
-    modeMeta.totalFrames,
-  );
-  if (!timing || timing.starts.length === 0) return null;
-  const { starts, clockScale, segmentStarts } = timing;
-
-  // 5. Second pass: channel estimation from every UW of the transmission, then equalization
-  const sounders = collectSounders(matchedAll.re, matchedAll.im, timing, startFrameIdx, modeMeta);
-  const longEcho = hasLongEchoes(sounders);
-  const frames: DemodulatedFrameBlock[] = [];
-  let rotationSum = 0;
-  segmentStarts.forEach((from, i) => {
-    const part = starts.subarray(from, segmentStarts[i + 1] ?? starts.length);
-    const firstFrame = startFrameIdx + from;
-    const eq = longEcho
-      ? equalizeLongEchoStream(matchedAll.re, matchedAll.im, part, clockScale, firstFrame, from, sounders)
-      : equalizeShortChannelStream(matchedAll.re, matchedAll.im, part, clockScale, firstFrame, modeMeta);
-    frames.push(...eq.blocks);
-    rotationSum += eq.rotationPerBlock * part.length;
-  });
+  // 4. Second pass: channel estimation from every UW of the transmission, then equalization
+  const { matched, timing } = aligned;
+  let received = equalizeStream(matched.re, matched.im, timing, startFrameIdx, modeMeta);
+  if (timing.wander) {
+    // Fading paths can imitate clock wander, so the straightened signal has to prove itself
+    const straight = straightenClock(matched.re, matched.im, timing, timing.wander);
+    const line: BlockTiming = { ...timing, starts: timing.lineStarts, segmentStarts: [0] };
+    const candidate = equalizeStream(straight.re, straight.im, line, startFrameIdx, modeMeta);
+    if (candidate.information > 1.1 * received.information) received = candidate;
+  }
+  const { frames, rotationSum } = received;
+  const { starts, clockScale } = timing;
 
   let snrAcc = 0;
   for (const fr of frames) snrAcc += fr.frameSnrDb;

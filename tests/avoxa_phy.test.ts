@@ -366,5 +366,34 @@ describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () =>
       expect(rx.frames.length).toBeGreaterThanOrEqual(totalFrames - 1);
       expect(frameSnrs(rx).filter((v) => v > 6).length).toBeGreaterThanOrEqual(totalFrames - 4);
     });
+
+    it('handles real sound-card clock errors beyond 600 ppm', () => {
+      for (const ppm of [900, -1400]) {
+        const rx = receive(simulateImpairedChannel(tx, 48000, { seed: 12, snrDb3kHz: 20, clockDriftPpm: ppm }))!;
+        expect(Math.abs(rx.clockDriftPpm - ppm)).toBeLessThan(25);
+        expect(Math.min(...frameSnrs(rx))).toBeGreaterThan(12);
+      }
+    });
+
+    it('straightens the clock of audio devices that settle during the preamble', () => {
+      const room = { echoes: [[4.5, 0.35], [14, 0.22]] as const };
+      for (const acoustic of [undefined, room]) {
+        for (const ppm of [2800, -2800]) {
+          const rx = receive(
+            simulateImpairedChannel(tx, 48000, {
+              seed: 13,
+              snrDb3kHz: 20,
+              clockDriftPpm: Math.sign(ppm) * 880,
+              clockSettle: { ppm, seconds: 4 },
+              acoustic,
+            }),
+          )!;
+          expect(rx.frames.length).toBe(totalFrames);
+          // Without drift: ~18 dB. The first frames lose most, but must stay decodable (Rate-3/4 needs ~6 dB)
+          expect(mean(frameSnrs(rx))).toBeGreaterThan(13);
+          expect(Math.min(...frameSnrs(rx))).toBeGreaterThan(7);
+        }
+      }
+    });
   });
 });
