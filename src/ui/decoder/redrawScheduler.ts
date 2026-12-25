@@ -87,30 +87,7 @@ export class CoalescedRedrawScheduler<TParams, TResult> {
     const isPreview = Boolean(options?.interactivePreview);
     this.pendingJob = { params, isPreview, version };
 
-    if (isPreview) {
-      this.settleTimer = setTimeout(() => {
-        this.settleTimer = null;
-        if (
-          this.disposed ||
-          this.latestParams === null ||
-          this.committedFullVersion >= this.paramVersion
-        ) {
-          return;
-        }
-        const alreadyFullInFlight =
-          this.inFlightJob !== null &&
-          !this.inFlightJob.isPreview &&
-          this.inFlightJob.version === this.paramVersion;
-        if (alreadyFullInFlight) return;
-
-        this.pendingJob = {
-          params: this.latestParams,
-          isPreview: false,
-          version: this.paramVersion,
-        };
-        this.pump();
-      }, this.settleDelayMs);
-    }
+    if (isPreview) this.armSettleTimer();
 
     this.pump();
   }
@@ -190,6 +167,37 @@ export class CoalescedRedrawScheduler<TParams, TResult> {
     this.disposed = true;
     this.clearSettleTimer();
     this.pendingJob = null;
+  }
+
+  private armSettleTimer(): void {
+    this.settleTimer = setTimeout(() => {
+      this.settleTimer = null;
+      if (
+        this.disposed ||
+        this.latestParams === null ||
+        this.committedFullVersion >= this.paramVersion
+      ) {
+        return;
+      }
+      if (this.pendingJob?.isPreview) {
+        // The preview still waits for the job before it. Replacing it would leave the slider without any
+        // visible response until the slow full-resolution job is done.
+        this.armSettleTimer();
+        return;
+      }
+      const alreadyFullInFlight =
+        this.inFlightJob !== null &&
+        !this.inFlightJob.isPreview &&
+        this.inFlightJob.version === this.paramVersion;
+      if (alreadyFullInFlight) return;
+
+      this.pendingJob = {
+        params: this.latestParams,
+        isPreview: false,
+        version: this.paramVersion,
+      };
+      this.pump();
+    }, this.settleDelayMs);
   }
 
   private clearSettleTimer(): void {
