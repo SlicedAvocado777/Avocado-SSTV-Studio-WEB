@@ -10,21 +10,20 @@
 import { FastDct2D, transpose } from './dct';
 
 /** More iterations no longer change the picture visibly. */
-export const RESTORE_ITERATIONS = 40;
+const ITERATIONS = 40;
 
 /**
  * Restores planes that share their edges (the two colour planes) together. `spectra` holds the received DCT
  * coefficients (raster `fy * width + fx`), `precisions` their inverse noise variances (`0` = not received).
- * Yields after every iteration, so the caller can pause, report progress or give up.
+ * Takes seconds for a full-size picture.
  */
-export function* restoreBandLimited(
+export function restoreBandLimited(
   spectra: readonly Float32Array[],
   precisions: readonly Float32Array[],
   width: number,
   height: number,
   strength: number,
-  iterations = RESTORE_ITERATIONS,
-): Generator<void, Float32Array[]> {
+): Float32Array[] {
   const n = width * height;
   let noiseEnergy = 0;
   const received: number[] = [];
@@ -75,7 +74,7 @@ export function* restoreBandLimited(
   });
   const magnitude = new Float32Array(n);
 
-  for (let iteration = 0; iteration < iterations; iteration++) {
+  for (let iteration = 0; iteration < ITERATIONS; iteration++) {
     magnitude.fill(0);
     for (const { ahead, dualX, dualY } of planes) {
       for (let y = 0, i = 0; y < height; y++) {
@@ -113,7 +112,6 @@ export function* restoreBandLimited(
         picture[i] = next[i];
       }
     }
-    yield;
   }
   return planes.map((plane) => plane.picture);
 }

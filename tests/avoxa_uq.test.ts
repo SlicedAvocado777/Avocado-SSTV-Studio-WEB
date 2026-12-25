@@ -4,7 +4,6 @@ import {
   dct2D,
   decodeAvoxaOffline,
   encodeAvoxa,
-  finishRestoration,
   getAvoxaDimensions,
   restoreAvoxaImage,
 } from '../src/dsp';
@@ -29,8 +28,7 @@ function testPicture(width: number, height: number): ImageBuffer {
 
 const send = (picture: ImageBuffer, mode: 'avoxa_uq47' | 'avoxa_uq64', aspectCode: AvoxaAspectCode = 0): Float32Array =>
   encodeAvoxa(picture, { sampleRate: RATE, mode, aspectCode }).samples;
-const restore = (frame: AvoxaDecodedFrame): ImageBuffer =>
-  finishRestoration(restoreAvoxaImage(frame.retainedState.base));
+const restore = (frame: AvoxaDecodedFrame): ImageBuffer => restoreAvoxaImage(frame.retainedState.base);
 
 /** Standard deviation of green in the flat area next to the frame, where ripples and grain would show. */
 function flatNoise({ width, height, data }: ImageBuffer): number {
@@ -102,9 +100,9 @@ describe('Avoxa all-analog UQ modes', () => {
     expect(final).not.toBeNull();
     expect(psnr.length).toBeGreaterThan(4);
     expect(progress[0]).toBeLessThan(0.2);
-    expect(psnr[0]).toBeGreaterThan(17);
+    expect(psnr[0]).toBeGreaterThan(24);
     psnr.slice(1).forEach((v, i) => expect(v).toBeGreaterThan(psnr[i] - 0.3));
-    expect(computeImagePsnr(picture, final!.image)).toBeGreaterThan(psnr[0] + 4);
+    expect(computeImagePsnr(picture, final!.image)).toBeGreaterThan(psnr[0] + 2);
   });
 
   it('keeps clean colours when the opening is lost or joined late', () => {

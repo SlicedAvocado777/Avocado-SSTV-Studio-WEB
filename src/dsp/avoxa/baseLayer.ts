@@ -19,7 +19,7 @@ import {
 } from './fft';
 import { demapSoftAnalogSymbols, mapSoftAnalogSymbols } from './fec';
 import { AVOXA_DATA_SYMBOLS, AVOXA_SOFT_DIMS_PER_FRAME, findGoldenCoprimeStep } from './modes';
-import { RESTORE_ITERATIONS, restoreBandLimited } from './restore';
+import { restoreBandLimited } from './restore';
 import type { AvoxaModeSpec } from './types';
 
 /** Chroma error weight relative to luma: colour blotches in flat sky are far more visible than luma grain. */
@@ -244,14 +244,15 @@ function buildBasePlan(spec: BaseLayerSpec, side: BaseLayerSideInfo, frames: num
   for (let j = 0, i = 0; j < total; j++, i = (i + step) % total) if (group[i] >= 0) order[group[i]].push(i);
 
   // Every coefficient once (strongest bands first if airtime is short), then extra copies wherever the
-  // power per copy is highest. The first step of a progressive picture and strong axes, whose loss
-  // is most visible, always get a second copy.
+  // power per copy is highest. A progressive picture always repeats its first step, which includes
+  // strong axes because their loss is most visible.
   const stages = spec.cutoff ? buildStageMap(spec) : null;
   const copies = new Uint16Array(total);
   let left = slotCount;
   if (stages) {
     for (let i = 0; i < total; i++) {
-      if (group[i] >= 0 && (stages[i] === 0 || gain[i] > 1)) copies[i] = 1;
+      if (gain[i] > 1) stages[i] = 0;
+      if (group[i] >= 0 && stages[i] === 0) copies[i] = 1;
     }
     left -= copies.reduce((a, b) => a + b, 0);
   }
@@ -509,13 +510,9 @@ const RESTORE_STRENGTH = 0.3;
 
 /**
  * All planes of a band-limited base (`spec.cutoff`), without the ripples and grain that `estimateBasePlane`
- * leaves. Much slower, so it runs step by step after the reception (see `restoreBandLimited`).
+ * leaves. Takes seconds, so it is meant for the finished picture, not for live updates.
  */
-export function* restoreBasePlanes(
-  state: BaseLayerState,
-  denoiseStrength = 0,
-  iterations = RESTORE_ITERATIONS,
-): Generator<void, Float32Array[]> {
+export function restoreBasePlanes(state: BaseLayerState, denoiseStrength = 0): Float32Array[] {
   let base = 0;
   const parts = state.spec.planes.map(({ width, height }, p) => {
     const n = width * height;
@@ -531,13 +528,12 @@ export function* restoreBasePlanes(
   // Lightness alone, then both colour planes together so that their edges coincide
   for (const group of [parts.slice(0, 1), parts.slice(1)]) {
     if (group.length === 0) continue;
-    const restored = yield* restoreBandLimited(
+    const restored = restoreBandLimited(
       group.map((g) => g.spectrum),
       group.map((g) => g.precision),
       group[0].width,
       group[0].height,
       RESTORE_STRENGTH + Math.max(0, denoiseStrength),
-      iterations,
     );
     planes.push(...restored);
   }
