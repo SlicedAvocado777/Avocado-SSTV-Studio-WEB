@@ -15,8 +15,8 @@ import { computeImagePsnr } from '../src/dsp/avoxa/channelSim';
 
 /**
  * The on-air format is frozen: released apps must keep understanding each other. If a test here fails, the
- * change breaks reception between versions. Give the new format one of the reserved wire indices 14 or 15
- * instead of updating these values.
+ * change breaks reception between versions. Give the new format an unused variant of wire index 14 (or
+ * index 15) instead of updating these values.
  */
 
 /** Test picture of `fixtures/avoxa_xs6.wav` (XS6, 4:3, 12 kHz). */
@@ -61,6 +61,7 @@ describe('Avoxa frozen on-air format', () => {
   it('keeps the frame layout and picture sizes of all modes', () => {
     const layoutOf = (modes: readonly AvoxaModeSpec[]) => modes.map((mode) => [
       mode.wireIndex,
+      ...(mode.wireVariant === undefined ? [] : [mode.wireVariant]),
       mode.id,
       mode.profile,
       mode.color,
@@ -72,6 +73,7 @@ describe('Avoxa frozen on-air format', () => {
     const hash = (modes: readonly AvoxaModeSpec[]) =>
       createHash('sha256').update(JSON.stringify(layoutOf(modes))).digest('hex').slice(0, 16);
     expect(hash(AVOXA_MODES.slice(0, 12))).toBe('ec8bc15aa2b38cc9');
-    expect(hash(AVOXA_MODES.slice(12))).toBe('1adcaa27ee945590');
+    expect(hash(AVOXA_MODES.slice(12, 14))).toBe('3b31c23def94fdaf');
+    expect(hash(AVOXA_MODES.slice(14))).toBe('1adcaa27ee945590');
   });
 });

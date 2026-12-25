@@ -3,11 +3,14 @@ import {
   AvoxaLiveDecoder,
   dct2D,
   decodeAvoxaOffline,
+  decodeSstvOffline,
   encodeAvoxa,
+  encodeSstv,
   getAvoxaDimensions,
+  getModeById,
   restoreAvoxaImage,
 } from '../src/dsp';
-import type { AvoxaAspectCode, AvoxaDecodedFrame, ImageBuffer } from '../src/dsp';
+import type { AvoxaAspectCode, AvoxaDecodedFrame, AvoxaModeId, ImageBuffer } from '../src/dsp';
 import { computeImagePsnr, computeImageSsim, simulateImpairedChannel } from '../src/dsp/avoxa/channelSim';
 
 const RATE = 12000;
@@ -26,7 +29,7 @@ function testPicture(width: number, height: number): ImageBuffer {
   return { width, height, data };
 }
 
-const send = (picture: ImageBuffer, mode: 'avoxa_uq47' | 'avoxa_uq64', aspectCode: AvoxaAspectCode = 0): Float32Array =>
+const send = (picture: ImageBuffer, mode: AvoxaModeId, aspectCode: AvoxaAspectCode = 0): Float32Array =>
   encodeAvoxa(picture, { sampleRate: RATE, mode, aspectCode }).samples;
 const restore = (frame: AvoxaDecodedFrame): ImageBuffer => restoreAvoxaImage(frame.retainedState.base);
 
@@ -114,5 +117,33 @@ describe('Avoxa all-analog UQ modes', () => {
     const late = decodeAvoxaOffline(audio.subarray(Math.round(0.3 * audio.length)), RATE)!;
     expect(late.lateJoin).toBe(true);
     expect(computeImagePsnr(picture, restore(late))).toBeGreaterThan(22);
+  });
+
+  it('delivers the quick 320x240 modes in every aspect ratio, whole or joined late', () => {
+    for (const mode of ['avoxa_uq9', 'avoxa_uq13'] as const) {
+      for (const aspect of [0, 1, 2, 3] as AvoxaAspectCode[]) {
+        const { width, height } = getAvoxaDimensions('320p', aspect);
+        const picture = testPicture(width, height);
+        const audio = send(picture, mode, aspect);
+        const channel = { seed: 20 + aspect, snrDb3kHz: 22, clockDriftPpm: 120, frequencyOffsetHz: 15 };
+        const frame = decodeAvoxaOffline(simulateImpairedChannel(audio, RATE, channel), RATE)!;
+        expect([frame.mode.id, frame.width, frame.height]).toEqual([mode, width, height]);
+        expect(frame.receivedFrames).toBe(frame.totalFrames);
+        expect(computeImageSsim(picture, restore(frame))).toBeGreaterThan(0.93);
+        const late = decodeAvoxaOffline(audio.subarray(Math.round(0.4 * audio.length)), RATE)!;
+        expect([late.mode.id, late.lateJoin]).toEqual([mode, true]);
+      }
+    }
+  });
+
+  it('beats Robot 36 in a quarter of its airtime', () => {
+    const picture = testPicture(320, 240);
+    const channel = { seed: 11, snrDb3kHz: 15, ssbPassbandFilter: true };
+    const robot = encodeSstv(picture, getModeById('robot36')!, { sampleRate: RATE });
+    const received = decodeSstvOffline(simulateImpairedChannel(robot.samples, RATE, channel), RATE)!;
+    const audio = send(picture, 'avoxa_uq9');
+    expect(audio.length).toBeLessThan(0.27 * robot.samples.length);
+    const frame = decodeAvoxaOffline(simulateImpairedChannel(audio, RATE, channel), RATE)!;
+    expect(computeImageSsim(picture, frame.image)).toBeGreaterThan(computeImageSsim(picture, received.image) + 0.1);
   });
 });

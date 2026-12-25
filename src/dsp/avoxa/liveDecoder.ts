@@ -14,7 +14,7 @@ import {
   AVOXA_BASEBAND_RATE,
   AVOXA_FRAME_MS,
   getAvoxaDimensions,
-  getAvoxaModeByWireIndex,
+  getAvoxaModeByHeader,
 } from './modes';
 import type { AvoxaAspectCode, AvoxaDecodedFrame, AvoxaDecoderStatus, AvoxaModeSpec } from './types';
 
@@ -262,7 +262,7 @@ export class AvoxaLiveDecoder {
       if (lateRe.length >= FRAME_SAMPLES * 4) lock = acquireAvoxaSignal(lateRe, lateIm);
       if (lock && !lock.lateJoin && lock.preambleMetric < MIN_PREAMBLE_METRIC) lock = null;
     }
-    const mode = lock && getAvoxaModeByWireIndex(lock.header.modeWireIndex);
+    const mode = lock && getAvoxaModeByHeader(lock.header);
     if (!lock) return;
     if (!mode) {
       // A Late-Join header rests on 8 CRC bits, too little to claim a newer format

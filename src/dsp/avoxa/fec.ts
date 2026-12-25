@@ -281,10 +281,10 @@ export function demodulatePi4QpskLlrs(
 // ---- High-Level Frame Codecs ----
 
 export interface AvoxaMicroHeader {
-  readonly modeWireIndex: number; // 4 bits (0..11)
+  readonly modeWireIndex: number; // 4 bits (0..14)
   readonly aspectCode: number;    // 2 bits (0..3)
   readonly beaconSlot: number;    // 6 bits (0..62 = beacon slot -> frameIndex = slot*10 + 9; 63 = preamble super-header)
-  readonly scaleCode: number;     // 8 bits (log-quantized L2 RMS)
+  readonly scaleCode: number;     // 8 bits (log-quantized L2 RMS; mode variant for wire index 14)
 }
 
 export const AVOXA_MICRO_HEADER_SYMS = 34; // (28 info bits + 6 tail) * 2 = 68 coded bits = 34 pi/4-QPSK symbols per copy
@@ -322,7 +322,7 @@ export function encodeMicroHeaderSymbols(
 
 /**
  * Decodes an `numCopies * 34`-symbol pi/4-QPSK micro-header with maximal-ratio LLR combining.
- * Returns `null` if CRC-8 fails. The mode index may belong to a newer format (12-15).
+ * Returns `null` if CRC-8 fails. The mode index may belong to a newer format.
  */
 export function decodeMicroHeaderSymbols(
   inRe: Float32Array,

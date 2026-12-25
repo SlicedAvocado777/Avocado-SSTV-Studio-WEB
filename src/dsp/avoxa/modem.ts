@@ -29,7 +29,7 @@ import {
   AVOXA_DATA_SYMBOLS,
   AVOXA_RRC_ALPHA,
   AVOXA_UW_SYMBOLS,
-  getAvoxaModeByWireIndex,
+  getAvoxaModeByHeader,
 } from './modes';
 
 const TWO_PI = 2 * Math.PI;
@@ -37,8 +37,12 @@ const TWO_PI = 2 * Math.PI;
 /** Decodes a beacon header. An unknown mode is a CRC-8 false alarm here: only a preamble may announce one. */
 function decodeBeaconHeader(re: Float32Array, im: Float32Array): AvoxaMicroHeader | null {
   const header = decodeMicroHeaderSymbols(re, im, AVOXA_UW_SYMBOLS, 2);
-  return header && getAvoxaModeByWireIndex(header.modeWireIndex) ? header : null;
+  return header && getAvoxaModeByHeader(header) ? header : null;
 }
+
+/** Whether two beacon headers announce the same mode and aspect ratio. */
+const sameFormat = (a: AvoxaMicroHeader, b: AvoxaMicroHeader): boolean =>
+  getAvoxaModeByHeader(a) === getAvoxaModeByHeader(b) && a.aspectCode === b.aspectCode;
 
 const OVERSAMPLE = 3; // 4800 Hz / 1600 Bd = 3 exact baseband samples per symbol
 const PRECURSOR_SYMS = 4; // 2.5 ms anti-causal precursor guard + 32 sym (20.0 ms) causal echo guard
@@ -809,8 +813,7 @@ export function detectLateJoinBeacon(
         const neighbor = probeBeaconAt(hit.exactDataStart + dSlot * beaconStride, testCfo);
         if (
           neighbor &&
-          neighbor.header.modeWireIndex === hit.header.modeWireIndex &&
-          neighbor.header.aspectCode === hit.header.aspectCode &&
+          sameFormat(neighbor.header, hit.header) &&
           neighbor.header.beaconSlot === hit.header.beaconSlot + dSlot
         ) {
           return candidateLock;
@@ -2139,10 +2142,7 @@ export function acquireAvoxaSignal(
           if (!bEq) continue;
           const bHdr = decodeBeaconHeader(bEq.dataRe, bEq.dataIm);
           if (bHdr && bHdr.beaconSlot === bSlot) {
-            const agree = decodedBeacons.find(
-              (prev) =>
-                prev.modeWireIndex === bHdr.modeWireIndex && prev.aspectCode === bHdr.aspectCode,
-            );
+            const agree = decodedBeacons.find((prev) => sameFormat(prev, bHdr));
             if (agree) {
               header = bHdr;
               startFrameIdx = 0;

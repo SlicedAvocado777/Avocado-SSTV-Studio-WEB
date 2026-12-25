@@ -28,7 +28,7 @@ import {
   forwardWavelet2D,
   getAvoxaFrameSchedule,
   getAvoxaModeById,
-  getAvoxaModeByWireIndex,
+  getAvoxaModeByHeader,
   getMacroTreeGrid,
   getModeById,
   imageToOklabPlanes,
@@ -453,7 +453,7 @@ interface RxDiag {
 function rxRaw(audio: Float32Array) {
   const bb = passbandAudioToBaseband(audio, SR);
   return receiveAvoxaBaseband(bb.re, bb.im, (hdr) => {
-    const m = getAvoxaModeByWireIndex(hdr.modeWireIndex);
+    const m = getAvoxaModeByHeader(hdr);
     if (!m) return null;
     const s = getAvoxaFrameSchedule(m);
     return { totalFrames: m.totalFrames, isBeaconFrame: (f: number) => s[f]?.role === 'beacon' };

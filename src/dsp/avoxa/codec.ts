@@ -44,7 +44,7 @@ import {
   getAvoxaDimensions,
   getAvoxaFrameSchedule,
   getAvoxaModeById,
-  getAvoxaModeByWireIndex,
+  getAvoxaModeByHeader,
   selectBestAvoxaAspect,
 } from './modes';
 import {
@@ -288,7 +288,7 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
       l2Sq += err * err;
     }
   }
-  const scaleCode = packL2Scale(Math.sqrt(l2Sq / Math.max(1, l2Capacity)));
+  const scaleCode = mode.wireVariant ?? packL2Scale(Math.sqrt(l2Sq / Math.max(1, l2Capacity)));
   const l2Scale = unpackL2Scale(scaleCode);
 
   // 6. Assemble all payload frame symbol blocks according to the mode's deterministic schedule
@@ -465,7 +465,7 @@ export function getAvoxaCoverage(frame: AvoxaDecodedFrame): AvoxaCoverage {
 
 /** What the receiver needs to know about the mode in a header (`null` = unknown / newer format). */
 export function getAvoxaStreamMeta(header: AvoxaMicroHeader): AvoxaStreamMeta | null {
-  const mode = getAvoxaModeByWireIndex(header.modeWireIndex);
+  const mode = getAvoxaModeByHeader(header);
   if (!mode) return null;
   const sched = getAvoxaFrameSchedule(mode);
   return { totalFrames: mode.totalFrames, isBeaconFrame: (f) => sched[f]?.role === 'beacon' };
@@ -481,7 +481,7 @@ export function decodeAvoxaOffline(audioSamples: Float32Array, sampleRate: numbe
 export function decodeReceivedAvoxa(rx: AvoxaModemRxResult | null): AvoxaDecodedFrame | null {
   if (!rx || rx.frames.length === 0) return null;
 
-  const mode = getAvoxaModeByWireIndex(rx.header.modeWireIndex);
+  const mode = getAvoxaModeByHeader(rx.header);
   if (!mode) return null;
   const aspectCode = (rx.header.aspectCode & 0x3) as AvoxaAspectCode;
   const { width, height } = getAvoxaDimensions(mode.tier, aspectCode);

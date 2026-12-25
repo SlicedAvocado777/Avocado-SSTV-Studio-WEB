@@ -7,7 +7,7 @@ import {
   MAX_RUN_LENGTH,
 } from '../src/dsp/avoxa/tileCoder';
 import { decodeAvoxaOffline, encodeAvoxa } from '../src/dsp/avoxa/codec';
-import { AVOXA_MODES, getAvoxaDimensions, getAvoxaModeByWireIndex } from '../src/dsp/avoxa/modes';
+import { AVOXA_MODES, getAvoxaDimensions, getAvoxaModeByHeader } from '../src/dsp/avoxa/modes';
 import type { AvoxaAspectCode } from '../src/dsp/avoxa/types';
 
 /** Deterministic Laplacian-ish coefficients whose energy is concentrated in one busy corner. */
@@ -115,8 +115,14 @@ describe('Avoxa content-adaptive L1 packets', () => {
     expect(decodeAvoxaOffline(samples, sampleRate)!.validL1Tiles).toBe(149);
   });
 
-  it('keeps wire indices 14 and 15 reserved for future formats', () => {
-    expect(AVOXA_MODES.map((m) => m.wireIndex)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
-    for (const reserved of [14, 15]) expect(getAvoxaModeByWireIndex(reserved)).toBeNull();
+  it('keeps wire index 15 and unknown variants of index 14 reserved for future formats', () => {
+    expect(AVOXA_MODES.map((m) => m.wireIndex)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 14, 12, 13]);
+    for (const mode of AVOXA_MODES) {
+      // Only the modes on index 14 read the scale as a variant
+      const scaleCode = mode.wireVariant ?? 77;
+      expect(getAvoxaModeByHeader({ modeWireIndex: mode.wireIndex, scaleCode })).toBe(mode);
+    }
+    expect(getAvoxaModeByHeader({ modeWireIndex: 14, scaleCode: 2 })).toBeNull();
+    expect(getAvoxaModeByHeader({ modeWireIndex: 15, scaleCode: 0 })).toBeNull();
   });
 });

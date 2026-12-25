@@ -14,6 +14,8 @@ export type AvoxaModeId =
   | 'avoxa_m16_bw'
   | 'avoxa_l32_bw'
   | 'avoxa_uhd48_bw'
+  | 'avoxa_uq9'
+  | 'avoxa_uq13'
   | 'avoxa_uq47'
   | 'avoxa_uq64';
 
@@ -34,8 +36,10 @@ export type AvoxaChannelProfile = 'std' | 'dx';
 
 export interface AvoxaModeSpec {
   readonly id: AvoxaModeId;
-  /** Compact 4-bit wire index (0..13) carried in Preamble and Beacon micro-headers. */
+  /** Compact 4-bit wire index (0..14) carried in Preamble and Beacon micro-headers. */
   readonly wireIndex: number;
+  /** Tells apart the modes that share wire index 14; sent in the header's otherwise unused L2 scale. */
+  readonly wireVariant?: number;
   readonly name: string;
   readonly shortName: string;
   readonly tier: AvoxaResolutionTier;
