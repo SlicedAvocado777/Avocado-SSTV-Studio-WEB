@@ -283,7 +283,7 @@ export function demodulatePi4QpskLlrs(
 export interface AvoxaMicroHeader {
   readonly modeWireIndex: number; // 4 bits (0..14)
   readonly aspectCode: number;    // 2 bits (0..3)
-  readonly beaconSlot: number;    // 6 bits (0..62 = beacon slot -> frameIndex = slot*10 + 9; 63 = preamble super-header)
+  readonly beaconSlot: number;    // 6 bits on air (beacon slot -> frameIndex = slot*10 + 9; 63 = preamble super-header)
   readonly scaleCode: number;     // 8 bits (log-quantized L2 RMS; mode variant for wire index 14)
 }
 

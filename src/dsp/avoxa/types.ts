@@ -18,7 +18,8 @@ export type AvoxaModeId =
   | 'avoxa_uq13'
   | 'avoxa_uq47'
   | 'avoxa_uq64'
-  | 'avoxa_uq96';
+  | 'avoxa_uq96'
+  | 'avoxa_uq144';
 
 /**
  * 2-bit aspect ratio code transmitted in Preamble and periodic 1.6s Beacon headers:
@@ -39,7 +40,10 @@ export interface AvoxaModeSpec {
   readonly id: AvoxaModeId;
   /** Compact 4-bit wire index (0..14) carried in Preamble and Beacon micro-headers. */
   readonly wireIndex: number;
-  /** Tells apart the modes that share wire index 14; sent in the header's otherwise unused L2 scale. */
+  /**
+   * Tells apart the modes that share wire index 14; sent in the header's otherwise unused L2 scale. A mode with
+   * more than 64 beacons also takes the next variant.
+   */
   readonly wireVariant?: number;
   readonly name: string;
   readonly shortName: string;

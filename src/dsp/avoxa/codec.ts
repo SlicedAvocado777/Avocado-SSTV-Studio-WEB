@@ -38,6 +38,7 @@ import {
   AVOXA_DATA_SYMBOLS,
   AVOXA_L1_BYTES_DX,
   AVOXA_L1_BYTES_STD,
+  AVOXA_PREAMBLE_SLOT,
   AVOXA_SOFT_DIMS_PER_FRAME,
   AVOXA_UW_SYMBOLS,
   findGoldenCoprimeStep,
@@ -46,6 +47,7 @@ import {
   getAvoxaModeById,
   getAvoxaModeByHeader,
   selectBestAvoxaAspect,
+  toAvoxaHeaderSlot,
 } from './modes';
 import {
   AVOXA_UW_IM,
@@ -309,8 +311,7 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
       const bHdr: AvoxaMicroHeader = {
         modeWireIndex: mode.wireIndex,
         aspectCode,
-        beaconSlot: entry.roleSlot,
-        scaleCode,
+        ...toAvoxaHeaderSlot(entry.roleSlot, scaleCode),
       };
       encodeMicroHeaderSymbols(bHdr, re, im, AVOXA_UW_SYMBOLS, 2);
       encodeSideInfoSymbols(sideInfo, re, im, AVOXA_UW_SYMBOLS + BEACON_HEADER_SYMS);
@@ -351,7 +352,7 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
   const superHeader: AvoxaMicroHeader = {
     modeWireIndex: mode.wireIndex,
     aspectCode,
-    beaconSlot: 63,
+    beaconSlot: AVOXA_PREAMBLE_SLOT,
     scaleCode,
   };
 

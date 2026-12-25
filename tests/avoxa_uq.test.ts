@@ -7,7 +7,10 @@ import {
   encodeAvoxa,
   encodeSstv,
   getAvoxaDimensions,
+  getAvoxaStreamMeta,
   getModeById,
+  passbandAudioToBaseband,
+  receiveAvoxaBaseband,
   restoreAvoxaImage,
 } from '../src/dsp';
 import type { AvoxaAspectCode, AvoxaDecodedFrame, AvoxaModeId, ImageBuffer } from '../src/dsp';
@@ -31,6 +34,10 @@ function testPicture(width: number, height: number): ImageBuffer {
 
 const send = (picture: ImageBuffer, mode: AvoxaModeId, aspectCode: AvoxaAspectCode = 0): Float32Array =>
   encodeAvoxa(picture, { sampleRate: RATE, mode, aspectCode }).samples;
+const basebandOf = (audio: Float32Array): [Float32Array, Float32Array] => {
+  const { re, im } = passbandAudioToBaseband(audio, RATE);
+  return [re, im];
+};
 const restore = (frame: AvoxaDecodedFrame): ImageBuffer => restoreAvoxaImage(frame.retainedState.base);
 
 /** Standard deviation of green in the flat area next to the frame, where ripples and grain would show. */
@@ -145,6 +152,28 @@ describe('Avoxa all-analog UQ modes', () => {
       expect([frame.mode.id, frame.width, frame.height]).toEqual(['avoxa_uq96', width, height]);
       expect(frame.receivedFrames).toBe(frame.totalFrames);
       expect(computeImageSsim(picture, restore(frame))).toBeGreaterThan(0.95);
+    }
+  }, 20000);
+
+  it('delivers 1280x960 pictures and finds its place in every part of the long transmission', () => {
+    const picture = testPicture(1280, 960);
+    const signal = send(picture, 'avoxa_uq144');
+    const audio = new Float32Array(signal.length + RATE); // a recording goes on for a moment
+    audio.set(signal);
+    const channel = { seed: 50, snrDb3kHz: 22, clockDriftPpm: 900, frequencyOffsetHz: 15 };
+    const frame = decodeAvoxaOffline(simulateImpairedChannel(audio, RATE, channel), RATE)!;
+    expect([frame.mode.id, frame.width, frame.height]).toEqual(['avoxa_uq144', 1280, 960]);
+    expect(frame.receivedFrames).toBe(frame.totalFrames);
+    expect(computeImageSsim(picture, restore(frame))).toBeGreaterThan(0.95);
+    // Beacons before, around and after the slot number that marks a preamble (102.9 s)
+    for (const from of [60, 101.5, 102.5, 104, 120]) {
+      const received = receiveAvoxaBaseband(
+        ...basebandOf(audio.subarray(Math.round(from * RATE), Math.round((from + 9) * RATE))),
+        getAvoxaStreamMeta,
+      )!;
+      expect(received.lateJoin).toBe(true);
+      const first = received.frames[0].frameIndex;
+      expect(Math.abs(0.64 + first * 0.16 - from)).toBeLessThan(0.33);
     }
   }, 20000);
 

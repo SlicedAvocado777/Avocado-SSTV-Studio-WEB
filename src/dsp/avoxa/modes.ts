@@ -168,7 +168,7 @@ const EXTENDED_WIRE_INDEX = 14;
  * Complete Avoxa mode lineup:
  * 1..8: Color series (Standard Rate-3/4 & Tough HF-DX Rate-1/2, both pi/4-QPSK)
  * 9..12: Monochrome / BW Express series (~33% faster, pure OKLab L channel)
- * 13..17: UQ series, all-analog: evenly soft instead of patchy, no digital detail that can break up. The
+ * 13..18: UQ series, all-analog: evenly soft instead of patchy, no digital detail that can break up. The
  *         cut-offs are as high as one transmission of every coefficient allows
  */
 export const AVOXA_MODES: readonly AvoxaModeSpec[] = [
@@ -206,12 +206,26 @@ export const AVOXA_MODES: readonly AvoxaModeSpec[] = [
   buildMode(13, 'avoxa_uq64', 'UQ64', '640p', 'std', true, 395, 356, 0, [0.697, 0.5635]),
   // 17. Avoxa UQ96 — 96.00 s (960p Color HD, all-analog)
   buildMode(EXTENDED_WIRE_INDEX, 'avoxa_uq96', 'UQ96', '960p', 'std', true, 596, 537, 0, [0.55, 0.42], 2),
+  // 18. Avoxa UQ144 — 143.84 s (1280p 1.23MP Color Ultra-HD, all-analog); variants 3 and 4
+  buildMode(EXTENDED_WIRE_INDEX, 'avoxa_uq144', 'UQ144', '1280p', 'std', true, 895, 806, 0, [0.52, 0.35], 3),
 ];
 
 const MODE_BY_ID = new Map<AvoxaModeId, AvoxaModeSpec>(AVOXA_MODES.map((m) => [m.id, m]));
+/** Beacons that the 6-bit slot of a header can count; longer modes continue with the next variant. */
+const HEADER_SLOTS = 64;
+/** Slot value that marks a preamble. The one beacon of a long mode with this value cannot serve a late join. */
+export const AVOXA_PREAMBLE_SLOT = 63;
+
 const wireKey = (wireIndex: number, variant: number): number =>
   wireIndex === EXTENDED_WIRE_INDEX ? 256 * wireIndex + variant : wireIndex;
-const MODE_BY_WIRE = new Map(AVOXA_MODES.map((m) => [wireKey(m.wireIndex, m.wireVariant ?? 0), m]));
+const MODE_BY_WIRE = new Map(
+  AVOXA_MODES.flatMap((m) =>
+    Array.from({ length: Math.ceil(m.beaconFrames / HEADER_SLOTS) }, (_, part) => [
+      wireKey(m.wireIndex, (m.wireVariant ?? 0) + part),
+      m,
+    ] as const),
+  ),
+);
 
 export function getAvoxaModeById(id: string): AvoxaModeSpec {
   return MODE_BY_ID.get(id as AvoxaModeId) ?? MODE_BY_ID.get('avoxa_m24')!;
@@ -226,6 +240,19 @@ export function getAvoxaModeByHeader(header: {
   readonly scaleCode: number;
 }): AvoxaModeSpec | null {
   return MODE_BY_WIRE.get(wireKey(header.modeWireIndex, header.scaleCode)) ?? null;
+}
+
+/** Header fields that tell where in the transmission beacon `beacon` (0, 1, ...) is. */
+export function toAvoxaHeaderSlot(beacon: number, scaleCode: number): { beaconSlot: number; scaleCode: number } {
+  return { beaconSlot: beacon % HEADER_SLOTS, scaleCode: scaleCode + Math.floor(beacon / HEADER_SLOTS) };
+}
+
+/** Inverse of `toAvoxaHeaderSlot` for a received header of `mode`. */
+export function fromAvoxaHeaderSlot(
+  mode: AvoxaModeSpec,
+  header: { readonly beaconSlot: number; readonly scaleCode: number },
+): number {
+  return header.beaconSlot + (mode.wireVariant === undefined ? 0 : HEADER_SLOTS * (header.scaleCode - mode.wireVariant));
 }
 
 function gcd(a: number, b: number): number {

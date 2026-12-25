@@ -27,17 +27,25 @@ import {
   AVOXA_BLOCK_SYMBOLS,
   AVOXA_CENTER_HZ,
   AVOXA_DATA_SYMBOLS,
+  AVOXA_PREAMBLE_SLOT,
   AVOXA_RRC_ALPHA,
   AVOXA_UW_SYMBOLS,
+  fromAvoxaHeaderSlot,
   getAvoxaModeByHeader,
 } from './modes';
 
 const TWO_PI = 2 * Math.PI;
 
-/** Decodes a beacon header. An unknown mode is a CRC-8 false alarm here: only a preamble may announce one. */
+/**
+ * Decodes a beacon header; its `beaconSlot` counts through the whole transmission. An unknown mode is a CRC-8
+ * false alarm here: only a preamble may announce one.
+ */
 function decodeBeaconHeader(re: Float32Array, im: Float32Array): AvoxaMicroHeader | null {
   const header = decodeMicroHeaderSymbols(re, im, AVOXA_UW_SYMBOLS, 2);
-  return header && getAvoxaModeByHeader(header) ? header : null;
+  const mode = header && getAvoxaModeByHeader(header);
+  if (!mode || header.beaconSlot === AVOXA_PREAMBLE_SLOT) return null;
+  const beaconSlot = fromAvoxaHeaderSlot(mode, header);
+  return beaconSlot < mode.beaconFrames ? { ...header, beaconSlot } : null;
 }
 
 /** Whether two beacon headers announce the same mode and aspect ratio. */
@@ -721,7 +729,7 @@ export function detectLateJoinBeacon(
     const eq = equalizeSingleBeaconProbe(matched.re, matched.im, localOffset + fineOff);
     if (!eq) return null;
     const hdr = decodeBeaconHeader(eq.dataRe, eq.dataIm);
-    if (!hdr || hdr.beaconSlot >= 63) return null;
+    if (!hdr) return null;
     return { exactDataStart, header: hdr };
   };
 
@@ -2107,9 +2115,9 @@ export function acquireAvoxaSignal(
           AVOXA_UW_SYMBOLS,
           5,
         );
-        if (candHdr && candHdr.beaconSlot === 63) break;
+        if (candHdr && candHdr.beaconSlot === AVOXA_PREAMBLE_SLOT) break;
       }
-      if (candHdr && candHdr.beaconSlot === 63) {
+      if (candHdr && candHdr.beaconSlot === AVOXA_PREAMBLE_SLOT) {
         header = candHdr;
         startFrameIdx = 0;
         frame0DataStart = winStart + refinedLocalSym0 + PRE_PAYLOAD_SYMBOLS * OVERSAMPLE;
