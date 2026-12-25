@@ -66,16 +66,16 @@ function transmit(
 }
 
 describe('Avoxa L0 base layer', () => {
-  it('fits the side info and reconstructs every mode at high SNR', () => {
-    for (const mode of AVOXA_MODES) {
+  it('fits the side info and reconstructs every thumbnail base at high SNR', () => {
+    for (const mode of AVOXA_MODES.filter((m) => !m.analogCutoff)) {
       const { width, height } = getAvoxaDimensions(mode.tier, 3);
-      const spec = getBaseLayerSpec(width, height, mode.color, mode.waveletLevels);
+      const spec = getBaseLayerSpec(width, height, mode);
       for (const rms of transmit(spec, makeLlPlanes(spec), mode.l0Frames, 30)) expect(rms).toBeLessThan(1);
     }
   });
 
   it('keeps flat colour clean at low SNR and degrades gracefully when most frames are lost', () => {
-    const spec = getBaseLayerSpec(640, 480, true, 3);
+    const spec = getBaseLayerSpec(640, 480, { color: true, waveletLevels: 3 });
     const planes = makeLlPlanes(spec);
     const [luma, a, b] = transmit(spec, planes, 30, 4);
     expect(luma).toBeLessThan(5);
@@ -87,7 +87,7 @@ describe('Avoxa L0 base layer', () => {
   });
 
   it('falls back to a neutral base without side info', () => {
-    const spec = getBaseLayerSpec(320, 240, true, 3);
+    const spec = getBaseLayerSpec(320, 240, { color: true, waveletLevels: 3 });
     const est = estimateBasePlane(decodeBaseLayer(spec, null, new Array(8).fill(undefined)), 0);
     expect(est.every((v) => v === 0)).toBe(true);
   });

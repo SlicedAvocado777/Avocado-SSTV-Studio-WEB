@@ -218,43 +218,6 @@ export function receivedBlockMean(perOutput: Float32Array, seed: number): Float3
   return out;
 }
 
-const DCT_BASIS = new Map<number, Float64Array>();
-
-function dctBasis(n: number): Float64Array {
-  let basis = DCT_BASIS.get(n);
-  if (!basis) {
-    basis = new Float64Array(n * n);
-    for (let k = 0; k < n; k++) {
-      const scale = Math.sqrt((k === 0 ? 1 : 2) / n);
-      for (let i = 0; i < n; i++) basis[k * n + i] = scale * Math.cos((Math.PI * (i + 0.5) * k) / n);
-    }
-    DCT_BASIS.set(n, basis);
-  }
-  return basis;
-}
-
-/** Orthonormal 2D DCT-II (or its inverse) of a small raster of any size. */
-export function dct2D(input: Float32Array, width: number, height: number, inverse: boolean): Float32Array {
-  const bw = dctBasis(width);
-  const bh = dctBasis(height);
-  const rows = new Float64Array(width * height);
-  for (let y = 0; y < height; y++) {
-    for (let k = 0; k < width; k++) {
-      let sum = 0;
-      for (let i = 0; i < width; i++) sum += input[y * width + i] * (inverse ? bw[i * width + k] : bw[k * width + i]);
-      rows[y * width + k] = sum;
-    }
-  }
-  const out = new Float64Array(width * height);
-  for (let k = 0; k < height; k++) {
-    for (let i = 0; i < height; i++) {
-      const c = inverse ? bh[i * height + k] : bh[k * height + i];
-      for (let x = 0; x < width; x++) out[k * width + x] += c * rows[i * width + x];
-    }
-  }
-  return Float32Array.from(out);
-}
-
 function findIntraCoprime(n: number, seed: number): number {
   if (n <= 1) return 1;
   let cand = ((seed >>> 3) % (n - 1)) + 1;

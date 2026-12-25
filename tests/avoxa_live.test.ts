@@ -179,7 +179,7 @@ describe('Avoxa live decoder', () => {
 
   it('reports a newer format instead of decoding garbage', () => {
     const frames = Array.from({ length: 12 }, () => new Float32Array(AVOXA_DATA_SYMBOLS).fill(0.7));
-    const header = { modeWireIndex: 12, aspectCode: 0, beaconSlot: 63, scaleCode: 128 };
+    const header = { modeWireIndex: 14, aspectCode: 0, beaconSlot: 63, scaleCode: 128 };
     const bb = transmitAvoxaBaseband(header, frames, frames);
     let unsupported = 0;
     let locks = 0;

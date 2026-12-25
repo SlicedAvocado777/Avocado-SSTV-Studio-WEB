@@ -10,12 +10,12 @@ import {
   getAvoxaDimensions,
   getAvoxaFrameSchedule,
 } from '../src/dsp';
-import type { AvoxaAspectCode, ImageBuffer } from '../src/dsp';
+import type { AvoxaAspectCode, AvoxaModeSpec, ImageBuffer } from '../src/dsp';
 import { computeImagePsnr } from '../src/dsp/avoxa/channelSim';
 
 /**
  * The on-air format is frozen: released apps must keep understanding each other. If a test here fails, the
- * change breaks reception between versions. Give the new format one of the reserved wire indices 12..15
+ * change breaks reception between versions. Give the new format one of the reserved wire indices 14 or 15
  * instead of updating these values.
  */
 
@@ -59,7 +59,7 @@ describe('Avoxa frozen on-air format', () => {
   });
 
   it('keeps the frame layout and picture sizes of all modes', () => {
-    const layout = AVOXA_MODES.map((mode) => [
+    const layoutOf = (modes: readonly AvoxaModeSpec[]) => modes.map((mode) => [
       mode.wireIndex,
       mode.id,
       mode.profile,
@@ -67,7 +67,11 @@ describe('Avoxa frozen on-air format', () => {
       mode.waveletLevels,
       ([0, 1, 2, 3] as AvoxaAspectCode[]).map((a) => Object.values(getAvoxaDimensions(mode.tier, a))),
       getAvoxaFrameSchedule(mode).map((e) => [e.role, e.targetIndex]),
+      ...(mode.analogCutoff ?? []),
     ]);
-    expect(createHash('sha256').update(JSON.stringify(layout)).digest('hex').slice(0, 16)).toBe('ec8bc15aa2b38cc9');
+    const hash = (modes: readonly AvoxaModeSpec[]) =>
+      createHash('sha256').update(JSON.stringify(layoutOf(modes))).digest('hex').slice(0, 16);
+    expect(hash(AVOXA_MODES.slice(0, 12))).toBe('ec8bc15aa2b38cc9');
+    expect(hash(AVOXA_MODES.slice(12))).toBe('1adcaa27ee945590');
   });
 });

@@ -13,7 +13,9 @@ export type AvoxaModeId =
   | 'avoxa_xs5_bw'
   | 'avoxa_m16_bw'
   | 'avoxa_l32_bw'
-  | 'avoxa_uhd48_bw';
+  | 'avoxa_uhd48_bw'
+  | 'avoxa_uq47'
+  | 'avoxa_uq64';
 
 /**
  * 2-bit aspect ratio code transmitted in Preamble and periodic 1.6s Beacon headers:
@@ -32,7 +34,7 @@ export type AvoxaChannelProfile = 'std' | 'dx';
 
 export interface AvoxaModeSpec {
   readonly id: AvoxaModeId;
-  /** Compact 4-bit wire index (0..11) carried in Preamble and Beacon micro-headers. */
+  /** Compact 4-bit wire index (0..13) carried in Preamble and Beacon micro-headers. */
   readonly wireIndex: number;
   readonly name: string;
   readonly shortName: string;
@@ -41,6 +43,11 @@ export interface AvoxaModeSpec {
   readonly color: boolean;
   /** Wavelet decomposition depth (3 for 320p..960p, 4 for 1280p Ultra-HD). */
   readonly waveletLevels: 3 | 4;
+  /**
+   * Only set for the all-analog modes: instead of a thumbnail plus wavelet detail, L0 carries the full-size
+   * picture up to these spatial frequencies (lightness, colour; fraction of the plane's resolution).
+   */
+  readonly analogCutoff?: readonly [number, number];
   /** Total payload UW-SC-FDE blocks (each 256 symbols = 160.0 ms at 1600 Bd). */
   readonly totalFrames: number;
   /** Number of L0 (soft-analog LL base) frames. */
@@ -144,7 +151,7 @@ export interface AvoxaWaveletRetainedState {
   readonly levels: 3 | 4;
   /** Combined soft-analog observations of the L0 `LL` thumbnails and their band statistics. */
   readonly base: BaseLayerState;
-  /** Decoded digital L1 AC wavelet coefficients across the full wavelet buffers. */
+  /** Decoded digital L1 AC wavelet coefficients across the full wavelet buffers (empty in all-analog modes). */
   readonly l1WaveletL: Float32Array;
   readonly l1WaveletA: Float32Array | null;
   readonly l1WaveletB: Float32Array | null;

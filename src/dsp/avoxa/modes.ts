@@ -128,6 +128,7 @@ function buildMode(
   totalFrames: number,
   l0Frames: number,
   l1Frames: number,
+  analogCutoff?: readonly [number, number],
 ): AvoxaModeSpec {
   const waveletLevels: 3 | 4 = tier === '1280p' ? 4 : 3;
   // Every 10th frame (frames 9, 19, 29, ...) is a Late-Join Beacon + L0 side-info frame
@@ -145,6 +146,7 @@ function buildMode(
     profile,
     color,
     waveletLevels,
+    analogCutoff,
     totalFrames,
     l0Frames,
     l1Frames,
@@ -155,9 +157,11 @@ function buildMode(
 }
 
 /**
- * Complete official 12-mode Avoxa specification lineup:
+ * Complete Avoxa mode lineup in wire-index order:
  * 1..8: Color series (Standard Rate-3/4 & Tough HF-DX Rate-1/2, both pi/4-QPSK)
  * 9..12: Monochrome / BW Express series (~33% faster, pure OKLab L channel)
+ * 13..14: UQ series, all-analog: evenly soft instead of patchy, no digital detail that can break up. The
+ *         cut-offs are as high as one transmission of every coefficient allows
  */
 export const AVOXA_MODES: readonly AvoxaModeSpec[] = [
   // 1. Avoxa XS6 — 6.40 s (320p Color Fast)
@@ -184,16 +188,20 @@ export const AVOXA_MODES: readonly AvoxaModeSpec[] = [
   buildMode(10, 'avoxa_l32_bw', 'L32 BW', '960p', 'std', false, 196, 42, 126),
   // 12. Avoxa UHD48 BW — 48.00 s (1280p 1.23MP Monochrome Document, TOT-safe)
   buildMode(11, 'avoxa_uhd48_bw', 'UHD48 BW', '1280p', 'std', false, 296, 24, 226),
+  // 13. Avoxa UQ47 — 47.20 s (640p Color, all-analog)
+  buildMode(12, 'avoxa_uq47', 'UQ47', '640p', 'std', true, 291, 262, 0, [0.5635, 0.5635]),
+  // 14. Avoxa UQ64 — 63.84 s (640p Color, all-analog, finer lightness detail)
+  buildMode(13, 'avoxa_uq64', 'UQ64', '640p', 'std', true, 395, 356, 0, [0.697, 0.5635]),
 ];
 
 const MODE_BY_ID = new Map<AvoxaModeId, AvoxaModeSpec>(AVOXA_MODES.map((m) => [m.id, m]));
 const MODE_BY_WIRE = new Map<number, AvoxaModeSpec>(AVOXA_MODES.map((m) => [m.wireIndex, m]));
 
 export function getAvoxaModeById(id: string): AvoxaModeSpec {
-  return MODE_BY_ID.get(id as AvoxaModeId) ?? AVOXA_MODES[3]; // default: Avoxa M24
+  return MODE_BY_ID.get(id as AvoxaModeId) ?? MODE_BY_ID.get('avoxa_m24')!;
 }
 
-/** `null` for wire indices 12..15: they are reserved for future formats, so receivers must not guess a mode. */
+/** `null` for wire indices 14 and 15: they are reserved for future formats, so receivers must not guess a mode. */
 export function getAvoxaModeByWireIndex(wireIndex: number): AvoxaModeSpec | null {
   return MODE_BY_WIRE.get(wireIndex) ?? null;
 }

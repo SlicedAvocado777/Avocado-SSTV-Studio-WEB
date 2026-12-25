@@ -4,6 +4,7 @@
  *   travel digitally in every beacon
  * - Layer L1: content-adaptive zero-tree FEC edge packets (`tileCoder.ts`, `pi/4-QPSK` R3/4 Std / R1/2 DX)
  * - Layer L2: LLSE-weighted soft-analog refinement of the coarse detail bands
+ * The all-analog modes (`mode.analogCutoff`) send nothing but a full-size L0.
  */
 
 import { VOX_TONE_MS, VOX_TONES_HZ } from '../modes';
@@ -17,8 +18,10 @@ import {
   getBaseLayerSpec,
   packBaseSideInfo,
   receiveSoftFrame,
+  restoreBasePlanes,
   unpackBaseSideInfo,
 } from './baseLayer';
+import type { BaseLayerState } from './baseLayer';
 import { scrambleFrameHadamard } from './fft';
 import {
   accumulateSideInfo,
@@ -235,18 +238,20 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
   const waveA = planes.planeA;
   const waveB = planes.planeB;
 
-  forwardWavelet2D(waveL, width, height, mode.waveletLevels);
-  if (mode.color && waveA && waveB) {
-    forwardWavelet2D(waveA, width >> 1, height >> 1, mode.waveletLevels);
-    forwardWavelet2D(waveB, width >> 1, height >> 1, mode.waveletLevels);
+  if (!mode.analogCutoff) {
+    forwardWavelet2D(waveL, width, height, mode.waveletLevels);
+    if (waveA && waveB) {
+      forwardWavelet2D(waveA, width >> 1, height >> 1, mode.waveletLevels);
+      forwardWavelet2D(waveB, width >> 1, height >> 1, mode.waveletLevels);
+    }
   }
 
   const l2Capacity = mode.l2Frames * AVOXA_SOFT_DIMS_PER_FRAME;
   const maps = buildSubbandMaps(width, height, mode.color, mode.waveletLevels, l2Capacity);
 
-  // 3. Encode the L0 base (`LL` thumbnails) as power-allocated soft-analog frames + digital side info
+  // 3. Encode the L0 base (`LL` thumbnails or whole planes) as power-allocated soft-analog frames + digital side info
   const wavePlanes = waveA && waveB ? [waveL, waveA, waveB] : [waveL];
-  const baseSpec = getBaseLayerSpec(width, height, mode.color, mode.waveletLevels);
+  const baseSpec = getBaseLayerSpec(width, height, mode);
   const llPlanes = wavePlanes.map((plane, p) => {
     const { width: llW, height: llH } = baseSpec.planes[p];
     const ll = new Float32Array(llW * llH);
@@ -266,12 +271,10 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
     levels: mode.waveletLevels,
   };
 
-  const { packets: l1Packets, recon: recPlanes } = encodeL1Layer(
-    sliceSpec,
-    mode.l1Frames,
-    l1PacketBytes,
-    wavePlanes,
-  );
+  const { packets: l1Packets, recon: recPlanes } =
+    mode.l1Frames > 0
+      ? encodeL1Layer(sliceSpec, mode.l1Frames, l1PacketBytes, wavePlanes)
+      : { packets: [], recon: [] };
 
   // 5. Compute exact L2 residual vector `E = W - W_L1_recon` across prioritized AC subbands
   const rawL2 = new Float32Array(l2Capacity);
@@ -375,6 +378,31 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
 
 // ---- Lossless Wavelet Reconstruction & Post-Decode Adjustment Redraw ----
 
+/** Picture of an all-analog mode, whose base planes already have full size. */
+function basePlanesToImage(base: BaseLayerState, planes: readonly Float32Array[]): ImageBuffer {
+  const { width, height } = base.spec.planes[0];
+  const [planeL, planeA = null, planeB = null] = planes;
+  return oklabPlanesToImage({ width, height, color: planes.length > 1, planeL, planeA, planeB });
+}
+
+/**
+ * Final picture of an all-analog mode (`mode.analogCutoff`) without ripples and grain. Takes seconds, so it
+ * yields regularly; `finishRestoration` runs it in one go.
+ */
+export function* restoreAvoxaImage(
+  base: BaseLayerState,
+  adjustments?: AvoxaRedrawAdjustments,
+): Generator<void, ImageBuffer> {
+  return basePlanesToImage(base, yield* restoreBasePlanes(base, adjustments?.denoiseStrength));
+}
+
+export function finishRestoration<T>(steps: Generator<void, T>): T {
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
 /**
  * Reconstructs an RGBA `ImageBuffer` from retained Avoxa wavelet subband state in milliseconds,
  * applying optimal Wiener/LLSE residual weighting and optional DX soft denoising.
@@ -384,6 +412,10 @@ export function reconstructAvoxaImage(
   adjustments?: AvoxaRedrawAdjustments,
 ): ImageBuffer {
   const { width, height, color, levels } = state;
+  const denoise = adjustments?.denoiseStrength ?? 0;
+  if (state.base.spec.cutoff) {
+    return basePlanesToImage(state.base, state.base.spec.planes.map((_, p) => estimateBasePlane(state.base, p, denoise)));
+  }
   const maps = buildSubbandMaps(width, height, color, levels, state.l2Residual.length);
 
   const workL = state.l1WaveletL.slice();
@@ -407,7 +439,6 @@ export function reconstructAvoxaImage(
   }
 
   // 2. Estimate the L0 `LL` thumbnails from all received copies
-  const denoise = adjustments?.denoiseStrength ?? 0;
   const work = workA && workB ? [workL, workA, workB] : [workL];
   work.forEach((plane, p) => {
     const ll = estimateBasePlane(state.base, p, denoise);
@@ -475,9 +506,10 @@ export function decodeReceivedAvoxa(rx: AvoxaModemRxResult | null): AvoxaDecoded
   const l0Blocks: Array<DemodulatedFrameBlock | undefined> = new Array(mode.l0Frames).fill(undefined);
   const sideInfoLlrs = new Float32Array(AVOXA_SIDE_INFO_SYMS * 2);
 
-  const l1WaveletL = new Float32Array(width * height);
-  const l1WaveletA = mode.color ? new Float32Array((width >> 1) * (height >> 1)) : null;
-  const l1WaveletB = mode.color ? new Float32Array((width >> 1) * (height >> 1)) : null;
+  const l1Size = mode.analogCutoff ? 0 : width * height;
+  const l1WaveletL = new Float32Array(l1Size);
+  const l1WaveletA = mode.color ? new Float32Array(l1Size >> 2) : null;
+  const l1WaveletB = mode.color ? new Float32Array(l1Size >> 2) : null;
 
   const sliceSpec = {
     width,
@@ -522,7 +554,7 @@ export function decodeReceivedAvoxa(rx: AvoxaModemRxResult | null): AvoxaDecoded
     }
   }
 
-  const baseSpec = getBaseLayerSpec(width, height, mode.color, mode.waveletLevels);
+  const baseSpec = getBaseLayerSpec(width, height, mode);
   const sideBits = decodeSideInfo(sideInfoLlrs);
   const base = decodeBaseLayer(baseSpec, sideBits && unpackBaseSideInfo(baseSpec, sideBits), l0Blocks);
 
@@ -549,6 +581,8 @@ export function decodeReceivedAvoxa(rx: AvoxaModemRxResult | null): AvoxaDecoded
 
   // L2 refines the L1 result, so it only applies where a Macro-Tree arrived completely
   for (let m = 0; m < totalMacroTrees; m++) validMacroTrees[m] = validMacroTrees[m] === MACRO_TREE_COMPLETE ? 1 : 0;
+  // Every analog frame improves the whole picture: there are no blocks that could be missing
+  if (mode.analogCutoff) validMacroTrees.fill(1);
 
   const retainedState: AvoxaWaveletRetainedState = {
     width,

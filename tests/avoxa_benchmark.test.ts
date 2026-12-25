@@ -198,7 +198,7 @@ function toOklabGrayImage(img: ImageBuffer): ImageBuffer {
   return { width: img.width, height: img.height, data: out };
 }
 
-describe('Avoxa Phase 2: 2D CDF 9/7 Wavelet, 12-Mode HDA Codec & Impaired Channel Benchmark', () => {
+describe('Avoxa Phase 2: 2D CDF 9/7 Wavelet, 14-Mode HDA Codec & Impaired Channel Benchmark', () => {
   it('reconstructs 3-level and 4-level 2D CDF 9/7 wavelet transform to float32 precision (>100 dB)', () => {
     const w = 128;
     const h = 96;
@@ -221,8 +221,8 @@ describe('Avoxa Phase 2: 2D CDF 9/7 Wavelet, 12-Mode HDA Codec & Impaired Channe
     }
   });
 
-  it('verifies all 12 official Avoxa modes durations, memory budget, and lossless post-decode redraw', () => {
-    expect(AVOXA_MODES.length).toBe(12);
+  it('verifies all 14 official Avoxa modes durations, memory budget, and lossless post-decode redraw', () => {
+    expect(AVOXA_MODES.length).toBe(14);
     const expectedNames = [
       'Avoxa XS6',
       'Avoxa XS12 DX',
@@ -236,6 +236,8 @@ describe('Avoxa Phase 2: 2D CDF 9/7 Wavelet, 12-Mode HDA Codec & Impaired Channe
       'Avoxa M16 BW',
       'Avoxa L32 BW',
       'Avoxa UHD48 BW',
+      'Avoxa UQ47',
+      'Avoxa UQ64',
     ];
     expect(AVOXA_MODES.map((m) => m.name)).toEqual(expectedNames);
 

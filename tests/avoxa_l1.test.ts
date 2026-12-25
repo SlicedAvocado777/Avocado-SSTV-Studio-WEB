@@ -28,7 +28,8 @@ function makePlanes(width: number, height: number, color: boolean, seed: number)
 }
 
 describe('Avoxa content-adaptive L1 packets', () => {
-  for (const mode of AVOXA_MODES.filter((m) => m.tier === '320p' || m.tier === '640p' || m.id === 'avoxa_l48')) {
+  const digitalModes = AVOXA_MODES.filter((m) => m.l1Frames > 0);
+  for (const mode of digitalModes.filter((m) => m.tier === '320p' || m.tier === '640p' || m.id === 'avoxa_l48')) {
     it(`decodes ${mode.id} packets bit-exactly, independently and with full coverage`, () => {
       const aspects: AvoxaAspectCode[] = mode.tier === '320p' ? [0, 1, 2, 3] : [0];
       for (const aspect of aspects) {
@@ -114,8 +115,8 @@ describe('Avoxa content-adaptive L1 packets', () => {
     expect(decodeAvoxaOffline(samples, sampleRate)!.validL1Tiles).toBe(149);
   });
 
-  it('keeps wire indices 12..15 reserved for future formats', () => {
-    expect(AVOXA_MODES.map((m) => m.wireIndex)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-    for (const reserved of [12, 13, 14, 15]) expect(getAvoxaModeByWireIndex(reserved)).toBeNull();
+  it('keeps wire indices 14 and 15 reserved for future formats', () => {
+    expect(AVOXA_MODES.map((m) => m.wireIndex)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    for (const reserved of [14, 15]) expect(getAvoxaModeByWireIndex(reserved)).toBeNull();
   });
 });

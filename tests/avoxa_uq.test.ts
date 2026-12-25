@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest';
+import {
+  AvoxaLiveDecoder,
+  dct2D,
+  decodeAvoxaOffline,
+  encodeAvoxa,
+  finishRestoration,
+  getAvoxaDimensions,
+  restoreAvoxaImage,
+} from '../src/dsp';
+import type { AvoxaAspectCode, AvoxaDecodedFrame, ImageBuffer } from '../src/dsp';
+import { computeImagePsnr, computeImageSsim, simulateImpairedChannel } from '../src/dsp/avoxa/channelSim';
+
+const RATE = 12000;
+/** Flat colours, a white frame and a dark caption bar: long straight edges are the hard case for these modes. */
+function testPicture(width: number, height: number): ImageBuffer {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0, i = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, i += 4) {
+      const disc = Math.hypot(x - width * 0.75, y - height * 0.5) < Math.min(width, height) * 0.22;
+      const edge = Math.min(x, y, width - 1 - x, height - 1 - y);
+      const frame = edge >= 8 && edge < 14;
+      const rgb = frame ? [255, 255, 255] : y > height * 0.83 ? [20, 60, 140] : disc ? [235, 120, 60] : x < width / 2 ? [90, 170, 220] : [200 - (90 * y) / height, 190, 120];
+      data.set([...rgb, 255], i);
+    }
+  }
+  return { width, height, data };
+}
+
+const send = (picture: ImageBuffer, mode: 'avoxa_uq47' | 'avoxa_uq64', aspectCode: AvoxaAspectCode = 0): Float32Array =>
+  encodeAvoxa(picture, { sampleRate: RATE, mode, aspectCode }).samples;
+const restore = (frame: AvoxaDecodedFrame): ImageBuffer =>
+  finishRestoration(restoreAvoxaImage(frame.retainedState.base));
+
+/** Standard deviation of green in the flat area next to the frame, where ripples and grain would show. */
+function flatNoise({ width, height, data }: ImageBuffer): number {
+  let n = 0;
+  let sum = 0;
+  let squares = 0;
+  for (let y = 24; y < height * 0.8; y++) {
+    for (let x = 24; x < width * 0.45; x++) {
+      const v = data[(y * width + x) * 4 + 1];
+      n++;
+      sum += v;
+      squares += v * v;
+    }
+  }
+  return Math.sqrt(squares / n - (sum / n) ** 2);
+}
+
+describe('Avoxa all-analog UQ modes', () => {
+  it('uses an exact DCT for every plane size', () => {
+    for (const [w, h] of [[80, 60], [17, 8], [46, 26], [1, 3]]) {
+      const input = Float32Array.from({ length: w * h }, (_, i) => ((i * 37) % 101) - 50);
+      const spectrum = dct2D(input, w, h, false);
+      const [u, v] = [Math.min(5, w - 1), Math.min(3, h - 1)];
+      let expected = 0;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          expected +=
+            input[y * w + x] * Math.cos((Math.PI * u * (2 * x + 1)) / (2 * w)) * Math.cos((Math.PI * v * (2 * y + 1)) / (2 * h));
+        }
+      }
+      expected *= Math.sqrt((u ? 2 : 1) / w) * Math.sqrt((v ? 2 : 1) / h);
+      expect(spectrum[v * w + u]).toBeCloseTo(expected, 1);
+      dct2D(spectrum, w, h, true).forEach((value, i) => expect(Math.abs(value - input[i])).toBeLessThan(0.01));
+    }
+  });
+
+  it('delivers every aspect ratio, and restoration cleans flat areas without losing accuracy', () => {
+    for (const aspect of [0, 1, 2, 3] as AvoxaAspectCode[]) {
+      const { width, height } = getAvoxaDimensions('640p', aspect);
+      const picture = testPicture(width, height);
+      const audio = simulateImpairedChannel(send(picture, 'avoxa_uq47', aspect), RATE, { seed: 7 + aspect, snrDb3kHz: 23 });
+      const frame = decodeAvoxaOffline(audio, RATE)!;
+      expect([frame.mode.id, frame.width, frame.height]).toEqual(['avoxa_uq47', width, height]);
+      const restored = restore(frame);
+      expect(computeImageSsim(picture, restored)).toBeGreaterThan(0.97);
+      expect(computeImagePsnr(picture, restored)).toBeGreaterThan(computeImagePsnr(picture, frame.image));
+      expect(flatNoise(restored)).toBeLessThan(0.85 * flatNoise(frame.image));
+    }
+  });
+
+  it('starts live with a complete blurred picture and sharpens from there', () => {
+    const picture = testPicture(640, 480);
+    const psnr: number[] = [];
+    const progress: number[] = [];
+    let final: AvoxaDecodedFrame | null = null;
+    const decoder = new AvoxaLiveDecoder({
+      sampleRate: RATE,
+      updateIntervalSec: 6,
+      callbacks: {
+        onUpdate: (frame, status) => {
+          psnr.push(computeImagePsnr(picture, frame.image));
+          progress.push(status.l0Progress);
+        },
+        onFrameComplete: (frame) => (final = frame),
+      },
+    });
+    decoder.processSamples(send(picture, 'avoxa_uq47'));
+    decoder.flush();
+    expect(final).not.toBeNull();
+    expect(psnr.length).toBeGreaterThan(4);
+    expect(progress[0]).toBeLessThan(0.2);
+    expect(psnr[0]).toBeGreaterThan(17);
+    psnr.slice(1).forEach((v, i) => expect(v).toBeGreaterThan(psnr[i] - 0.3));
+    expect(computeImagePsnr(picture, final!.image)).toBeGreaterThan(psnr[0] + 4);
+  });
+
+  it('keeps clean colours when the opening is lost or joined late', () => {
+    const picture = testPicture(640, 480);
+    const audio = send(picture, 'avoxa_uq64');
+    // 4 s of dead air right after the preamble: exactly where the low frequencies are sent first
+    const faded = audio.slice().fill(0, Math.round(1.2 * RATE), Math.round(5.2 * RATE));
+    expect(computeImageSsim(picture, restore(decodeAvoxaOffline(faded, RATE)!))).toBeGreaterThan(0.89);
+    const late = decodeAvoxaOffline(audio.subarray(Math.round(0.3 * audio.length)), RATE)!;
+    expect(late.lateJoin).toBe(true);
+    expect(computeImagePsnr(picture, restore(late))).toBeGreaterThan(22);
+  });
+});
