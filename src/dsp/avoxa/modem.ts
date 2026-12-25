@@ -23,6 +23,7 @@ import {
 import type { AvoxaMicroHeader } from './fec';
 import {
   AVOXA_BASEBAND_RATE,
+  AVOXA_BEACON_PERIOD,
   AVOXA_BLOCK_SYMBOLS,
   AVOXA_CENTER_HZ,
   AVOXA_DATA_SYMBOLS,
@@ -1386,6 +1387,150 @@ function findClockWander(count: number, power: (k: number, d: number) => number)
   });
 }
 
+/** Largest clock error followed by the settling search (a phone recording reached ~10000 ppm for several seconds). */
+const SETTLE_MAX_RATE = 12;
+const SETTLE_RATE_GRID = 0.5;
+/** Farthest arrival-time deviation followed by the settling search (`1400` samples = 290 ms). */
+const SETTLE_REACH = 1400;
+/** Cost of changing the clock rate by one grid step, relative to one full-strength UW. */
+const SETTLE_TURN_COST = 0.05;
+
+/**
+ * Timing of a transmission recorded while the audio devices were still settling: no straight line fits, so
+ * the arrival time is followed block by block from the preamble on (Viterbi search over arrival time and
+ * clock rate). Much freer than `estimateBlockTiming`, so its result has to prove itself against that one.
+ */
+function trackSettlingClock(
+  re: Float32Array,
+  im: Float32Array,
+  anchorStartSample: number,
+  startFrameIdx: number,
+  totalFrames: number,
+  lockedBlock: number,
+): BlockTiming | null {
+  const nominal = AVOXA_BLOCK_SYMBOLS * OVERSAMPLE;
+  const uwSpan = AVOXA_UW_SYMBOLS * OVERSAMPLE;
+  const count = Math.min(totalFrames - startFrameIdx, Math.floor((re.length - anchorStartSample) / nominal));
+  if (count < 12) return null;
+  const numD = 2 * SETTLE_REACH + 1;
+  const numV = 2 * Math.round(SETTLE_MAX_RATE / SETTLE_RATE_GRID) + 1;
+  const midV = (numV - 1) >> 1;
+  const gain = new Float32Array(numD);
+  let score = new Float32Array(numD * numV);
+  let next = new Float32Array(numD * numV);
+  // The preamble or beacon fixes the boundary it was found at to within the delay spread
+  const pin = (s: Float32Array): void => {
+    s.fill(-1e9, 0, (SETTLE_REACH - PROFILE_HALF) * numV);
+    s.fill(-1e9, (SETTLE_REACH + PROFILE_HALF + 1) * numV);
+  };
+  if (lockedBlock <= 0 || lockedBlock > count) pin(score);
+  const from: Int8Array[] = [];
+  const moveOf = (v: number, k: number): number => {
+    // Half-sample rates: alternate between the two neighbouring whole steps
+    const r = (v - midV) * SETTLE_RATE_GRID;
+    return Math.floor(r * k + 0.25) - Math.floor(r * (k - 1) + 0.25);
+  };
+  for (let k = 1; k <= count; k++) {
+    const center = Math.round(anchorStartSample) + k * nominal - uwSpan - SETTLE_REACH;
+    let sum = 0;
+    for (let d = 0; d < numD; d++) {
+      const base = center + d;
+      gain[d] = 0;
+      if (base < 0 || base + uwSpan >= re.length) continue;
+      let cr = 0;
+      let ci = 0;
+      let e = 0;
+      for (let s = 0; s < AVOXA_UW_SYMBOLS; s++) {
+        const x = re[base + s * OVERSAMPLE];
+        const y = im[base + s * OVERSAMPLE];
+        cr += x * AVOXA_UW_RE[s] + y * AVOXA_UW_IM[s];
+        ci += y * AVOXA_UW_RE[s] - x * AVOXA_UW_IM[s];
+        e += x * x + y * y;
+      }
+      gain[d] = (cr * cr + ci * ci) / (AVOXA_UW_SYMBOLS * e + 1e-12);
+      sum += gain[d];
+    }
+    const floor = sum / numD;
+    const back = new Int8Array(numD * numV);
+    const moves = Int32Array.from({ length: numV }, (_, v) => moveOf(v, k));
+    for (let d = 0; d < numD; d++) {
+      const g = gain[d] - floor;
+      for (let v = 0; v < numV; v++) {
+        const prevD = d - moves[v];
+        const at = d * numV + v;
+        if (prevD < 0 || prevD >= numD) {
+          next[at] = -1e9;
+          continue;
+        }
+        const row = prevD * numV + v;
+        let best = score[row];
+        let step = 0;
+        if (v > 0 && score[row - 1] - SETTLE_TURN_COST > best) {
+          best = score[row - 1] - SETTLE_TURN_COST;
+          step = -1;
+        }
+        if (v + 1 < numV && score[row + 1] - SETTLE_TURN_COST > best) {
+          best = score[row + 1] - SETTLE_TURN_COST;
+          step = 1;
+        }
+        back[at] = step;
+        next[at] = best + g;
+      }
+    }
+    from.push(back);
+    [score, next] = [next, score];
+    if (k === lockedBlock) pin(score);
+  }
+  let state = 0;
+  for (let i = 1; i < score.length; i++) if (score[i] > score[state]) state = i;
+  const raw = new Float64Array(count + 1);
+  for (let k = count; k >= 0; k--) {
+    const v = state % numV;
+    const d = Math.floor(state / numV);
+    raw[k] = d - SETTLE_REACH;
+    if (k > 0) state = (d - moveOf(v, k)) * numV + v + from[k - 1][state];
+  }
+  const path = raw.map((_, k) => {
+    // Local straight-line fit: the search only knows whole samples
+    let n = 0;
+    let sx = 0;
+    let sy = 0;
+    let sxx = 0;
+    let sxy = 0;
+    for (let j = Math.max(0, k - 4); j <= Math.min(count, k + 4); j++) {
+      const x = j - k;
+      n++;
+      sx += x;
+      sy += raw[j];
+      sxx += x * x;
+      sxy += x * raw[j];
+    }
+    return (sy * sxx - sx * sxy) / (n * sxx - sx * sx);
+  });
+  // The settled clock (median rate) is the line, everything else the deviation from it
+  const rates = Array.from({ length: count }, (_, k) => path[k + 1] - path[k]).sort((a, b) => a - b);
+  const slope = rates[count >> 1];
+  const offset = path[count] - count * slope;
+  const wander = path.map((p, k) => p - offset - k * slope);
+  const starts = new Float64Array(count);
+  const lineStarts = new Float64Array(count);
+  let usable = 0;
+  for (let k = 0; k < count; k++) {
+    lineStarts[k] = Math.round(anchorStartSample) + k * (nominal + slope) + offset;
+    starts[k] = lineStarts[k] + wander[k];
+    const last = Math.max(starts[k], lineStarts[k]) + (AVOXA_BLOCK_SYMBOLS + 2) * OVERSAMPLE;
+    const first = Math.min(starts[k], lineStarts[k]) - uwSpan;
+    if (last < re.length && first >= 2) usable = k + 1;
+  }
+  return {
+    starts: starts.subarray(0, usable),
+    clockScale: 1 + slope / nominal,
+    segmentStarts: [0],
+    lineStarts: lineStarts.subarray(0, usable),
+    wander,
+  };
+}
+
 /**
  * Resamples the matched-filter output so that the arrival-time deviations `wander` disappear. The clock
  * also scaled the 1500 Hz carrier, so each time shift is undone together with its carrier phase.
@@ -1929,32 +2074,38 @@ export function acquireAvoxaSignal(
       const fineDeltaCfo = Math.atan2(lagIm, lagRe) / (TWO_PI * 0.16);
       cfoHz += fineDeltaCfo;
 
-      // Re-derotate Super-Header with refined CFO and decode dual-combined Super-Header!
-      for (let i = 0; i < derotRe.length; i++) {
-        const ph = (-TWO_PI * cfoHz * (winStart + i)) / AVOXA_BASEBAND_RATE;
-        const c = Math.cos(ph);
-        const s = Math.sin(ph);
-        derotRe[i] = bbRe[winStart + i] * c - bbIm[winStart + i] * s;
-        derotIm[i] = bbRe[winStart + i] * s + bbIm[winStart + i] * c;
+      // A settling audio device runs up to 1% off-speed, which shifts the carrier by the same ratio and lets
+      // the symbol timing slip within the header block: second try with the clock the offset implies
+      let candHdr: AvoxaMicroHeader | null = null;
+      for (const clock of [1.0, 1 - cfoHz / AVOXA_CENTER_HZ]) {
+        // Re-derotate Super-Header with refined CFO and decode dual-combined Super-Header!
+        for (let i = 0; i < derotRe.length; i++) {
+          const ph = (-TWO_PI * cfoHz * (winStart + i)) / AVOXA_BASEBAND_RATE;
+          const c = Math.cos(ph);
+          const s = Math.sin(ph);
+          derotRe[i] = bbRe[winStart + i] * c - bbIm[winStart + i] * s;
+          derotIm[i] = bbRe[winStart + i] * s + bbIm[winStart + i] * c;
+        }
+        const matchedRefined = convolveComplexSymmetric(derotRe, derotIm, RRC_TAPS);
+        const superDataLocal = refinedLocalSym0 + AVOXA_UW_SYMBOLS * OVERSAMPLE;
+        const ch = estimateDoubleUwChannel256(matchedRefined.re, matchedRefined.im, superDataLocal, clock);
+        const eqSuper = equalizeBlock256(
+          matchedRefined.re,
+          matchedRefined.im,
+          superDataLocal,
+          clock,
+          ch.HRe,
+          ch.HIm,
+          ch.noiseVar,
+        );
+        candHdr = decodeMicroHeaderSymbols(
+          eqSuper.dataRe,
+          eqSuper.dataIm,
+          AVOXA_UW_SYMBOLS,
+          5,
+        );
+        if (candHdr && candHdr.beaconSlot === 63) break;
       }
-      const matchedRefined = convolveComplexSymmetric(derotRe, derotIm, RRC_TAPS);
-      const superDataLocal = refinedLocalSym0 + AVOXA_UW_SYMBOLS * OVERSAMPLE;
-      const ch = estimateDoubleUwChannel256(matchedRefined.re, matchedRefined.im, superDataLocal, 1.0);
-      const eqSuper = equalizeBlock256(
-        matchedRefined.re,
-        matchedRefined.im,
-        superDataLocal,
-        1.0,
-        ch.HRe,
-        ch.HIm,
-        ch.noiseVar,
-      );
-      const candHdr = decodeMicroHeaderSymbols(
-        eqSuper.dataRe,
-        eqSuper.dataIm,
-        AVOXA_UW_SYMBOLS,
-        5,
-      );
       if (candHdr && candHdr.beaconSlot === 63) {
         header = candHdr;
         startFrameIdx = 0;
@@ -2043,6 +2194,20 @@ export function acquireAvoxaSignal(
   };
 }
 
+/** Shifts baseband down by `cfoHz`. */
+function derotate(re: Float32Array, im: Float32Array, cfoHz: number): { re: Float32Array; im: Float32Array } {
+  const outRe = new Float32Array(re.length);
+  const outIm = new Float32Array(re.length);
+  for (let i = 0; i < re.length; i++) {
+    const ph = (-TWO_PI * cfoHz * i) / AVOXA_BASEBAND_RATE;
+    const c = Math.cos(ph);
+    const s = Math.sin(ph);
+    outRe[i] = re[i] * c - im[i] * s;
+    outIm[i] = re[i] * s + im[i] * c;
+  }
+  return { re: outRe, im: outIm };
+}
+
 /** Demodulates and equalizes every block of a locked transmission that is in the buffer so far. */
 export function receiveLockedAvoxa(
   bbRe: Float32Array,
@@ -2050,22 +2215,16 @@ export function receiveLockedAvoxa(
   lock: AvoxaSignalLock,
   modeMeta: AvoxaStreamMeta,
 ): AvoxaModemRxResult | null {
-  const n = bbRe.length;
   const { header, startFrameIdx, lateJoin, anchorSample: anchorStartSample } = lock;
   let cfoHz = lock.cfoHz;
 
   // 3. Derotate the entire stream, matched-filter it once and find its block-timing line (pass 1)
+  const matchedAt = (cfo: number) => {
+    const { re, im } = derotate(bbRe, bbIm, cfo);
+    return convolveComplexSymmetric(re, im, RRC_TAPS);
+  };
   const align = (cfo: number) => {
-    const derotRe = new Float32Array(n);
-    const derotIm = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      const ph = (-TWO_PI * cfo * i) / AVOXA_BASEBAND_RATE;
-      const c = Math.cos(ph);
-      const s = Math.sin(ph);
-      derotRe[i] = bbRe[i] * c - bbIm[i] * s;
-      derotIm[i] = bbRe[i] * s + bbIm[i] * c;
-    }
-    const matched = convolveComplexSymmetric(derotRe, derotIm, RRC_TAPS);
+    const matched = matchedAt(cfo);
     const timing = estimateBlockTiming(matched.re, matched.im, anchorStartSample, startFrameIdx, modeMeta.totalFrames);
     return timing && timing.starts.length > 0 ? { matched, timing } : null;
   };
@@ -2091,8 +2250,28 @@ export function receiveLockedAvoxa(
     const candidate = equalizeStream(straight.re, straight.im, line, startFrameIdx, modeMeta);
     if (candidate.information > 1.1 * received.information) received = candidate;
   }
+  let used = timing;
+  // Devices still settling: only tried when many blocks came out unusable, and it must clearly win
+  const unusable = received.frames.filter((f) => f.frameSnrDb < 3).length;
+  if (unusable > 0.1 * received.frames.length) {
+    const raw = matchedAt(lock.cfoHz);
+    const lockedBlock = lateJoin ? header.beaconSlot * AVOXA_BEACON_PERIOD + 9 - startFrameIdx : 0;
+    const settling = trackSettlingClock(raw.re, raw.im, anchorStartSample, startFrameIdx, modeMeta.totalFrames, lockedBlock);
+    if (settling?.wander) {
+      const line: BlockTiming = { ...settling, starts: settling.lineStarts };
+      const straight = straightenClock(raw.re, raw.im, settling, settling.wander);
+      const residual = measureSounderCfo(straight.re, straight.im, line.starts, startFrameIdx, modeMeta);
+      const centered = derotate(straight.re, straight.im, residual);
+      const candidate = equalizeStream(centered.re, centered.im, line, startFrameIdx, modeMeta);
+      if (candidate.information > 1.2 * received.information) {
+        received = candidate;
+        used = settling;
+        cfoHz = lock.cfoHz + residual;
+      }
+    }
+  }
   const { frames, rotationSum } = received;
-  const { starts, clockScale } = timing;
+  const { starts, clockScale } = used;
 
   let snrAcc = 0;
   for (const fr of frames) snrAcc += fr.frameSnrDb;

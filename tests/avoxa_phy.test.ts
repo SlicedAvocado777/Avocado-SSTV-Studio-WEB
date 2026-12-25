@@ -395,5 +395,19 @@ describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () =>
         }
       }
     });
+
+    it('follows audio devices that run up to 1% fast for many seconds', () => {
+      // Measured on a phone recording: ~11000 ppm at first, settled after ~22 s (here: within the 9.6 s)
+      const audio = simulateImpairedChannel(tx, 48000, {
+        seed: 14,
+        snrDb3kHz: 24,
+        clockDriftPpm: 880,
+        clockSettle: { ppm: 10500, seconds: 6 },
+      });
+      const rx = receive(audio)!;
+      expect(rx.lateJoin).toBe(false);
+      expect(rx.frames.length).toBeGreaterThanOrEqual(totalFrames - 1);
+      expect(frameSnrs(rx).filter((v) => v > 6).length).toBeGreaterThanOrEqual(totalFrames - 4);
+    });
   });
 });
