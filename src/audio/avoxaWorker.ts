@@ -23,6 +23,7 @@ import type {
   ImageBuffer,
   ResampleMethod,
 } from '../dsp';
+import { AvoxaFrameCache } from './avoxaFrameCache';
 
 export interface AvoxaEncodeJob {
   readonly image: ImageBuffer;
@@ -111,9 +112,8 @@ export interface AvoxaOfflineResult {
   readonly newerFormat: boolean;
 }
 
-/** Frames kept for lossless redraw; the largest mode needs about 10 MB each. */
-const MAX_CACHED_FRAMES = 6;
-const frameCache = new Map<string, AvoxaWaveletRetainedState>();
+/** Phones have little memory to spare: this holds 3 pictures of the largest mode or 6 up to 640x480. */
+const frameCache = new AvoxaFrameCache(6, 72e6);
 let frameSeq = 0;
 
 let decoder: AvoxaLiveDecoder | null = null;
@@ -148,10 +148,7 @@ function summarize(
   manual = false,
 ): SerializedAvoxaFrameSummary {
   const frameId = `avoxa-${Date.now()}-${++frameSeq}`;
-  frameCache.set(frameId, frame.retainedState);
-  if (frameCache.size > MAX_CACHED_FRAMES) {
-    frameCache.delete(frameCache.keys().next().value!);
-  }
+  frameCache.add(frameId, frame.retainedState);
   return {
     frameId,
     modeId: frame.mode.id,
