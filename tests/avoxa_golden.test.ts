@@ -74,6 +74,7 @@ describe('Avoxa frozen on-air format', () => {
       createHash('sha256').update(JSON.stringify(layoutOf(modes))).digest('hex').slice(0, 16);
     expect(hash(AVOXA_MODES.slice(0, 12))).toBe('ec8bc15aa2b38cc9');
     expect(hash(AVOXA_MODES.slice(12, 14))).toBe('3b31c23def94fdaf');
-    expect(hash(AVOXA_MODES.slice(14))).toBe('1adcaa27ee945590');
+    expect(hash(AVOXA_MODES.slice(14, 16))).toBe('1adcaa27ee945590');
+    expect(hash(AVOXA_MODES.slice(16))).toBe('d51e886cbebcabe9');
   });
 });

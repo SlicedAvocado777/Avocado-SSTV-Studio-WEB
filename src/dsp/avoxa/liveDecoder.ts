@@ -28,8 +28,8 @@ const RESTART_SEARCH_SAMPLES = Math.round(2.4 * AVOXA_BASEBAND_RATE);
 const SEARCH_INTERVAL = Math.round(0.8 * AVOXA_BASEBAND_RATE);
 /** Chirp metrics: noise, speech-like audio and SSTV stay below 4.0, usable preambles start at 6. */
 const MIN_PREAMBLE_METRIC = 5;
-/** Wait after the nominal end: 1500 ppm clock error over 72 s, plus filter tails and echoes. */
-const END_GUARD_SAMPLES = Math.round(0.16 * AVOXA_BASEBAND_RATE);
+/** Wait after the nominal end: 1500 ppm clock error over 96 s, plus filter tails and echoes. */
+const END_GUARD_SAMPLES = Math.round(0.2 * AVOXA_BASEBAND_RATE);
 /** A Late-Join has this long to deliver a valid base layer before it counts as a false alarm. */
 const CONFIRM_SAMPLES = 5 * AVOXA_BASEBAND_RATE;
 /** Fewest received frames worth keeping when a transmission is cut off. */

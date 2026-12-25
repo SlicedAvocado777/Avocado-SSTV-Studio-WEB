@@ -221,8 +221,8 @@ describe('Avoxa Phase 2: 2D CDF 9/7 Wavelet, 14-Mode HDA Codec & Impaired Channe
     }
   });
 
-  it('verifies all 16 official Avoxa modes durations, memory budget, and lossless post-decode redraw', () => {
-    expect(AVOXA_MODES.length).toBe(16);
+  it('verifies all 17 official Avoxa modes durations, memory budget, and lossless post-decode redraw', () => {
+    expect(AVOXA_MODES.length).toBe(17);
     const expectedNames = [
       'Avoxa XS6',
       'Avoxa XS12 DX',
@@ -240,6 +240,7 @@ describe('Avoxa Phase 2: 2D CDF 9/7 Wavelet, 14-Mode HDA Codec & Impaired Channe
       'Avoxa UQ13',
       'Avoxa UQ47',
       'Avoxa UQ64',
+      'Avoxa UQ96',
     ];
     expect(AVOXA_MODES.map((m) => m.name)).toEqual(expectedNames);
 

@@ -116,13 +116,13 @@ describe('Avoxa content-adaptive L1 packets', () => {
   });
 
   it('keeps wire index 15 and unknown variants of index 14 reserved for future formats', () => {
-    expect(AVOXA_MODES.map((m) => m.wireIndex)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 14, 12, 13]);
+    expect(AVOXA_MODES.map((m) => m.wireIndex)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 14, 12, 13, 14]);
     for (const mode of AVOXA_MODES) {
       // Only the modes on index 14 read the scale as a variant
       const scaleCode = mode.wireVariant ?? 77;
       expect(getAvoxaModeByHeader({ modeWireIndex: mode.wireIndex, scaleCode })).toBe(mode);
     }
-    expect(getAvoxaModeByHeader({ modeWireIndex: 14, scaleCode: 2 })).toBeNull();
+    expect(getAvoxaModeByHeader({ modeWireIndex: 14, scaleCode: 3 })).toBeNull();
     expect(getAvoxaModeByHeader({ modeWireIndex: 15, scaleCode: 0 })).toBeNull();
   });
 });

@@ -168,7 +168,7 @@ const EXTENDED_WIRE_INDEX = 14;
  * Complete Avoxa mode lineup:
  * 1..8: Color series (Standard Rate-3/4 & Tough HF-DX Rate-1/2, both pi/4-QPSK)
  * 9..12: Monochrome / BW Express series (~33% faster, pure OKLab L channel)
- * 13..16: UQ series, all-analog: evenly soft instead of patchy, no digital detail that can break up. The
+ * 13..17: UQ series, all-analog: evenly soft instead of patchy, no digital detail that can break up. The
  *         cut-offs are as high as one transmission of every coefficient allows
  */
 export const AVOXA_MODES: readonly AvoxaModeSpec[] = [
@@ -204,6 +204,8 @@ export const AVOXA_MODES: readonly AvoxaModeSpec[] = [
   buildMode(12, 'avoxa_uq47', 'UQ47', '640p', 'std', true, 291, 262, 0, [0.5635, 0.5635]),
   // 16. Avoxa UQ64 — 63.84 s (640p Color, all-analog, finer lightness detail)
   buildMode(13, 'avoxa_uq64', 'UQ64', '640p', 'std', true, 395, 356, 0, [0.697, 0.5635]),
+  // 17. Avoxa UQ96 — 96.00 s (960p Color HD, all-analog)
+  buildMode(EXTENDED_WIRE_INDEX, 'avoxa_uq96', 'UQ96', '960p', 'std', true, 596, 537, 0, [0.55, 0.42], 2),
 ];
 
 const MODE_BY_ID = new Map<AvoxaModeId, AvoxaModeSpec>(AVOXA_MODES.map((m) => [m.id, m]));

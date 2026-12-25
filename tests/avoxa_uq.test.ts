@@ -51,7 +51,7 @@ function flatNoise({ width, height, data }: ImageBuffer): number {
 
 describe('Avoxa all-analog UQ modes', () => {
   it('uses an exact DCT for every plane size', () => {
-    for (const [w, h] of [[80, 60], [17, 8], [46, 26], [1, 3]]) {
+    for (const [w, h] of [[80, 60], [17, 8], [46, 26], [1, 3], [90, 69]]) {
       const input = Float32Array.from({ length: w * h }, (_, i) => ((i * 37) % 101) - 50);
       const spectrum = dct2D(input, w, h, false);
       const [u, v] = [Math.min(5, w - 1), Math.min(3, h - 1)];
@@ -134,6 +134,33 @@ describe('Avoxa all-analog UQ modes', () => {
         expect([late.mode.id, late.lateJoin]).toEqual([mode, true]);
       }
     }
+  });
+
+  it('delivers HD pictures in every aspect ratio', () => {
+    for (const aspect of [0, 1, 2, 3] as AvoxaAspectCode[]) {
+      const { width, height } = getAvoxaDimensions('960p', aspect);
+      const picture = testPicture(width, height);
+      const channel = { seed: 40 + aspect, snrDb3kHz: 22, clockDriftPpm: 120, frequencyOffsetHz: 15 };
+      const frame = decodeAvoxaOffline(simulateImpairedChannel(send(picture, 'avoxa_uq96', aspect), RATE, channel), RATE)!;
+      expect([frame.mode.id, frame.width, frame.height]).toEqual(['avoxa_uq96', width, height]);
+      expect(frame.receivedFrames).toBe(frame.totalFrames);
+      expect(computeImageSsim(picture, restore(frame))).toBeGreaterThan(0.95);
+    }
+  }, 20000);
+
+  it('keeps the contrast of large areas when it restores a noisy picture', () => {
+    const picture = testPicture(320, 240);
+    const audio = simulateImpairedChannel(send(picture, 'avoxa_uq13'), RATE, { seed: 5, snrDb3kHz: 2 });
+    const { retainedState } = decodeAvoxaOffline(audio, RATE)!;
+    const restored = restoreAvoxaImage(retainedState.base, { denoiseStrength: 0.3 });
+    const meanRed = ({ width, data }: ImageBuffer, x0: number, y0: number): number => {
+      let sum = 0;
+      for (let y = y0; y < y0 + 30; y++) for (let x = x0; x < x0 + 30; x++) sum += data[(y * width + x) * 4];
+      return sum / 900;
+    };
+    // The disc against the dark caption bar
+    const contrast = (image: ImageBuffer): number => meanRed(image, 225, 105) - meanRed(image, 225, 203);
+    expect(contrast(restored)).toBeGreaterThan(0.88 * contrast(picture));
   });
 
   it('beats Robot 36 in a quarter of its airtime', () => {

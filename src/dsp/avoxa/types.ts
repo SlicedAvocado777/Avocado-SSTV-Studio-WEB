@@ -17,7 +17,8 @@ export type AvoxaModeId =
   | 'avoxa_uq9'
   | 'avoxa_uq13'
   | 'avoxa_uq47'
-  | 'avoxa_uq64';
+  | 'avoxa_uq64'
+  | 'avoxa_uq96';
 
 /**
  * 2-bit aspect ratio code transmitted in Preamble and periodic 1.6s Beacon headers:
