@@ -1,6 +1,6 @@
 /**
- * Fast 2D DCT for the soft-analog base layer (Lee's recursive split; any size `2^k * odd`). Works on whole
- * rows at a time, so a full-size 640x480 picture takes milliseconds instead of the seconds of a matrix DCT.
+ * Fast 2D DCT for the soft-analog base layer (Lee's recursive split; any size `2^k * odd`). Works on narrow
+ * strips that stay in the processor cache, so a full-size picture takes milliseconds.
  */
 
 const halfInverseCosines = new Map<number, Float64Array>();
@@ -26,16 +26,73 @@ function oddBasis(n: number): Float64Array {
   return basis;
 }
 
-/** Multiplies `n` rows of `m` values with the odd basis (or its transpose). */
-function oddRows(a: Float32Array, scratch: Float32Array, off: number, n: number, m: number, inverse: boolean): void {
+/** Adds `rows` rows, `step` apart, to the row at `dst`, each times its weight `basis[at + k * stride]`. */
+function addWeighted(
+  out: Float32Array, dst: number, a: Float32Array, src: number, step: number, rows: number, m: number,
+  basis: Float64Array, at: number, stride: number,
+): void {
+  let k = 0;
+  for (; k + 3 < rows; k += 4) {
+    const s0 = src + k * step;
+    const s1 = s0 + step;
+    const s2 = s1 + step;
+    const s3 = s2 + step;
+    const w0 = basis[at + k * stride];
+    const w1 = basis[at + (k + 1) * stride];
+    const w2 = basis[at + (k + 2) * stride];
+    const w3 = basis[at + (k + 3) * stride];
+    for (let x = 0; x < m; x++) {
+      out[dst + x] += w0 * a[s0 + x] + w1 * a[s1 + x] + w2 * a[s2 + x] + w3 * a[s3 + x];
+    }
+  }
+  for (; k < rows; k++) {
+    const s0 = src + k * step;
+    const w0 = basis[at + k * stride];
+    for (let x = 0; x < m; x++) out[dst + x] += w0 * a[s0 + x];
+  }
+}
+
+/** DCT of an odd number of rows: even frequencies only see the sum of mirrored rows, odd ones the difference. */
+function oddRows(a: Float32Array, scratch: Float32Array, off: number, n: number, m: number): void {
+  if (n === 1) return;
   const basis = oddBasis(n);
+  const half = n >> 1;
+  for (let i = 0; i < half; i++) {
+    const front = off + i * m;
+    const back = off + (n - 1 - i) * m;
+    for (let x = 0; x < m; x++) {
+      const u = a[front + x];
+      const v = a[back + x];
+      a[front + x] = u + v;
+      a[back + x] = u - v;
+    }
+  }
   scratch.fill(0, off, off + n * m);
-  for (let to = 0; to < n; to++) {
-    for (let from = 0; from < n; from++) {
-      const c = inverse ? basis[from * n + to] : basis[to * n + from];
-      const src = off + from * m;
-      const dst = off + to * m;
-      for (let x = 0; x < m; x++) scratch[dst + x] += c * a[src + x];
+  for (let k = 0; k < n; k++) {
+    // The differences lie in reverse order at the end
+    if (k & 1) addWeighted(scratch, off + k * m, a, off + (n - 1) * m, -m, half, m, basis, k * n, 1);
+    else addWeighted(scratch, off + k * m, a, off, m, half + 1, m, basis, k * n, 1);
+  }
+  a.set(scratch.subarray(off, off + n * m), off);
+}
+
+/** Transpose of `oddRows`. */
+function inverseOddRows(a: Float32Array, scratch: Float32Array, off: number, n: number, m: number): void {
+  if (n === 1) return;
+  const basis = oddBasis(n);
+  const half = n >> 1;
+  scratch.fill(0, off, off + n * m);
+  for (let i = 0; i <= half; i++) {
+    const front = off + i * m;
+    const back = off + (n - 1 - i) * m;
+    addWeighted(scratch, front, a, off, 2 * m, half + 1, m, basis, i, 2 * n);
+    if (i === half) break;
+    addWeighted(scratch, back, a, off + m, 2 * m, half, m, basis, n + i, 2 * n);
+    for (let x = 0; x < m; x++) {
+      const u = scratch[front + x];
+      const v = scratch[back + x];
+      scratch[front + x] = u + v;
+      scratch[back + x] = u - v;
     }
   }
   a.set(scratch.subarray(off, off + n * m), off);
@@ -44,7 +101,7 @@ function oddRows(a: Float32Array, scratch: Float32Array, off: number, n: number,
 /** Unnormalized DCT-II over `n` rows of `m` values, in place. */
 function dctRows(a: Float32Array, scratch: Float32Array, off: number, n: number, m: number): void {
   if (n & 1) {
-    oddRows(a, scratch, off, n, m, false);
+    oddRows(a, scratch, off, n, m);
     return;
   }
   const half = n >> 1;
@@ -78,7 +135,7 @@ function dctRows(a: Float32Array, scratch: Float32Array, off: number, n: number,
 /** Transpose of `dctRows`: every step in reverse. */
 function idctRows(a: Float32Array, scratch: Float32Array, off: number, n: number, m: number): void {
   if (n & 1) {
-    oddRows(a, scratch, off, n, m, true);
+    inverseOddRows(a, scratch, off, n, m);
     return;
   }
   const half = n >> 1;
@@ -108,67 +165,59 @@ function idctRows(a: Float32Array, scratch: Float32Array, off: number, n: number
   }
 }
 
-const TILE = 16;
-/** Raster `w x h` to raster `h x w`, in small tiles that fit the cache. */
-export function transpose(a: Float32Array, out: Float32Array, w: number, h: number): void {
-  for (let y0 = 0; y0 < h; y0 += TILE) {
-    const y1 = Math.min(h, y0 + TILE);
-    for (let x0 = 0; x0 < w; x0 += TILE) {
-      const x1 = Math.min(w, x0 + TILE);
-      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) out[x * h + y] = a[y * w + x];
-    }
-  }
-}
+/** Columns transformed together. */
+const STRIP = 32;
 
-/**
- * Reusable orthonormal 2D DCT-II, in place. The spectrum is stored transposed (`fx * height + fy`), which
- * saves half of the transposes when transforms are repeated.
- */
+/** Reusable orthonormal 2D DCT-II, in place. The spectrum is a raster like the picture (`fy * width + fx`). */
 export class FastDct2D {
-  private readonly scratch: Float32Array;
   private readonly turned: Float32Array;
-  private readonly weights: Float32Array;
+  private readonly strip: Float32Array;
+  private readonly scratch: Float32Array;
 
   constructor(
     readonly width: number,
     readonly height: number,
   ) {
-    const n = width * height;
-    this.scratch = new Float32Array(n);
-    this.turned = new Float32Array(n);
-    this.weights = new Float32Array(n).fill(2 / Math.sqrt(n));
-    for (let fy = 0; fy < height; fy++) this.weights[fy] *= Math.SQRT1_2;
-    for (let fx = 0; fx < width; fx++) this.weights[fx * height] *= Math.SQRT1_2;
+    this.turned = new Float32Array(width * height);
+    this.strip = new Float32Array(STRIP * Math.max(width, height));
+    this.scratch = new Float32Array(this.strip.length);
   }
 
   forward(a: Float32Array): void {
-    const { width, height, scratch, turned, weights } = this;
-    dctRows(a, scratch, 0, height, width);
-    transpose(a, turned, width, height);
-    dctRows(turned, scratch, 0, width, height);
-    for (let i = 0; i < a.length; i++) a[i] = turned[i] * weights[i];
+    this.transformColumns(a, this.turned, this.width, this.height, false);
+    this.transformColumns(this.turned, a, this.height, this.width, false);
   }
 
   inverse(a: Float32Array): void {
-    const { width, height, scratch, turned, weights } = this;
-    for (let i = 0; i < a.length; i++) turned[i] = a[i] * weights[i];
-    idctRows(turned, scratch, 0, width, height);
-    transpose(turned, a, height, width);
-    idctRows(a, scratch, 0, height, width);
+    this.transformColumns(a, this.turned, this.width, this.height, true);
+    this.transformColumns(this.turned, a, this.height, this.width, true);
+  }
+
+  /** Transforms the columns of the `w x h` raster `a` and writes them as the rows of `out`. */
+  private transformColumns(a: Float32Array, out: Float32Array, w: number, h: number, inverse: boolean): void {
+    const { strip, scratch } = this;
+    const norm = Math.sqrt(2 / h);
+    for (let x0 = 0; x0 < w; x0 += STRIP) {
+      const m = Math.min(STRIP, w - x0);
+      for (let y = 0; y < h; y++) {
+        const scale = !inverse ? 1 : y === 0 ? norm * Math.SQRT1_2 : norm;
+        for (let x = 0; x < m; x++) strip[y * m + x] = a[y * w + x0 + x] * scale;
+      }
+      if (inverse) idctRows(strip, scratch, 0, h, m);
+      else dctRows(strip, scratch, 0, h, m);
+      for (let y = 0; y < h; y++) {
+        const scale = inverse ? 1 : y === 0 ? norm * Math.SQRT1_2 : norm;
+        for (let x = 0; x < m; x++) out[(x0 + x) * h + y] = strip[y * m + x] * scale;
+      }
+    }
   }
 }
 
-/** Orthonormal 2D DCT-II (or its inverse) of a raster; the spectrum is a raster too (`fy * width + fx`). */
+/** Orthonormal 2D DCT-II (or its inverse) of a raster. */
 export function dct2D(input: Float32Array, width: number, height: number, inverse: boolean): Float32Array {
   const dct = new FastDct2D(width, height);
-  const out = new Float32Array(input.length);
-  if (inverse) {
-    transpose(input, out, width, height);
-    dct.inverse(out);
-    return out;
-  }
-  const spectrum = input.slice();
-  dct.forward(spectrum);
-  transpose(spectrum, out, height, width);
+  const out = input.slice();
+  if (inverse) dct.inverse(out);
+  else dct.forward(out);
   return out;
 }

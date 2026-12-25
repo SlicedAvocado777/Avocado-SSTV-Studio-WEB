@@ -1,5 +1,5 @@
 /**
- * Dedicated worker for the final restoration of all-analog AVOXA pictures. It computes for seconds, so it
+ * Dedicated worker for the final restoration of all-analog AVOXA pictures. It can take seconds, so it
  * neither blocks the receiver nor the interface; a restoration is cancelled by terminating the worker.
  */
 

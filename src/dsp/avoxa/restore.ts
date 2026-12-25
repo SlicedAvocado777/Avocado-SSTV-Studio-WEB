@@ -4,18 +4,29 @@
  * Only the low spatial frequencies are sent, each arriving with a known noise level. The cut-off leaves
  * ripples next to edges and the channel leaves grain. Both disappear by choosing, among all pictures whose
  * sent frequencies agree with the received ones within their noise, the one with the least total variation
- * (Huber-smoothed, primal-dual iteration). Nothing is sharpened or invented beyond that.
+ * (Huber-smoothed). Nothing is sharpened or invented beyond that.
+ *
+ * Solved with ADMM: the DCT turns its costly step, a linear system over the whole picture, into one division
+ * per frequency, so a few iterations are enough.
  */
 
-import { FastDct2D, transpose } from './dct';
+import { FastDct2D } from './dct';
 
 /** More iterations no longer change the picture visibly. */
-const ITERATIONS = 40;
+const ITERATIONS = 8;
+/** Extrapolation of every step; anything below 2 converges, this is the usual sweet spot. */
+const RELAXATION = 1.7;
+/** Gradient, in multiples of the Huber smoothing, that a single step can remove. */
+const STEP = 8;
+/**
+ * Smoothing also fades large areas into each other. Frequencies up to about this fraction of the resolution
+ * therefore follow the received values more closely.
+ */
+const CONTRAST_CUTOFF = 0.06;
 
 /**
  * Restores planes that share their edges (the two colour planes) together. `spectra` holds the received DCT
  * coefficients (raster `fy * width + fx`), `precisions` their inverse noise variances (`0` = not received).
- * Takes seconds for a full-size picture.
  */
 export function restoreBandLimited(
   spectra: readonly Float32Array[],
@@ -26,91 +37,94 @@ export function restoreBandLimited(
 ): Float32Array[] {
   const n = width * height;
   let noiseEnergy = 0;
-  const received: number[] = [];
-  for (const precision of precisions) {
-    for (const p of precision) {
-      if (p <= 0) continue;
-      noiseEnergy += 1 / p;
-      received.push(p);
-    }
-  }
-  if (received.length === 0) return spectra.map(() => new Float32Array(n));
+  for (const precision of precisions) for (const p of precision) if (p > 0) noiseEnergy += 1 / p;
+  if (noiseEnergy === 0) return spectra.map(() => new Float32Array(n));
 
-  // The noisier the picture, the more smoothing; step sizes follow the typical coefficient precision
+  // The noisier the picture, the more smoothing
   const noise = Math.max(0.25, Math.sqrt(noiseEnergy / (n * spectra.length)));
   const limit = strength / noise;
   const smoothing = Math.max(0.5, noise);
-  const median = Float64Array.from(received).sort()[received.length >> 1];
-  const tau = 2.8 / Math.sqrt(median);
-  const sigma = 1 / (8 * tau);
-  const shrink = 1 / (1 + (sigma * smoothing) / limit);
+  const penalty = limit / (STEP * smoothing);
+  // Gradients up to `knee` shrink by a constant factor, larger ones (edges) by a constant amount
+  const knee = smoothing * (1 + STEP);
+  const kneeFactor = 1 / (1 + STEP);
+  const shrinkBy = smoothing * STEP;
 
   const dct = new FastDct2D(width, height);
+  const laplacian = (f: number, size: number): number => 4 * Math.sin((Math.PI * f) / (2 * size)) ** 2;
   const planes = spectra.map((spectrum, k) => {
-    const target = new Float32Array(n);
-    const weight = new Float32Array(n);
-    transpose(spectrum, target, width, height);
-    transpose(precisions[k], weight, width, height);
-    // Closed-form pull of each coefficient towards its received value: `x * keep + pull`
-    const keep = new Float32Array(n);
+    // Closed-form solution per frequency: `x * gain + pull`
+    const gain = new Float32Array(n);
     const pull = new Float32Array(n);
     const picture = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      keep[i] = 1 / (1 + tau * weight[i]);
-      pull[i] = tau * weight[i] * target[i] * keep[i];
-      picture[i] = weight[i] > 0 ? target[i] : 0;
+    for (let fy = 0, i = 0; fy < height; fy++) {
+      const curve = laplacian(fy, height);
+      for (let fx = 0; fx < width; fx++, i++) {
+        const contrast = i === 0 ? 1 : 1 + (CONTRAST_CUTOFF ** 2 * n) / (fx * fx + fy * fy);
+        const weight = precisions[k][i] * contrast;
+        const scale = 1 / (weight + penalty * (curve + laplacian(fx, width)));
+        gain[i] = penalty * scale;
+        pull[i] = weight * spectrum[i] * scale;
+        if (weight > 0) picture[i] = spectrum[i];
+      }
     }
     dct.inverse(picture);
     return {
-      keep,
+      gain,
       pull,
       picture,
-      ahead: picture.slice(),
-      next: new Float32Array(n),
-      // Dual field of the gradient; stays 0 across the right and bottom border
-      dualX: new Float32Array(n),
-      dualY: new Float32Array(n),
+      // What the next step adds to the gradient
+      carryX: new Float32Array(n),
+      carryY: new Float32Array(n),
+      gradientX: new Float32Array(width),
+      gradientY: new Float32Array(width),
+      above: new Float32Array(width),
     };
   });
-  const magnitude = new Float32Array(n);
+  const factor = new Float32Array(width);
 
   for (let iteration = 0; iteration < ITERATIONS; iteration++) {
-    magnitude.fill(0);
-    for (const { ahead, dualX, dualY } of planes) {
-      for (let y = 0, i = 0; y < height; y++) {
-        const hasBelow = y + 1 < height;
-        for (let x = 0; x < width; x++, i++) {
-          const gx = x + 1 < width ? ahead[i + 1] - ahead[i] : 0;
-          const gy = hasBelow ? ahead[i + width] - ahead[i] : 0;
-          const dx = (dualX[i] + sigma * gx) * shrink;
-          const dy = (dualY[i] + sigma * gy) * shrink;
-          dualX[i] = dx;
-          dualY[i] = dy;
-          magnitude[i] += dx * dx + dy * dy;
+    const relax = iteration === 0 ? 1 : RELAXATION;
+    for (const { above } of planes) above.fill(0);
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      const down = y + 1 < height ? width : 0;
+      factor.fill(0);
+      for (const { picture, carryX, carryY, gradientX, gradientY } of planes) {
+        for (let x = 0; x < width; x++) {
+          const i = row + x;
+          const gx = x + 1 < width ? relax * (picture[i + 1] - picture[i]) + carryX[i] : 0;
+          const gy = relax * (picture[i + down] - picture[i]) + carryY[i];
+          gradientX[x] = gx;
+          gradientY[x] = gy;
+          factor[x] += gx * gx + gy * gy;
+        }
+      }
+      for (let x = 0; x < width; x++) {
+        const size = Math.sqrt(factor[x]);
+        factor[x] = size <= knee ? kneeFactor : 1 - shrinkBy / size;
+      }
+      // Replaces the row by the negative divergence of the shrunk gradient; the rows below are still needed
+      for (const { picture, carryX, carryY, gradientX, gradientY, above } of planes) {
+        let left = 0;
+        for (let x = 0; x < width; x++) {
+          const i = row + x;
+          const keep = 1 - RELAXATION * factor[x];
+          carryX[i] = gradientX[x] * keep;
+          carryY[i] = gradientY[x] * keep;
+          const reflect = 2 * factor[x] - 1;
+          const right = gradientX[x] * reflect;
+          const below = gradientY[x] * reflect;
+          picture[i] = left - right + above[x] - below;
+          left = right;
+          above[x] = below;
         }
       }
     }
-    const limitSq = limit * limit;
-    for (let i = 0; i < n; i++) magnitude[i] = magnitude[i] > limitSq ? limit / Math.sqrt(magnitude[i]) : 1;
-
-    for (const plane of planes) {
-      const { picture, next, ahead, dualX, dualY, keep, pull } = plane;
-      for (let i = 0; i < n; i++) {
-        dualX[i] *= magnitude[i];
-        dualY[i] *= magnitude[i];
-      }
-      for (let i = 0; i < n; i++) {
-        const left = i > 0 ? dualX[i - 1] : 0;
-        const above = i >= width ? dualY[i - width] : 0;
-        next[i] = picture[i] + tau * (dualX[i] - left + dualY[i] - above);
-      }
-      dct.forward(next);
-      for (let i = 0; i < n; i++) next[i] = next[i] * keep[i] + pull[i];
-      dct.inverse(next);
-      for (let i = 0; i < n; i++) {
-        ahead[i] = 2 * next[i] - picture[i];
-        picture[i] = next[i];
-      }
+    for (const { picture, gain, pull } of planes) {
+      dct.forward(picture);
+      for (let i = 0; i < n; i++) picture[i] = picture[i] * gain[i] + pull[i];
+      dct.inverse(picture);
     }
   }
   return planes.map((plane) => plane.picture);

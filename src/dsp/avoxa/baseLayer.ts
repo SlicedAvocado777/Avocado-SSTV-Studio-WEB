@@ -506,11 +506,11 @@ export function estimateBasePlane(state: BaseLayerState, p: number, denoiseStren
 }
 
 /** Total-variation strength of the restoration without extra noise reduction. */
-const RESTORE_STRENGTH = 0.3;
+const RESTORE_STRENGTH = 0.4;
 
 /**
  * All planes of a band-limited base (`spec.cutoff`), without the ripples and grain that `estimateBasePlane`
- * leaves. Takes seconds, so it is meant for the finished picture, not for live updates.
+ * leaves. Meant for the finished picture: it takes too long for live updates.
  */
 export function restoreBasePlanes(state: BaseLayerState, denoiseStrength = 0): Float32Array[] {
   let base = 0;

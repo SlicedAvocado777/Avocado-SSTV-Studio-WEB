@@ -385,7 +385,7 @@ function basePlanesToImage(base: BaseLayerState, planes: readonly Float32Array[]
   return oklabPlanesToImage({ width, height, color: planes.length > 1, planeL, planeA, planeB });
 }
 
-/** Final picture of an all-analog mode (`mode.analogCutoff`) without ripples and grain. Takes seconds. */
+/** Final picture of an all-analog mode (`mode.analogCutoff`) without ripples and grain. */
 export function restoreAvoxaImage(base: BaseLayerState, adjustments?: AvoxaRedrawAdjustments): ImageBuffer {
   return basePlanesToImage(base, restoreBasePlanes(base, adjustments?.denoiseStrength));
 }
