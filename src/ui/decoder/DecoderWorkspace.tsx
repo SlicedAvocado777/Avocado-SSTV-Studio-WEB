@@ -98,6 +98,8 @@ interface DecoderWorkspaceProps {
   readonly inputGain: number;
   readonly onChangeInputGain: (gain: number) => void;
   readonly autoSave: boolean;
+  readonly avoxaAutoRestore: boolean;
+  readonly onChangeAvoxaAutoRestore: (enabled: boolean) => void;
   readonly onChangeAutoSave: (enabled: boolean) => void;
   readonly inputDevices: readonly AudioInputDeviceInfo[];
   readonly selectedDeviceId: string;
@@ -165,6 +167,8 @@ export function DecoderWorkspace({
   onChangeInputGain,
   autoSave,
   onChangeAutoSave,
+  avoxaAutoRestore,
+  onChangeAvoxaAutoRestore,
   inputDevices,
   selectedDeviceId,
   onSelectDevice,
@@ -477,8 +481,10 @@ export function DecoderWorkspace({
         for (const frame of frames) {
           onOpenGalleryItem(buildAvoxaGalleryItem(frame, Date.now()), { respectAutoSwitch: true });
         }
+        const last = frames[frames.length - 1];
         onShowAvoxaPicture({
-          image: frames[frames.length - 1].image,
+          frameId: last.frameId,
+          image: last.image,
           coverage: { columns: 1, rows: 1, blocks: new Uint8Array([1]) },
         });
         if (frames.length > 1) {
@@ -906,6 +912,7 @@ export function DecoderWorkspace({
         isTxMonitor={audioState.isTxMonitorActive}
         maxHeightCss={maxCanvasHeight}
         offlineProgress={offlineProgress}
+        isRestoring={gallery[0]?.avoxaRestoring ?? false}
         subscribePicture={subscribeAvoxaPicture}
       />
     ) : isWefax ? (
@@ -1100,6 +1107,8 @@ export function DecoderWorkspace({
         onChangeShowCoverage={setShowAvoxaCoverage}
         autoSave={autoSave}
         onChangeAutoSave={onChangeAutoSave}
+        autoRestore={avoxaAutoRestore}
+        onChangeAutoRestore={onChangeAvoxaAutoRestore}
         onReset={handleResetDecoder}
         onOpenLatest={
           latestCaptured?.protocol === 'avoxa' ? () => onOpenGalleryItem(latestCaptured) : null

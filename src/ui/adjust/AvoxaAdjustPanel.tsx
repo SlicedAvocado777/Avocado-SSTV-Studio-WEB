@@ -5,20 +5,35 @@ import { useI18n } from '../../i18n';
 export interface AvoxaAdjustments {
   readonly residualGain: number;
   readonly denoiseStrength: number;
+  /** All-analog modes only: remove ripples and grain. */
+  readonly restore: boolean;
 }
 
-export const DEFAULT_AVOXA_ADJUSTMENTS: AvoxaAdjustments = { residualGain: 1, denoiseStrength: 0 };
+export const DEFAULT_AVOXA_ADJUSTMENTS: AvoxaAdjustments = {
+  residualGain: 1,
+  denoiseStrength: 0,
+  restore: true,
+};
 
 interface AvoxaAdjustPanelProps {
   readonly value: AvoxaAdjustments;
+  /** All-analog picture: it has no separate texture layer, but can be restored. */
+  readonly isAnalog: boolean;
+  readonly isRestoring: boolean;
   readonly onChange: (next: AvoxaAdjustments, interactive: boolean) => void;
   readonly onRelease: () => void;
 }
 
-export function AvoxaAdjustPanel({ value, onChange, onRelease }: AvoxaAdjustPanelProps) {
+export function AvoxaAdjustPanel({
+  value,
+  isAnalog,
+  isRestoring,
+  onChange,
+  onRelease,
+}: AvoxaAdjustPanelProps) {
   const { t } = useI18n();
   const sliders = [
-    { key: 'residualGain' as const, label: t.avoxa.residualLabel, max: 1.5 },
+    ...(isAnalog ? [] : [{ key: 'residualGain' as const, label: t.avoxa.residualLabel, max: 1.5 }]),
     { key: 'denoiseStrength' as const, label: t.avoxa.denoiseLabel, max: 1 },
   ];
   return (
@@ -36,6 +51,22 @@ export function AvoxaAdjustPanel({ value, onChange, onRelease }: AvoxaAdjustPane
           {t.decoder.reset}
         </button>
       </div>
+      {isAnalog && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <label className="flex items-center gap-1.5 text-[var(--ink-primary)]">
+            <input
+              type="checkbox"
+              checked={value.restore}
+              onChange={(e) => onChange({ ...value, restore: e.target.checked }, false)}
+              className="accent-[var(--accent-moss)]"
+            />
+            {t.avoxa.restoreLabel}
+          </label>
+          <span role="status" className="text-[var(--accent-moss-text)]">
+            {isRestoring ? t.avoxa.restoring : null}
+          </span>
+        </div>
+      )}
       {sliders.map(({ key, label, max }) => (
         <div key={key} className="space-y-1.5">
           <div className="flex justify-between text-xs tabular-nums">

@@ -128,6 +128,8 @@ export function App() {
                 onChangeInputGain={session.setInputGain}
                 autoSave={session.autoSave}
                 onChangeAutoSave={session.setAutoSave}
+                avoxaAutoRestore={session.avoxaAutoRestore}
+                onChangeAvoxaAutoRestore={session.setAvoxaAutoRestore}
                 inputDevices={session.inputDevices}
                 selectedDeviceId={session.selectedDeviceId}
                 onSelectDevice={session.setSelectedDeviceId}

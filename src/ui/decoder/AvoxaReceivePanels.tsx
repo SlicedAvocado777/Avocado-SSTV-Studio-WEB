@@ -17,6 +17,7 @@ export function AvoxaTelemetryStrip({ status }: { readonly status: AvoxaDecoderS
         : status.stage === 'complete'
           ? t.avoxa.stateComplete
           : t.avoxa.stateReceiving;
+  const isAnalog = status.mode?.analogCutoff !== undefined;
   const measured = status.mode !== null && status.stage !== 'preamble';
   const cells = [
     {
@@ -27,8 +28,12 @@ export function AvoxaTelemetryStrip({ status }: { readonly status: AvoxaDecoderS
     },
     { label: t.decoder.telemetryRxState, value: stateText, dot: true },
     {
-      label: t.avoxa.telemetryDetail,
-      value: status.mode ? `${status.validL1Tiles} / ${status.totalL1Tiles}` : '--',
+      label: isAnalog ? t.avoxa.stepPicture : t.avoxa.telemetryDetail,
+      value: isAnalog
+        ? `${Math.round(status.l0Progress * 100)}%`
+        : status.mode
+          ? `${status.validL1Tiles} / ${status.totalL1Tiles}`
+          : '--',
     },
     {
       label: t.avoxa.telemetrySnr,
@@ -69,6 +74,8 @@ interface AvoxaReceiveControlsProps {
   readonly onChangeShowCoverage: (show: boolean) => void;
   readonly autoSave: boolean;
   readonly onChangeAutoSave: (enabled: boolean) => void;
+  readonly autoRestore: boolean;
+  readonly onChangeAutoRestore: (enabled: boolean) => void;
   readonly onReset: () => void;
   /** Opens the latest AVOXA picture on the Adjust page, if there is one. */
   readonly onOpenLatest: (() => void) | null;
@@ -80,6 +87,8 @@ export function AvoxaReceiveControls({
   onChangeShowCoverage,
   autoSave,
   onChangeAutoSave,
+  autoRestore,
+  onChangeAutoRestore,
   onReset,
   onOpenLatest,
 }: AvoxaReceiveControlsProps) {
@@ -115,6 +124,15 @@ export function AvoxaReceiveControls({
               className="accent-[var(--accent-moss)]"
             />
             {t.decoder.autoSave}
+          </label>
+          <label className="flex items-center gap-1.5 text-[var(--ink-primary)]">
+            <input
+              type="checkbox"
+              checked={autoRestore}
+              onChange={(e) => onChangeAutoRestore(e.target.checked)}
+              className="accent-[var(--accent-moss)]"
+            />
+            {t.avoxa.autoRestoreLabel}
           </label>
           {onOpenLatest && (
             <button

@@ -36,7 +36,11 @@ export function AvoxaModeControls({
   const { t } = useI18n();
   const shownAspect = aspect === 'auto' ? autoAspect : aspect;
   const groups = [
-    { label: t.avoxa.groupStandard, modes: AVOXA_MODES.filter((m) => m.color && m.profile === 'std') },
+    { label: t.avoxa.groupAnalog, modes: AVOXA_MODES.filter((m) => m.analogCutoff) },
+    {
+      label: t.avoxa.groupStandard,
+      modes: AVOXA_MODES.filter((m) => m.color && m.profile === 'std' && !m.analogCutoff),
+    },
     { label: t.avoxa.groupDx, modes: AVOXA_MODES.filter((m) => m.profile === 'dx') },
     { label: t.avoxa.groupBw, modes: AVOXA_MODES.filter((m) => !m.color) },
   ];

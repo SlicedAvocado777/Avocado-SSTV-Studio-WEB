@@ -13,6 +13,8 @@ interface AvoxaLiveCanvasProps {
   readonly isTxMonitor: boolean;
   readonly maxHeightCss: string;
   readonly offlineProgress: number | null;
+  /** The final version of the picture shown is still being computed. */
+  readonly isRestoring: boolean;
   /** Calls back with every sharper picture, `null` when a new transmission starts. */
   readonly subscribePicture: (
     listener: (picture: AvoxaLivePicture | null) => void,
@@ -40,6 +42,7 @@ export function AvoxaLiveCanvas({
   isTxMonitor,
   maxHeightCss,
   offlineProgress,
+  isRestoring,
   subscribePicture,
 }: AvoxaLiveCanvasProps) {
   const { t } = useI18n();
@@ -98,15 +101,19 @@ export function AvoxaLiveCanvas({
       ? `${status.mode.name} · ${status.width}×${status.height} · ${formatMessage(t.avoxa.remaining, {
           seconds: Math.ceil(status.remainingMs / 1000),
         })}`
-      : null;
-  const layers = [
-    { label: t.avoxa.stepBase, value: status.l0Progress },
-    {
-      label: t.avoxa.stepEdges,
-      value: status.totalL1Tiles > 0 ? status.validL1Tiles / status.totalL1Tiles : 0,
-    },
-    { label: t.avoxa.stepTexture, value: status.l2Progress },
-  ];
+      : isRestoring
+        ? t.avoxa.restoring
+        : null;
+  const layers = status.mode?.analogCutoff
+    ? [{ label: t.avoxa.stepPicture, value: status.l0Progress }]
+    : [
+        { label: t.avoxa.stepBase, value: status.l0Progress },
+        {
+          label: t.avoxa.stepEdges,
+          value: status.totalL1Tiles > 0 ? status.validL1Tiles / status.totalL1Tiles : 0,
+        },
+        { label: t.avoxa.stepTexture, value: status.l2Progress },
+      ];
 
   return (
     <div className="space-y-1.5">
@@ -155,8 +162,8 @@ export function AvoxaLiveCanvas({
         {caption}
       </p>
 
-      {/* Base -> outlines -> texture: how much of each layer has arrived */}
-      <div className="grid grid-cols-3 gap-1.5 text-[10px] tracking-wider text-[var(--ink-secondary)]">
+      {/* Base -> outlines -> texture (or the one analog layer): how much of each has arrived */}
+      <div className="grid auto-cols-fr grid-flow-col gap-1.5 text-[10px] tracking-wider text-[var(--ink-secondary)]">
         {layers.map(({ label, value }) => {
           const pct = Math.round(Math.min(1, value) * 100);
           return (

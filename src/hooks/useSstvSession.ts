@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { SstvAudioEngine } from '../audio';
 import type {
   AvoxaLivePicture,
+  AvoxaReceivedFrame,
   CompletedAvoxaCaptureEvent,
-  SerializedAvoxaFrameSummary,
   AudioInputDeviceInfo,
   AudioLifecycleState,
   CompletedCaptureEvent,
@@ -56,9 +56,14 @@ export interface WefaxCaptureMeta {
 }
 
 export type AvoxaCaptureMeta = Omit<
-  SerializedAvoxaFrameSummary,
-  'frameId' | 'image' | 'isSoftwareLoopback' | 'isManualCapture'
+  AvoxaReceivedFrame,
+  'frameId' | 'image' | 'isSoftwareLoopback' | 'isManualCapture' | 'restoring'
 >;
+
+export interface AvoxaPictureAdjustments extends AvoxaRedrawAdjustments {
+  /** All-analog modes: the picture has been restored (no ripples and grain). */
+  readonly restore?: boolean;
+}
 
 export type CapturedSourceKind = 'decoded' | 'imported';
 
@@ -69,7 +74,9 @@ export interface CapturedGalleryItem {
   readonly mode: SstvModeSpec;
   readonly wefaxMeta?: WefaxCaptureMeta;
   readonly avoxaMeta?: AvoxaCaptureMeta;
-  readonly avoxaAdjustments?: AvoxaRedrawAdjustments;
+  readonly avoxaAdjustments?: AvoxaPictureAdjustments;
+  /** The final version without ripples and grain is still being computed. */
+  readonly avoxaRestoring?: boolean;
   readonly image: ImageBuffer;
   /** Immutable original RGBA buffer retained for non-destructive pixel-domain adjustments (imported / fallback frames). */
   readonly originalImage?: ImageBuffer;
@@ -202,21 +209,25 @@ export function buildAvoxaDisplayMode(
 }
 
 export function buildAvoxaGalleryItem(
-  frame: SerializedAvoxaFrameSummary,
+  frame: AvoxaReceivedFrame,
   timestamp: number,
   isTxMonitor = false,
 ): CapturedGalleryItem {
-  const { frameId, image, isSoftwareLoopback: _l, isManualCapture: _m, ...avoxaMeta } = frame;
+  const { frameId, image, isSoftwareLoopback: _l, isManualCapture: _m, restoring, ...avoxaMeta } = frame;
   return {
     frameId,
     sourceKind: 'decoded',
     protocol: 'avoxa',
     mode: buildAvoxaDisplayMode(frame.modeId, image.width, image.height),
     avoxaMeta,
+    avoxaRestoring: restoring,
     image,
     previewUrl: imageBufferToThumbnailUrl(image),
     timestamp,
-    syncQuality: frame.validL1Tiles / Math.max(1, frame.totalL1Tiles),
+    syncQuality:
+      frame.totalL1Tiles > 0
+        ? frame.validL1Tiles / frame.totalL1Tiles
+        : frame.receivedFrames / frame.totalFrames,
     slantPpm: 0,
     phaseMs: 0,
     verticalShiftRows: 0,
@@ -225,6 +236,16 @@ export function buildAvoxaGalleryItem(
     visParityOk: true,
     isTxMonitor,
   };
+}
+
+const AVOXA_AUTO_RESTORE_KEY = 'sstv-studio-avoxa-auto-restore';
+
+function loadAvoxaAutoRestore(): boolean {
+  try {
+    return window.localStorage.getItem(AVOXA_AUTO_RESTORE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
 }
 
 let sharedThumbSrcCanvas: HTMLCanvasElement | null = null;
@@ -420,6 +441,7 @@ export function useSstvSession(isMobile: boolean) {
   const [txMuteRx, setTxMuteRxState] = useState(false);
   const [inputGain, setInputGainState] = useState(1.0);
   const [autoSave, setAutoSave] = useState(false);
+  const [avoxaAutoRestore, setAvoxaAutoRestoreState] = useState(loadAvoxaAutoRestore);
   const [inputDevices, setInputDevices] = useState<AudioInputDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
   const [gallery, setGallery] = useState<CapturedGalleryItem[]>([]);
@@ -454,6 +476,8 @@ export function useSstvSession(isMobile: boolean) {
 
   const avoxaPictureListenersRef = useRef(new Set<(picture: AvoxaLivePicture | null) => void>());
   const avoxaPictureRef = useRef<AvoxaLivePicture | null>(null);
+  /** Pictures that Auto-Save writes once their restoration has ended. */
+  const avoxaPendingSavesRef = useRef(new Map<string, CapturedGalleryItem>());
 
   const engineRef = useRef<SstvAudioEngine | null>(null);
   const thumbTimersRef = useRef(new Map<string, number>());
@@ -510,30 +534,33 @@ export function useSstvSession(isMobile: boolean) {
     [showToast],
   );
 
+  const autoSaveItem = useCallback((item: CapturedGalleryItem) => {
+    const wm = watermarkSettingsRef.current;
+    const runAutoDownload = () => {
+      const res = triggerImageDownload(item, 'png', false, wm);
+      if (res.clamped) {
+        showToast(
+          formatMessage(t.modal.toastUpscaleClamped, {
+            requested: res.requestedFactor,
+            effective: res.effectiveFactor,
+          }),
+        );
+      }
+    };
+    if (wm.enabled && wm.fontStyle === 'pixel') {
+      void ensurePixelWatermarkFontLoaded().then(runAutoDownload);
+    } else {
+      runAutoDownload();
+    }
+  }, [showToast, t.modal.toastUpscaleClamped]);
+
   /** Adds a received picture to the gallery and saves it if Auto-Save is on. */
   const storeCapture = useCallback((item: CapturedGalleryItem) => {
     registerDecodedCapture(item);
-
-    if (autoSaveRef.current) {
-      const wm = watermarkSettingsRef.current;
-      const runAutoDownload = () => {
-        const res = triggerImageDownload(item, 'png', false, wm);
-        if (res.clamped) {
-          showToast(
-            formatMessage(t.modal.toastUpscaleClamped, {
-              requested: res.requestedFactor,
-              effective: res.effectiveFactor,
-            }),
-          );
-        }
-      };
-      if (wm.enabled && wm.fontStyle === 'pixel') {
-        void ensurePixelWatermarkFontLoaded().then(runAutoDownload);
-      } else {
-        runAutoDownload();
-      }
-    }
-  }, [registerDecodedCapture, showToast, t.modal.toastUpscaleClamped]);
+    if (!autoSaveRef.current) return;
+    if (item.avoxaRestoring) avoxaPendingSavesRef.current.set(item.frameId, item);
+    else autoSaveItem(item);
+  }, [autoSaveItem, registerDecodedCapture]);
 
   const handleCompletedCapture = useCallback((event: CompletedCaptureEvent) => {
     const { frame, isTxMonitor, disposition, timestamp } = event;
@@ -614,6 +641,50 @@ export function useSstvSession(isMobile: boolean) {
     [storeCapture],
   );
 
+  const replaceCapturedImage = useCallback(
+    (frameId: string, image: ImageBuffer, patch: Partial<CapturedGalleryItem>) => {
+      setGallery((prev) =>
+        prev.map((item) => (item.frameId === frameId ? { ...item, ...patch, image } : item)),
+      );
+
+      const prevTimer = thumbTimersRef.current.get(frameId);
+      if (prevTimer !== undefined) {
+        window.clearTimeout(prevTimer);
+      }
+      const nextTimer = window.setTimeout(() => {
+        thumbTimersRef.current.delete(frameId);
+        const previewUrl = imageBufferToThumbnailUrl(image);
+        if (!previewUrl) return;
+        setGallery((prev) =>
+          prev.map((item) => (item.frameId === frameId ? { ...item, previewUrl } : item)),
+        );
+      }, 180);
+      thumbTimersRef.current.set(frameId, nextTimer);
+    },
+    [],
+  );
+
+  const handleAvoxaRestored = useCallback(
+    (frameId: string, restored: ImageBuffer | null) => {
+      const pendingSave = avoxaPendingSavesRef.current.get(frameId);
+      avoxaPendingSavesRef.current.delete(frameId);
+      if (pendingSave) autoSaveItem(restored ? { ...pendingSave, image: restored } : pendingSave);
+      if (!restored) {
+        setGallery((prev) =>
+          prev.map((item) => (item.frameId === frameId ? { ...item, avoxaRestoring: false } : item)),
+        );
+        return;
+      }
+      replaceCapturedImage(frameId, restored, {
+        avoxaRestoring: false,
+        avoxaAdjustments: { restore: true },
+      });
+      const shown = avoxaPictureRef.current;
+      if (shown?.frameId === frameId) publishAvoxaPicture({ ...shown, image: restored });
+    },
+    [autoSaveItem, publishAvoxaPicture, replaceCapturedImage],
+  );
+
   if (!engineRef.current) {
     engineRef.current = new SstvAudioEngine({
       onLifecycleChange: (state) => setAudioState(state),
@@ -652,11 +723,13 @@ export function useSstvSession(isMobile: boolean) {
       },
       onAvoxaPicture: (picture) => publishAvoxaPicture(picture),
       onAvoxaFrameComplete: (ev) => handleCompletedAvoxaCapture(ev),
+      onAvoxaRestored: (frameId, image) => handleAvoxaRestored(frameId, image),
       onAvoxaUnsupported: () => showToast(t.avoxa.toastUnsupported),
       onAudioDropout: (gapMs) =>
         showToast(formatMessage(t.wefax.toastAudioDropout, { ms: Math.round(gapMs) })),
       onError: (msg) => showToast(msg),
     });
+    engineRef.current.setAvoxaAutoRestore(avoxaAutoRestore);
   }
 
   useEffect(() => {
@@ -855,29 +928,6 @@ export function useSstvSession(isMobile: boolean) {
     ],
   );
 
-  const replaceCapturedImage = useCallback(
-    (frameId: string, image: ImageBuffer, patch: Partial<CapturedGalleryItem>) => {
-      setGallery((prev) =>
-        prev.map((item) => (item.frameId === frameId ? { ...item, ...patch, image } : item)),
-      );
-
-      const prevTimer = thumbTimersRef.current.get(frameId);
-      if (prevTimer !== undefined) {
-        window.clearTimeout(prevTimer);
-      }
-      const nextTimer = window.setTimeout(() => {
-        thumbTimersRef.current.delete(frameId);
-        const previewUrl = imageBufferToThumbnailUrl(image);
-        if (!previewUrl) return;
-        setGallery((prev) =>
-          prev.map((item) => (item.frameId === frameId ? { ...item, previewUrl } : item)),
-        );
-      }, 180);
-      thumbTimersRef.current.set(frameId, nextTimer);
-    },
-    [],
-  );
-
   const updateCapturedItemImage = useCallback(
     (
       frameId: string,
@@ -900,8 +950,18 @@ export function useSstvSession(isMobile: boolean) {
     [replaceCapturedImage],
   );
 
+  const setAvoxaAutoRestore = useCallback((enabled: boolean) => {
+    setAvoxaAutoRestoreState(enabled);
+    engineRef.current?.setAvoxaAutoRestore(enabled);
+    try {
+      window.localStorage.setItem(AVOXA_AUTO_RESTORE_KEY, enabled ? 'on' : 'off');
+    } catch {
+      // Private mode: the choice lasts until the page is closed
+    }
+  }, []);
+
   const updateAvoxaItemImage = useCallback(
-    (frameId: string, image: ImageBuffer, avoxaAdjustments: AvoxaRedrawAdjustments) =>
+    (frameId: string, image: ImageBuffer, avoxaAdjustments: AvoxaPictureAdjustments) =>
       replaceCapturedImage(frameId, image, { avoxaAdjustments }),
     [replaceCapturedImage],
   );
@@ -1061,6 +1121,8 @@ export function useSstvSession(isMobile: boolean) {
     inputGain,
     setInputGain,
     autoSave,
+    avoxaAutoRestore,
+    setAvoxaAutoRestore,
     setAutoSave,
     inputDevices,
     selectedDeviceId,

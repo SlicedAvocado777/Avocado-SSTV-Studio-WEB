@@ -351,6 +351,7 @@ export interface Messages {
     readonly rxTitle: string;
     readonly experimentalNote: string;
     readonly modeAria: string;
+    readonly groupAnalog: string;
     readonly groupStandard: string;
     readonly groupDx: string;
     readonly groupBw: string;
@@ -360,11 +361,14 @@ export interface Messages {
     readonly transmittingProgress: string;
     readonly rxControlsTitle: string;
     readonly rxHint: string;
+    readonly autoRestoreLabel: string;
     readonly coverageLabel: string;
     readonly stateIdle: string;
     readonly stateLocked: string;
     readonly stateReceiving: string;
     readonly stateComplete: string;
+    readonly restoring: string;
+    readonly stepPicture: string;
     readonly stepBase: string;
     readonly stepEdges: string;
     readonly stepTexture: string;
@@ -375,6 +379,7 @@ export interface Messages {
     readonly telemetrySnr: string;
     readonly adjustTitle: string;
     readonly adjustNote: string;
+    readonly restoreLabel: string;
     readonly residualLabel: string;
     readonly denoiseLabel: string;
     readonly detailReceived: string;

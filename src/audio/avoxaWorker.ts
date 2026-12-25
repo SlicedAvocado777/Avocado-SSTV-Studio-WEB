@@ -19,6 +19,7 @@ import type {
   AvoxaModeId,
   AvoxaRedrawAdjustments,
   AvoxaWaveletRetainedState,
+  BaseLayerState,
   ImageBuffer,
   ResampleMethod,
 } from '../dsp';
@@ -43,6 +44,8 @@ export interface AvoxaEncodeJobResult {
 
 /** One live picture: replaces the previous one, sharper. */
 export interface AvoxaLivePicture {
+  /** Set on the last picture of a transmission. */
+  readonly frameId?: string;
   readonly image: ImageBuffer;
   readonly coverage: AvoxaCoverage;
 }
@@ -78,6 +81,8 @@ export type AvoxaWorkerRequest =
       readonly frameId: string;
       readonly adjustments: AvoxaRedrawAdjustments;
     }
+  /** Copies the received data of a frame for its restoration in another worker. */
+  | { readonly type: 'getBase'; readonly requestId: number; readonly frameId: string }
   | { readonly type: 'evict'; readonly frameId: string }
   /** Starts listening from scratch at the given rate. */
   | { readonly type: 'rxInit'; readonly sampleRate: number }
@@ -131,6 +136,12 @@ function postStatus(): void {
   post({ type: 'status', status });
 }
 
+function cachedState(frameId: string): AvoxaWaveletRetainedState {
+  const state = frameCache.get(frameId);
+  if (!state) throw new Error(`Frame not cached: ${frameId}`);
+  return state;
+}
+
 function summarize(
   frame: AvoxaDecodedFrame,
   isSoftwareLoopback: boolean,
@@ -171,11 +182,10 @@ function initReceiver(sampleRate: number): void {
           [frame.image.data.buffer],
         ),
       onFrameComplete: (frame) => {
-        post({ type: 'picture', picture: { image: frame.image, coverage: getAvoxaCoverage(frame) } });
-        post(
-          { type: 'frameComplete', frame: summarize(frame, isLoopback, isManualCapture) },
-          [frame.image.data.buffer],
-        );
+        const summary = summarize(frame, isLoopback, isManualCapture);
+        const { frameId, image } = summary;
+        post({ type: 'picture', picture: { frameId, image, coverage: getAvoxaCoverage(frame) } });
+        post({ type: 'frameComplete', frame: summary }, [image.data.buffer]);
       },
     },
   });
@@ -221,10 +231,13 @@ function handle(msg: AvoxaWorkerRequest): void {
       );
       break;
     }
+    case 'getBase': {
+      const value: BaseLayerState = cachedState(msg.frameId).base;
+      post({ type: 'result', requestId: msg.requestId, value });
+      break;
+    }
     case 'redraw': {
-      const state = frameCache.get(msg.frameId);
-      if (!state) throw new Error(`Frame not cached: ${msg.frameId}`);
-      const value = reconstructAvoxaImage(state, msg.adjustments);
+      const value = reconstructAvoxaImage(cachedState(msg.frameId), msg.adjustments);
       post({ type: 'result', requestId: msg.requestId, value }, [value.data.buffer]);
       break;
     }

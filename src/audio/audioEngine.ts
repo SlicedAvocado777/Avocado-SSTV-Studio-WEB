@@ -51,12 +51,11 @@ import type {
   WorkspaceMode,
 } from './sessionPolicy';
 import { AvoxaWorkerClient } from './avoxaClient';
+import type { AvoxaReceivedFrame } from './avoxaClient';
 import type {
   AvoxaEncodeJob,
   AvoxaEncodeJobResult,
   AvoxaLivePicture,
-  AvoxaOfflineResult,
-  SerializedAvoxaFrameSummary,
 } from './avoxaWorker';
 import type { RadioProtocol } from './protocol';
 import type {
@@ -114,7 +113,7 @@ export interface CompletedWefaxCaptureEvent {
 }
 
 export interface CompletedAvoxaCaptureEvent {
-  readonly frame: SerializedAvoxaFrameSummary;
+  readonly frame: AvoxaReceivedFrame;
   readonly isTxMonitor: boolean;
   readonly disposition: CaptureDisposition;
   readonly timestamp: number;
@@ -140,6 +139,8 @@ export interface AudioEngineCallbacks {
   onAvoxaLock?: (status: AvoxaDecoderStatus) => void;
   onAvoxaPicture?: (picture: AvoxaLivePicture) => void;
   onAvoxaFrameComplete?: (event: CompletedAvoxaCaptureEvent) => void;
+  /** Follows every frame with `restoring`; `null` = keep the picture as received. */
+  onAvoxaRestored?: (frameId: string, image: ImageBuffer | null) => void;
   /** Signal of a newer AVOXA format that this version cannot decode. */
   onAvoxaUnsupported?: () => void;
   onAudioDropout?: (gapMs: number) => void;
@@ -302,6 +303,7 @@ export class SstvAudioEngine {
       },
       onPicture: (picture) => this.callbacks.onAvoxaPicture?.(picture),
       onUnsupported: () => this.callbacks.onAvoxaUnsupported?.(),
+      onRestored: (frameId, image) => this.callbacks.onAvoxaRestored?.(frameId, image),
       onFrameComplete: (frame) => {
         const result = this.txMonitor.onRxFrameComplete(performance.now(), {
           workspaceMode: this.workspaceMode,
@@ -1538,7 +1540,7 @@ export class SstvAudioEngine {
     samples: Float32Array,
     sampleRate: number,
     onProgress?: (progress: number) => void,
-  ): Promise<AvoxaOfflineResult> {
+  ): Promise<{ readonly frames: AvoxaReceivedFrame[]; readonly newerFormat: boolean }> {
     return this.avoxa.decodeOffline(samples, sampleRate, { onProgress });
   }
 
@@ -1564,7 +1566,7 @@ export class SstvAudioEngine {
 
   async runAvoxaSoftwareLoopback(
     options: Omit<AvoxaEncodeJob, 'sampleRate' | 'createWav'>,
-  ): Promise<SerializedAvoxaFrameSummary | null> {
+  ): Promise<AvoxaReceivedFrame | null> {
     const encoded = await this.encodeAvoxaImage({ ...options, createWav: false });
     const { frames } = await this.avoxa.decodeOffline(encoded.samples, encoded.sampleRate, {
       isSoftwareLoopback: true,
@@ -1582,6 +1584,19 @@ export class SstvAudioEngine {
 
   redrawAvoxaFrame(frameId: string, adjustments: AvoxaRedrawAdjustments): Promise<ImageBuffer> {
     return this.avoxa.redraw(frameId, adjustments);
+  }
+
+  /** Slow final redraw of the all-analog modes; `null` if it was cancelled. */
+  restoreAvoxaFrame(frameId: string, adjustments: AvoxaRedrawAdjustments): Promise<ImageBuffer | null> {
+    return this.avoxa.restore(frameId, adjustments);
+  }
+
+  cancelAvoxaRestore(frameId: string): void {
+    this.avoxa.cancelRestore(frameId);
+  }
+
+  setAvoxaAutoRestore(enabled: boolean): void {
+    this.avoxa.autoRestore = enabled;
   }
 
   evictAvoxaFrame(frameId: string): void {

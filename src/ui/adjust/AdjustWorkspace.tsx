@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import type { AudioLifecycleState, SstvAudioEngine } from '../../audio';
 import {
+  getAvoxaModeById,
   estimatePixelAutoSlant,
   transformImagePixelDomain,
   wefaxPixelXToPhaseMs,
@@ -100,7 +101,15 @@ interface AdjustRedrawParams {
   readonly colorLineShift: WefaxColorLineShift;
   /** Set for AVOXA pictures, which have no geometry to correct. */
   readonly avoxa?: AvoxaAdjustments;
+  readonly avoxaAnalog?: boolean;
 }
+
+/** Settings the current picture was drawn with. */
+const savedAvoxaAdjustments = (item: CapturedGalleryItem): AvoxaAdjustments => ({
+  ...DEFAULT_AVOXA_ADJUSTMENTS,
+  restore: item.avoxaRestoring ?? false,
+  ...item.avoxaAdjustments,
+});
 
 const ADJUST_RIGHT_WIDTH_KEY = 'sstv-studio-adjust-right-px';
 const DEFAULT_RIGHT_PANE_PX = 360;
@@ -245,6 +254,11 @@ export function AdjustWorkspace({
   const [avoxaAdjustments, setAvoxaAdjustments] = useState<AvoxaAdjustments>(
     DEFAULT_AVOXA_ADJUSTMENTS,
   );
+  const isAvoxaAnalog = Boolean(
+    item?.avoxaMeta && getAvoxaModeById(item.avoxaMeta.modeId).analogCutoff,
+  );
+  /** Restorations requested here that are still running. */
+  const [pendingRestores, setPendingRestores] = useState(0);
   const isPixelDomain = Boolean(
     item && (item.sourceKind === 'imported' || item.frameId.startsWith('manual-')),
   );
@@ -332,7 +346,24 @@ export function AdjustWorkspace({
           return Promise.resolve(transformed);
         }
         if (params.avoxa) {
-          return callbacksRef.current.engine.redrawAvoxaFrame(params.frameId, params.avoxa);
+          const { engine: activeEngine } = callbacksRef.current;
+          const { frameId, avoxa } = params;
+          if (isPreview || !params.avoxaAnalog || !avoxa.restore) {
+            return activeEngine.redrawAvoxaFrame(frameId, avoxa);
+          }
+          const before = latestCommittedImageRef.current;
+          setPendingRestores((n) => n + 1);
+          return activeEngine
+            .restoreAvoxaFrame(frameId, avoxa)
+            .then(async (image) => {
+              if (image) return image;
+              // Cancelled: a newer change replaces this quick version right away, or the picture was discarded
+              return activeEngine.redrawAvoxaFrame(frameId, avoxa).catch((err: unknown) => {
+                if (before) return before;
+                throw err;
+              });
+            })
+            .finally(() => setPendingRestores((n) => n - 1));
         }
         if (params.isWefax) {
           return callbacksRef.current.engine.redrawWefaxFrame(params.frameId, {
@@ -507,10 +538,19 @@ export function AdjustWorkspace({
     setVerticalShiftRows(Math.round(item.verticalShiftRows));
     setSplitPhase(item.splitPhase ?? null);
     setColorLineShift(item.colorLineShift ?? 0);
-    setAvoxaAdjustments({ ...DEFAULT_AVOXA_ADJUSTMENTS, ...item.avoxaAdjustments });
+    setAvoxaAdjustments(savedAvoxaAdjustments(item));
     setPreviewPickMode('none');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeFrameId]);
+
+  // The restoration that follows a reception ends while its picture may already be open here
+  useEffect(() => {
+    if (!item || item.protocol !== 'avoxa' || item.image === latestCommittedImageRef.current) return;
+    latestCommittedImageRef.current = item.image;
+    renderPreviewRef.current(item.image);
+    setAvoxaAdjustments(savedAvoxaAdjustments(item));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item?.image]);
 
   // Repaint preview canvas immediately when watermark settings, pixel font, or 4:3 aspect changes
   useEffect(() => {
@@ -867,6 +907,7 @@ export function AdjustWorkspace({
 
   const handleAvoxaAdjust = (next: AvoxaAdjustments, interactive: boolean) => {
     setAvoxaAdjustments(next);
+    if (isAvoxaAnalog) engine.cancelAvoxaRestore(item.frameId);
     schedulerRef.current?.schedule(
       {
         frameId: item.frameId,
@@ -879,6 +920,7 @@ export function AdjustWorkspace({
         splitPhase: null,
         colorLineShift: 0,
         avoxa: next,
+        avoxaAnalog: isAvoxaAnalog,
       },
       { interactivePreview: interactive },
     );
@@ -1434,6 +1476,8 @@ export function AdjustWorkspace({
             {isAvoxa ? (
               <AvoxaAdjustPanel
                 value={avoxaAdjustments}
+                isAnalog={isAvoxaAnalog}
+                isRestoring={pendingRestores > 0 || Boolean(item.avoxaRestoring)}
                 onChange={handleAvoxaAdjust}
                 onRelease={handleSliderRelease}
               />

@@ -5,7 +5,8 @@ export * from './wakeLock';
 export * from './workerClient';
 export * from './audioEngine';
 export * from './protocol';
-export type { AvoxaLivePicture, SerializedAvoxaFrameSummary } from './avoxaWorker';
+export type { AvoxaReceivedFrame } from './avoxaClient';
+export type { AvoxaLivePicture } from './avoxaWorker';
 export type {
   ScanLinePatch,
   SerializedFrameSummary,
