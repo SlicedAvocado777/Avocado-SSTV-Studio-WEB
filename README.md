@@ -43,10 +43,11 @@ The same test card, received from a clean WAV file and in a simulation with nois
 - More detail in the same time, so small text is easier to read
 - No slant or position to correct
 - The whole picture is visible early and becomes sharper; you can also join mid-transmission
+- With a strong signal, text edges are clearly sharper
 
 **Cons**
 - Both sides need this app
-- Contours are slightly soft, plain areas show a little noise, and small colored text loses some of its color
+- Instead of plain analog noise, AVOXA shows more grain, color blotches and smeared areas
 - Not yet tested on the HF bands
 
 | Resolution at 4:3 | Color | Color, more fine detail | Black & white |
@@ -57,6 +58,8 @@ The same test card, received from a clean WAV file and in a simulation with nois
 | 1280×960 | UQ144S (144 s) | UQ144 (144 s) | BW90 (90 s) |
 
 Every mode is also available in 3:4, 16:9 and 1:1. The S modes send a little less fine detail for cleaner skies and backgrounds.
+
+How encoding and decoding work in detail: [AVOXA technical description](./docs/avoxa/SPEC.md)
 
 ---
 
