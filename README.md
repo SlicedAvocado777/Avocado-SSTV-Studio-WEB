@@ -2,87 +2,57 @@
 
 **English** | [繁體中文](./README.zh-TW.md)
 
-**Send and receive pictures as sound, right in your browser.** SSTV, HF weather fax, and **AVOXA**, a new picture protocol that is faster and sharper than classic SSTV.
+**Live demo (PWA)**: https://slicedavocado777.github.io/Avocado-SSTV-Studio-WEB/
 
-### [▶ Open the app](https://slicedavocado777.github.io/Avocado-SSTV-Studio-WEB/)
+A browser app for sending and receiving pictures as sound. It supports **SSTV**, **WEFAX** (HF weather fax) and **AVOXA**, an experimental picture format made for this project.
 
-Nothing to install, no account, no server. Hold a phone to a radio or a speaker and the picture appears. The app works on desktop and mobile browsers, can be added to the home screen, and then runs offline. Pictures and audio never leave your device.
+It runs on desktop and mobile browsers, without a server. It can be added to the home screen and then works offline.
 
-![Adjust page with a 1280×960 AVOXA picture](./docs/screenshots/en-desktop-adjust.webp)
+![Adjust page](./docs/screenshots/en-desktop-adjust.webp)
 
-*The project's test card, received with AVOXA UQ144S: 1280×960 in 144 seconds, through simulated noise (20 dB SNR).*
-
-| | Modes | For |
+| | Modes | |
 | --- | --- | --- |
-| **AVOXA** | 13 | Fast, detailed pictures between two users of this app |
-| **SSTV** | 28 | Contacts with every other SSTV station: Robot, Martin, Scottie, PD, Wraase |
-| **WEFAX** | 4 | HF weather charts, in black and white or color |
+| **SSTV** | 28 | Robot, Martin, Scottie, PD, Wraase SC2 |
+| **WEFAX** | 4 | IOC 576 and IOC 288, in black and white or color |
+| **AVOXA** | 13 | This project's own format, 7 to 144 seconds |
 
 ---
 
-## AVOXA: the same picture in a fraction of the time
+## AVOXA (experimental)
 
-Classic SSTV draws one line after the other, so every fade or crackle leaves a scar across the picture. AVOXA was designed from scratch for the same voice channel, and it shows. Here is the same test card over the same simulated fading HF channel:
+AVOXA is a picture format of our own for the same voice channel that SSTV uses. In about the same time as an SSTV mode it sends a picture with a higher resolution:
 
-![Robot 36 and PD120 compared with AVOXA UQ9 and UQ47S on a fading channel](./docs/avoxa/fading.webp)
+| SSTV | AVOXA |
+| --- | --- |
+| PD50: 320×256, 51 s | UQ47S: 640×480, 47 s |
+| PD160: 512×400, 162 s | UQ144S: 1280×960, 144 s |
 
-**A 640×480 picture in 47 seconds instead of about two minutes. A 320×240 picture in 9 seconds instead of 37.** No torn lines, no slant, nothing to align.
+![PD50 and PD160 compared with AVOXA UQ47S and UQ144S](./docs/avoxa/comparison.webp)
 
-| Compared modes | Time | Resolution | Good signal (20 dB) | Weak signal (10 dB) | Fading (15 dB) |
-| --- | --- | --- | --- | --- | --- |
-| Robot 36 | 37 s | 320×240 | 0.61 | 0.41 | 0.35 |
-| **AVOXA UQ9** | **9 s** | 320×240 | **0.65** | **0.54** | **0.53** |
-| PD120 | 127 s | 640×496 | 0.69 | 0.47 | 0.36 |
-| **AVOXA UQ47S** | **47 s** | 640×480 | **0.84** | **0.68** | **0.69** |
-| PD290 | 290 s | 800×616 | 0.82 | 0.61 | 0.49 |
-| **AVOXA UQ144S** | **144 s** | **1280×960** | **0.92** | **0.76** | **0.77** |
+*The same test card in a simulation with light noise (20 dB SNR).*
 
-Similarity to the original (SSIM, 1.00 = identical), averaged over four random channels.
+**Pros**
+- More detail in the same time, so small text is easier to read
+- No slant or position to correct
+- The whole picture is visible early and becomes sharper; you can also join mid-transmission
 
-<details>
-<summary>How this was measured</summary>
-
-- Every mode sent the test card above through this app's own encoder, channel simulator and decoder. All received pictures were compared with the original at 640×480.
-- All signals had the same **peak** power, the limit of a real SSB transmitter. This is the stricter choice for AVOXA, whose signal has higher peaks than SSTV.
-- SNR refers to 3 kHz of noise bandwidth. The fading channel has two paths 1 ms apart and 0.35 Hz Doppler spread. In some fading runs the start of an SSTV signal was missed; those runs are left out of the SSTV averages.
-- This is one picture and one metric, in a simulation. By PSNR, a pixel-by-pixel measure, the gaps are smaller, and at 20 dB PD290 is ahead of UQ47S (20.4 to 18.4 dB).
-- `tests/avoxa_benchmark.test.ts` checks AVOXA against Robot 36 and PD120 with a different picture.
-
-</details>
-
-### The whole picture within seconds
-
-You do not wait for the last line. After a few seconds the whole picture is there, blurred, and it becomes sharper until the end:
-
-![The same AVOXA UQ47S reception after 5, 12, 24 and 47 seconds](./docs/avoxa/progress.webp)
-
-### Why it works
-
-- **Coarse to fine.** The picture is sent as analog frequency components, the large shapes first. Noise adds a little grain instead of blocks or a sudden loss of the picture.
-- **Uses the whole voice channel.** The signal fills about 500–2500 Hz, and an equalizer compensates for echoes and fading in every 0.16 s block.
-- **No manual alignment.** Mode, size, tuning error and sound card clock are detected and corrected. Late listeners can join mid-transmission.
-- **Refined after reception.** The app then removes remaining ripples and grain, right on your device.
-
-### What to know first
-
-- AVOXA is **experimental**, and both sides need this app. For everyone else, use SSTV.
-- It has been tested in simulations and from speaker to microphone, but not yet on the HF bands. [Reports are welcome](https://github.com/SlicedAvocado777/Avocado-SSTV-Studio-WEB/issues).
-- Contours are slightly soft, and small text in strong colors loses some of its color. In the 320×240 modes small text may be unreadable.
-
-### AVOXA modes
+**Cons**
+- Both sides need this app
+- Contours are slightly soft, plain areas can look a little blotchy, and small colored text loses some of its color
+- Not yet tested on the HF bands
 
 | Resolution at 4:3 | Color | Color, more fine detail | Black & white |
 | --- | --- | --- | --- |
-| 320×240 | **UQ9** (9 s), **UQ13** (13 s) | – | **BW7** (7 s) |
-| 640×480 | **UQ47S** (47 s, default) | **UQ47** (47 s), **UQ64** (64 s) | **BW28** (29 s) |
-| 960×720 | **UQ96S** (96 s) | **UQ96** (96 s) | **BW60** (61 s) |
-| 1280×960 | **UQ144S** (144 s) | **UQ144** (144 s) | **BW90** (90 s) |
+| 320×240 | UQ9 (9 s), UQ13 (13 s) | – | BW7 (7 s) |
+| 640×480 | UQ47S (47 s, default) | UQ47 (47 s), UQ64 (64 s) | BW28 (29 s) |
+| 960×720 | UQ96S (96 s) | UQ96 (96 s) | BW60 (61 s) |
+| 1280×960 | UQ144S (144 s) | UQ144 (144 s) | BW90 (90 s) |
 
-Every mode is also available in 3:4, 16:9 and 1:1. The S modes give up a little fine detail for cleaner skies and backgrounds. The BW modes send lightness only and save about 40% of the time; colors of similar lightness look alike in them.
+Every mode is also available in 3:4, 16:9 and 1:1. The S modes send a little less fine detail for cleaner skies and backgrounds.
 
 ---
 
-## Take a look
+## Screenshots
 
 ### Receive
 Live picture, spectrum and Cubehelix waterfall. The mode is detected automatically.
@@ -128,7 +98,7 @@ Combine pictures and text in layers, then play the sound or export a WAV file.
 
 **Saving**
 - PNG, JPG, copy and share, with optional 2×/3×/4× enlargement
-- Watermark bar outside the picture with mode, time, callsign and note, in crisp pixel fonts (Cubic 11, VGA 8×16, Galmuri9) or smooth text
+- Watermark bar outside the picture with mode, time, callsign and note, in pixel fonts (Cubic 11, VGA 8×16, Galmuri9) or smooth text
 
 **Everywhere**
 - 9 languages: English, 繁體中文, 简体中文, 日本語, Deutsch, Español, 한국어, Français, Русский
