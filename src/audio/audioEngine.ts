@@ -7,8 +7,7 @@
  * - AudioWorklet microphone capture (zero ScriptProcessorNode) with EC/NS/AGC disabled
  * - iOS 'interrupted' & background 'suspended' auto-recovery + one-tap banner state
  * - Automatic Screen Wake Lock during TX playback and RX listening
- * - Mobile exclusive resource release on Encode <-> Decode switch
- * - Desktop Simultaneous Mode TX acoustic monitor tracking (1.5s tail grace, no auto-capture)
+ * - Exclusive resource release on Encode <-> Decode switch
  * - Dual-speed local file decoding (fast offline Worker / 1x real-time simulation)
  *   and one-click pure-software internal Loopback test.
  */
@@ -41,13 +40,11 @@ import type {
 import rxWorkletUrl from './rxWorklet.ts?worker&url';
 import type { SpectrumFrame } from './spectrum';
 import {
-  TxAcousticMonitorTracker,
   evaluateAudioRecoveryAction,
   planWorkspaceTransition,
 } from './sessionPolicy';
 import type {
   AudioInterruptionState,
-  CaptureDisposition,
   WorkspaceMode,
 } from './sessionPolicy';
 import { AvoxaWorkerClient } from './avoxaClient';
@@ -91,7 +88,6 @@ export interface AudioLifecycleState {
   readonly micActive: boolean;
   readonly txPlaying: boolean;
   readonly realtimeFileActive: boolean;
-  readonly isTxMonitorActive: boolean;
   readonly needsUserResume: boolean;
   readonly wakeLockActive: boolean;
   readonly secureContext: boolean;
@@ -100,22 +96,16 @@ export interface AudioLifecycleState {
 
 export interface CompletedCaptureEvent {
   readonly frame: SerializedFrameSummary;
-  readonly isTxMonitor: boolean;
-  readonly disposition: CaptureDisposition;
   readonly timestamp: number;
 }
 
 export interface CompletedWefaxCaptureEvent {
   readonly frame: SerializedWefaxFrameSummary;
-  readonly isTxMonitor: boolean;
-  readonly disposition: CaptureDisposition;
   readonly timestamp: number;
 }
 
 export interface CompletedAvoxaCaptureEvent {
   readonly frame: AvoxaReceivedFrame;
-  readonly isTxMonitor: boolean;
-  readonly disposition: CaptureDisposition;
   readonly timestamp: number;
 }
 
@@ -128,7 +118,6 @@ export interface AudioEngineCallbacks {
     mode: SstvModeSpec,
     visDetected: boolean,
     visParityOk: boolean | null,
-    isTxMonitor: boolean,
   ) => void;
   onRxScanPatch?: (patch: ScanLinePatch) => void;
   onRxFrameComplete?: (event: CompletedCaptureEvent) => void;
@@ -174,7 +163,6 @@ export class SstvAudioEngine {
   private readonly avoxa: AvoxaWorkerClient;
   private readonly wakeLock = new ScreenWakeLockManager();
   private readonly iosAudioSession = new IosAudioSessionController();
-  private readonly txMonitor = new TxAcousticMonitorTracker({ tailGraceMs: 1500 });
 
   private ctx: AudioContext | null = null;
   private primedCtx: AudioContext | null = null;
@@ -217,17 +205,14 @@ export class SstvAudioEngine {
   private txLinesPerFrame = 1;
   private txHeaderMs = 0;
   private txProgressTimer: number | null = null;
-  private txTailTimer: number | null = null;
   private txPlaybackToken = 0;
 
-  // 1x real-time file / loopback playback
+  // 1x real-time file playback
   private realtimeTimer: number | null = null;
   private realtimeActive = false;
   private realtimeMonitorSource: AudioBufferSourceNode | null = null;
 
-  // Workspace & recovery policy
-  private workspaceMode: WorkspaceMode = 'decode';
-  private txMuteRx = false;
+  // Recovery policy
   private needsUserResume = false;
   private lastError: string | null = null;
   private rxWorkerSampleRate = 0;
@@ -239,51 +224,16 @@ export class SstvAudioEngine {
     this.callbacks = callbacks;
     this.worker = new SstvWorkerClient({
       onSpectrum: (frame) => this.callbacks.onSpectrum?.(frame),
-      onRxStatus: (status) => {
-        if (status.state === 'receiving') {
-          this.txMonitor.onRxActivity(performance.now());
-        }
-        this.callbacks.onRxStatus?.(status);
-      },
-      onRxModeDetected: (mode, visDetected, visParityOk) => {
-        const isTxMon = this.txMonitor.onRxFrameStart(performance.now());
-        this.emitLifecycle();
-        this.callbacks.onRxModeDetected?.(mode, visDetected, visParityOk, isTxMon);
-      },
+      onRxStatus: (status) => this.callbacks.onRxStatus?.(status),
+      onRxModeDetected: (mode, visDetected, visParityOk) =>
+        this.callbacks.onRxModeDetected?.(mode, visDetected, visParityOk),
       onRxScanPatch: (patch) => this.callbacks.onRxScanPatch?.(patch),
-      onRxFrameComplete: (frame) => {
-        const result = this.txMonitor.onRxFrameComplete(performance.now(), {
-          workspaceMode: this.workspaceMode,
-          isSoftwareLoopback: frame.isSoftwareLoopback,
-        });
-        this.emitLifecycle();
-        this.callbacks.onRxFrameComplete?.({
-          frame,
-          isTxMonitor: result.isTxMonitor,
-          disposition: frame.isManualCapture ? 'auto-capture' : result.disposition,
-          timestamp: Date.now(),
-        });
-      },
-      onWefaxStatus: (status) => {
-        if (status.state === 'receiving' || status.state === 'phasing') {
-          this.txMonitor.onRxActivity(performance.now());
-        }
-        this.callbacks.onWefaxStatus?.(status);
-      },
+      onRxFrameComplete: (frame) =>
+        this.callbacks.onRxFrameComplete?.({ frame, timestamp: Date.now() }),
+      onWefaxStatus: (status) => this.callbacks.onWefaxStatus?.(status),
       onWefaxScanPatch: (patch) => this.callbacks.onWefaxScanPatch?.(patch),
-      onWefaxFrameComplete: (frame) => {
-        const result = this.txMonitor.onRxFrameComplete(performance.now(), {
-          workspaceMode: this.workspaceMode,
-          isSoftwareLoopback: frame.isSoftwareLoopback,
-        });
-        this.emitLifecycle();
-        this.callbacks.onWefaxFrameComplete?.({
-          frame,
-          isTxMonitor: result.isTxMonitor,
-          disposition: frame.isManualCapture ? 'auto-capture' : result.disposition,
-          timestamp: Date.now(),
-        });
-      },
+      onWefaxFrameComplete: (frame) =>
+        this.callbacks.onWefaxFrameComplete?.({ frame, timestamp: Date.now() }),
       onError: (msg) => {
         this.lastError = msg;
         this.emitLifecycle();
@@ -292,34 +242,14 @@ export class SstvAudioEngine {
     });
 
     this.avoxa = new AvoxaWorkerClient({
-      onStatus: (status) => {
-        if (status.stage !== 'idle' && status.stage !== 'complete') {
-          this.txMonitor.onRxActivity(performance.now());
-        }
-        this.callbacks.onAvoxaStatus?.(status);
-      },
-      onLock: (status) => {
-        this.txMonitor.onRxFrameStart(performance.now());
-        this.emitLifecycle();
-        this.callbacks.onAvoxaLock?.(status);
-      },
+      onStatus: (status) => this.callbacks.onAvoxaStatus?.(status),
+      onLock: (status) => this.callbacks.onAvoxaLock?.(status),
       onPicture: (picture) => this.callbacks.onAvoxaPicture?.(picture),
       onUnsupported: () => this.callbacks.onAvoxaUnsupported?.(),
       onRestoreProgress: (frameId, progress) => this.callbacks.onAvoxaRestoreProgress?.(frameId, progress),
       onRestored: (frameId, image) => this.callbacks.onAvoxaRestored?.(frameId, image),
-      onFrameComplete: (frame) => {
-        const result = this.txMonitor.onRxFrameComplete(performance.now(), {
-          workspaceMode: this.workspaceMode,
-          isSoftwareLoopback: frame.isSoftwareLoopback,
-        });
-        this.emitLifecycle();
-        this.callbacks.onAvoxaFrameComplete?.({
-          frame,
-          isTxMonitor: result.isTxMonitor,
-          disposition: frame.isManualCapture ? 'auto-capture' : result.disposition,
-          timestamp: Date.now(),
-        });
-      },
+      onFrameComplete: (frame) =>
+        this.callbacks.onAvoxaFrameComplete?.({ frame, timestamp: Date.now() }),
       onError: (msg) => {
         this.lastError = msg;
         this.emitLifecycle();
@@ -500,9 +430,6 @@ export class SstvAudioEngine {
       micActive: this.micActive,
       txPlaying: this.txPlaying,
       realtimeFileActive: this.realtimeActive,
-      isTxMonitorActive:
-        this.workspaceMode === 'simultaneous' &&
-        this.txMonitor.isCurrentRxFrameMonitor(performance.now()),
       needsUserResume: this.needsUserResume,
       wakeLockActive: this.wakeLock.isActive,
       secureContext: typeof window !== 'undefined' ? window.isSecureContext : true,
@@ -510,30 +437,18 @@ export class SstvAudioEngine {
     };
   }
 
-  /**
-   * Updates workspace mode and enforces mobile exclusive audio resource release.
-   */
-  applyWorkspaceMode(requestedMode: WorkspaceMode, isMobile: boolean): WorkspaceMode {
-    const plan = planWorkspaceTransition(this.workspaceMode, requestedMode, isMobile);
-    this.workspaceMode = plan.nextMode;
-
+  /** Releases the audio resources that conflict with the workspace mode being entered. */
+  applyWorkspaceMode(nextMode: WorkspaceMode): void {
+    const plan = planWorkspaceTransition(nextMode);
     if (plan.stopTxPlayback && this.txPlaying) {
       this.stopTxPlayback();
     }
     if (plan.releaseMicrophone && this.micActive) {
       this.stopMicCapture();
     }
-    if (plan.nextMode === 'encode' && this.realtimeActive) {
+    if (nextMode === 'encode' && this.realtimeActive) {
       this.stopRealtimeStream();
     }
-
-    this.emitLifecycle();
-    return plan.nextMode;
-  }
-
-  setTxMuteRx(enabled: boolean): void {
-    this.txMuteRx = enabled;
-    this.syncWorkletConfig();
   }
 
   setInputGain(gain: number): void {
@@ -603,9 +518,9 @@ export class SstvAudioEngine {
   }
 
   /** Hands received audio to the workers that need it for the active protocol. */
-  private pushRx(samples: Float32Array, isSoftwareLoopback: boolean): void {
-    if (this.rxProtocol === 'avoxa') this.avoxa.pushRx(samples.slice(), isSoftwareLoopback);
-    this.worker.pushRxSamples(samples, { isSoftwareLoopback, transfer: true });
+  private pushRx(samples: Float32Array): void {
+    if (this.rxProtocol === 'avoxa') this.avoxa.pushRx(samples.slice());
+    this.worker.pushRxSamples(samples);
   }
 
   stopAndCaptureAvoxaRx(): void {
@@ -780,7 +695,7 @@ export class SstvAudioEngine {
               }
             }
           }
-          this.pushRx(ev.data.samples, false);
+          this.pushRx(ev.data.samples);
         }
       };
 
@@ -984,12 +899,6 @@ export class SstvAudioEngine {
     this.txAudioStarted = false;
     const token = ++this.txPlaybackToken;
 
-    if (this.txTailTimer !== null) {
-      window.clearTimeout(this.txTailTimer);
-      this.txTailTimer = null;
-    }
-    this.txMonitor.onTxStart();
-    this.syncWorkletConfig();
     void this.updateWakeLock();
     this.emitLifecycle();
 
@@ -1114,7 +1023,6 @@ export class SstvAudioEngine {
   }
 
   private finishTxPlayback(preserveAudioSession = false): void {
-    const wasPlaying = this.txPlaying;
     this.txPlaying = false;
     this.txAudioStarted = false;
     this.txSources = [];
@@ -1126,14 +1034,6 @@ export class SstvAudioEngine {
       window.clearInterval(this.txProgressTimer);
       this.txProgressTimer = null;
     }
-    if (wasPlaying) {
-      this.txMonitor.onTxEnd(performance.now());
-      this.txTailTimer = window.setTimeout(() => {
-        this.txTailTimer = null;
-        this.emitLifecycle();
-      }, this.txMonitor.tailGraceMs + 50);
-    }
-    this.syncWorkletConfig();
     void this.updateWakeLock();
     this.callbacks.onTxProgress?.({
       isPlaying: false,
@@ -1230,7 +1130,7 @@ export class SstvAudioEngine {
   }
 
   /**
-   * 1x Real-time simulated reception for local audio files OR one-click internal software loopback.
+   * 1x Real-time simulated reception for local audio files.
    * Streams PCM into the RX Worker at true 1x timing so live scanlines & spectrum/waterfall animate.
    */
   startRealtimeStreamDecode(
@@ -1238,12 +1138,10 @@ export class SstvAudioEngine {
     sampleRate: number,
     options?: {
       monitorAudio?: boolean;
-      isSoftwareLoopback?: boolean;
       manualModeId?: string;
     },
   ): void {
     const monitorAudio = options?.monitorAudio ?? false;
-    const isSoftwareLoopback = options?.isSoftwareLoopback ?? false;
 
     if (monitorAudio) {
       this.prepareTxPlaybackSync();
@@ -1261,7 +1159,7 @@ export class SstvAudioEngine {
       if (mode) this.worker.forceStartRx(mode.id);
     }
 
-    this.streamInRealtime(samples, sampleRate, monitorAudio, isSoftwareLoopback);
+    this.streamInRealtime(samples, sampleRate, monitorAudio);
   }
 
   /** Feeds PCM into the receiver at true 1x timing until it ends or `stopRealtimeStream` is called. */
@@ -1269,7 +1167,6 @@ export class SstvAudioEngine {
     samples: Float32Array,
     sampleRate: number,
     monitorAudio: boolean,
-    isSoftwareLoopback: boolean,
   ): void {
     if (monitorAudio && this.ctx) {
       const buf = this.ctx.createBuffer(1, samples.length, sampleRate);
@@ -1298,7 +1195,7 @@ export class SstvAudioEngine {
         const end = Math.min(targetSample, sampleCursor + chunkSamples);
         const slice = samples.slice(sampleCursor, end);
         sampleCursor = end;
-        this.pushRx(slice, isSoftwareLoopback);
+        this.pushRx(slice);
       }
 
       if (sampleCursor >= samples.length) {
@@ -1333,7 +1230,7 @@ export class SstvAudioEngine {
   }
 
   /**
-   * One-click pure-software internal Loopback test (desktop Simultaneous Mode convenience).
+   * One-click pure-software internal Loopback test (desktop Encode page).
    */
   async runSoftwareLoopback(
     image: ImageBuffer,
@@ -1342,8 +1239,6 @@ export class SstvAudioEngine {
       sharpenStrength?: number;
       resampleMethod?: ResampleMethod;
       includeVis?: boolean;
-      realtime?: boolean;
-      onProgress?: (progress: number, status: DecoderStatus) => void;
     },
   ): Promise<SerializedFrameSummary | null> {
     const sampleRate = this.getSampleRate();
@@ -1358,31 +1253,9 @@ export class SstvAudioEngine {
       createWav: false,
     });
 
-    if (options?.realtime) {
-      this.startRealtimeStreamDecode(encoded.samples, encoded.sampleRate, {
-        monitorAudio: false,
-        isSoftwareLoopback: true,
-      });
-      return null;
-    }
-
-    const decoded = await this.worker.decodeOffline(encoded.samples, encoded.sampleRate, {
-      onProgress: options?.onProgress,
-    });
-    if (decoded) {
-      const loopbackSummary: SerializedFrameSummary = {
-        ...decoded,
-        isSoftwareLoopback: true,
-      };
-      this.callbacks.onRxFrameComplete?.({
-        frame: loopbackSummary,
-        isTxMonitor: false,
-        disposition: 'auto-capture',
-        timestamp: Date.now(),
-      });
-      return loopbackSummary;
-    }
-    return null;
+    const frame = await this.worker.decodeOffline(encoded.samples, encoded.sampleRate);
+    if (frame) this.callbacks.onRxFrameComplete?.({ frame, timestamp: Date.now() });
+    return frame;
   }
 
   /**
@@ -1432,11 +1305,9 @@ export class SstvAudioEngine {
       autoApt: boolean;
       forceManual?: boolean;
       monitorAudio?: boolean;
-      isSoftwareLoopback?: boolean;
     },
   ): void {
     const monitorAudio = options.monitorAudio ?? false;
-    const isSoftwareLoopback = options.isSoftwareLoopback ?? false;
     if (monitorAudio) {
       this.prepareTxPlaybackSync();
     }
@@ -1464,7 +1335,7 @@ export class SstvAudioEngine {
       this.worker.forceStartWefax(options.ioc, options.lpm, this.wefaxColor);
     }
 
-    this.streamInRealtime(samples, sampleRate, monitorAudio, isSoftwareLoopback);
+    this.streamInRealtime(samples, sampleRate, monitorAudio);
   }
 
   async runWefaxSoftwareLoopback(
@@ -1476,26 +1347,14 @@ export class SstvAudioEngine {
       sampleRate,
       createWav: false,
     });
-    const decoded = await this.worker.decodeWefaxOffline(encoded.samples, encoded.sampleRate, {
+    const frame = await this.worker.decodeWefaxOffline(encoded.samples, encoded.sampleRate, {
       ioc: options.ioc,
       lpm: options.lpm,
       color: options.color ?? false,
       autoApt: true,
     });
-    if (decoded) {
-      const summary: SerializedWefaxFrameSummary = {
-        ...decoded,
-        isSoftwareLoopback: true,
-      };
-      this.callbacks.onWefaxFrameComplete?.({
-        frame: summary,
-        isTxMonitor: false,
-        disposition: 'auto-capture',
-        timestamp: Date.now(),
-      });
-      return summary;
-    }
-    return null;
+    if (frame) this.callbacks.onWefaxFrameComplete?.({ frame, timestamp: Date.now() });
+    return frame;
   }
 
   redrawWefaxFrame(frameId: string, adjustments: WefaxRedrawAdjustments): Promise<ImageBuffer> {
@@ -1544,7 +1403,7 @@ export class SstvAudioEngine {
     sampleRate: number,
     onProgress?: (progress: number) => void,
   ): Promise<{ readonly frames: AvoxaReceivedFrame[]; readonly unsupported: boolean }> {
-    return this.avoxa.decodeOffline(samples, sampleRate, { onProgress });
+    return this.avoxa.decodeOffline(samples, sampleRate, onProgress);
   }
 
   startAvoxaRealtimeStreamDecode(
@@ -1564,24 +1423,17 @@ export class SstvAudioEngine {
     this.rxWorkerSampleRate = sampleRate;
     this.worker.setRxProtocol('avoxa', { sampleRate });
     this.avoxa.initRx(sampleRate);
-    this.streamInRealtime(samples, sampleRate, monitorAudio, false);
+    this.streamInRealtime(samples, sampleRate, monitorAudio);
   }
 
   async runAvoxaSoftwareLoopback(
     options: Omit<AvoxaEncodeJob, 'sampleRate' | 'createWav'>,
   ): Promise<AvoxaReceivedFrame | null> {
     const encoded = await this.encodeAvoxaImage({ ...options, createWav: false });
-    const { frames } = await this.avoxa.decodeOffline(encoded.samples, encoded.sampleRate, {
-      isSoftwareLoopback: true,
-    });
+    const { frames } = await this.avoxa.decodeOffline(encoded.samples, encoded.sampleRate);
     const frame = frames[0];
     if (!frame) return null;
-    this.callbacks.onAvoxaFrameComplete?.({
-      frame,
-      isTxMonitor: false,
-      disposition: 'auto-capture',
-      timestamp: Date.now(),
-    });
+    this.callbacks.onAvoxaFrameComplete?.({ frame, timestamp: Date.now() });
     return frame;
   }
 
@@ -1610,10 +1462,6 @@ export class SstvAudioEngine {
     this.stopTxPlayback();
     this.stopMicCapture();
     this.stopRealtimeStream();
-    if (this.txTailTimer !== null) {
-      window.clearTimeout(this.txTailTimer);
-      this.txTailTimer = null;
-    }
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.boundVisibilityChange);
     }
@@ -1632,13 +1480,7 @@ export class SstvAudioEngine {
 
   private syncWorkletConfig(): void {
     if (!this.rxWorkletNode) return;
-    const muted =
-      this.workspaceMode === 'simultaneous' && this.txMuteRx && this.txPlaying;
-    this.rxWorkletNode.port.postMessage({
-      type: 'config',
-      gain: this.inputGain,
-      muted,
-    });
+    this.rxWorkletNode.port.postMessage({ type: 'config', gain: this.inputGain });
   }
 
   private async updateWakeLock(): Promise<void> {

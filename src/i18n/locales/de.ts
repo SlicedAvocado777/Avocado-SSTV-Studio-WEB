@@ -4,7 +4,6 @@ export const de: Messages = {
   header: {
     modeEncode: 'Senden',
     modeDecode: 'Empfang',
-    modeSimultaneous: 'Simultan',
     modeAdjust: 'Anpassen',
     modeNavAria: 'Arbeitsbereich umschalten',
     insecureWarning:
@@ -172,7 +171,6 @@ export const de: Messages = {
     cancelDecode: 'Abbrechen',
     stopSim: 'Sim. stoppen',
     manualCapture: 'Erfassen',
-    badgeTxMonitor: 'TX-Monitor (Kein Auto-Speichern)',
     badgeFreeRun: 'Freilauf (Warte auf VIS · Kein Auto-Erfassen)',
     badgeVisLocked: 'VIS gesperrt · {mode}',
     offlineDecoding: 'Schnelle Offline-Dekodierung · {pct}%',
@@ -215,7 +213,6 @@ export const de: Messages = {
     inputGainLabel: 'Software-Eingangsverstärkung',
     audioInputAria: 'Audio-Eingabegerät',
     defaultMicOption: 'Standardmikrofon / Virtuelles Audio',
-    txMuteRxLabel: 'Mikrofon beim Senden stummschalten (TX Mute RX)',
     loadAudioFile: 'Audiodatei laden',
     speedFast: 'Schnell',
     speed1x: '1x Sim.',

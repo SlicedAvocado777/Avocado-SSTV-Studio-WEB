@@ -4,7 +4,6 @@ export const ko: Messages = {
   header: {
     modeEncode: '송신',
     modeDecode: '수신',
-    modeSimultaneous: '동시',
     modeAdjust: '조정',
     modeNavAria: '작업 모드 전환',
     insecureWarning:
@@ -172,7 +171,6 @@ export const ko: Messages = {
     cancelDecode: '디코딩 취소',
     stopSim: '시뮬레이션 중지',
     manualCapture: '수동 캡처',
-    badgeTxMonitor: 'TX 모니터 (자동 저장 안 함)',
     badgeFreeRun: '자유 수신 중 (VIS 대기 · 자동 캡처 안 함)',
     badgeVisLocked: 'VIS 잠금 수신 중 · {mode}',
     offlineDecoding: '고속 오프라인 디코딩 중 · {pct}%',
@@ -215,7 +213,6 @@ export const ko: Messages = {
     inputGainLabel: '소프트웨어 입력 게인',
     audioInputAria: '오디오 입력 장치',
     defaultMicOption: '기본 마이크 / 가상 오디오',
-    txMuteRxLabel: '송신 중 마이크 일시 중지 (TX Mute RX)',
     loadAudioFile: '오디오 파일 불러오기',
     speedFast: '고속',
     speed1x: '1x 모의',

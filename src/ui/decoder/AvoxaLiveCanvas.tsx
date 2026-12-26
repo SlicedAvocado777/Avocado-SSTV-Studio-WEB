@@ -8,7 +8,6 @@ const CANVAS_BG = '#232220';
 
 interface AvoxaLiveCanvasProps {
   readonly status: AvoxaDecoderStatus;
-  readonly isTxMonitor: boolean;
   readonly maxHeightCss: string;
   readonly offlineProgress: number | null;
   /** Finished share (`0..1`) of the final version of the picture shown; `null` = nothing to wait for. */
@@ -38,7 +37,6 @@ function paint(canvas: HTMLCanvasElement | null, image: ImageBuffer): void {
 /** Live AVOXA picture: every update replaces the whole image with a sharper one. */
 export function AvoxaLiveCanvas({
   status,
-  isTxMonitor,
   maxHeightCss,
   offlineProgress,
   restoreProgress,
@@ -94,9 +92,8 @@ export function AvoxaLiveCanvas({
   );
 
   const receiving = isAvoxaReceiving(status);
-  const caption = isTxMonitor
-    ? t.decoder.badgeTxMonitor
-    : receiving && status.mode
+  const caption =
+    receiving && status.mode
       ? `${status.mode.name} · ${status.width}×${status.height} · ${formatMessage(t.avoxa.remaining, {
           seconds: Math.ceil(status.remainingMs / 1000),
         })}`
@@ -134,13 +131,7 @@ export function AvoxaLiveCanvas({
       </div>
 
       {/* Below the picture, never on it: callsigns are often in the corners */}
-      <p
-        className={`min-h-4 text-[11px] tracking-wider tabular-nums ${
-          isTxMonitor ? 'text-[var(--accent-terracotta-text)]' : 'text-[var(--accent-moss-text)]'
-        }`}
-      >
-        {caption}
-      </p>
+      <p className="min-h-4 text-[11px] tracking-wider tabular-nums text-[var(--accent-moss-text)]">{caption}</p>
 
       {restoreProgress !== null && !receiving ? (
         <AvoxaProgressBar key="restore" label={t.avoxa.restoring} value={restoreProgress} />

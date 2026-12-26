@@ -4,7 +4,7 @@ import { MOBILE_MEDIA_QUERY } from '../audio';
 /**
  * Tracks mobile workspace condition:
  * `(max-width: 1023px) or (pointer: coarse)`
- * Keeps touch laptops (>= 1024px with fine primary pointer) in desktop 3-mode.
+ * Touch laptops (>= 1024px with fine primary pointer) keep the desktop layout.
  */
 export function useMobileWorkspace(): boolean {
   const [isMobile, setIsMobile] = useState<boolean>(() => {

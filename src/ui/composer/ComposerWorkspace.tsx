@@ -27,7 +27,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { RadioProtocol, SstvAudioEngine, TxPlaybackState, WorkspaceMode } from '../../audio';
+import type { RadioProtocol, SstvAudioEngine, TxPlaybackState } from '../../audio';
 import {
   DEFAULT_RESAMPLE_METHOD,
   RESAMPLE_METHOD_OPTIONS,
@@ -59,7 +59,7 @@ import type {
 import { buildAvoxaDisplayMode } from '../../hooks/useSstvSession';
 import { formatMessage, useI18n } from '../../i18n';
 import { buildExportFilename, useWatermarkSettings } from '../../settings';
-import { ProtocolSwitch } from '../ProtocolSwitch';
+import { WorkspaceHeader } from '../WorkspaceHeader';
 import { AvoxaModeControls, isAvoxaTextTooSmall } from './AvoxaModeControls';
 import type { AvoxaAspectChoice } from './AvoxaModeControls';
 import { ComposerStage } from './ComposerStage';
@@ -84,7 +84,6 @@ interface ComposerWorkspaceProps {
   readonly wefaxLpm: WefaxLpm;
   readonly onChangeWefaxLpm: (lpm: WefaxLpm) => void;
   readonly isMobile: boolean;
-  readonly workspaceMode: WorkspaceMode;
   readonly txProgress: TxPlaybackState;
   readonly replyImageUrl: string | null;
   readonly onConsumeReplyImage: () => void;
@@ -117,7 +116,6 @@ export function ComposerWorkspace({
   wefaxLpm,
   onChangeWefaxLpm,
   isMobile,
-  workspaceMode,
   txProgress,
   replyImageUrl,
   onConsumeReplyImage,
@@ -940,7 +938,6 @@ export function ComposerWorkspace({
         sharpenStrength,
         resampleMethod,
         includeVis,
-        realtime: false,
       });
     } catch (err) {
       onToast(err instanceof Error ? err.message : t.composer.toastLoopbackFailed);
@@ -1705,7 +1702,7 @@ export function ComposerWorkspace({
         </button>
       </div>
 
-      {!isMobile && workspaceMode === 'simultaneous' && (
+      {!isMobile && (
         <button
           type="button"
           disabled={isEncoding}
@@ -1718,8 +1715,6 @@ export function ComposerWorkspace({
       )}
     </div>
   );
-
-  const isCompactSide = workspaceMode === 'simultaneous';
 
   return (
     <section
@@ -1748,116 +1743,106 @@ export function ComposerWorkspace({
         }}
       />
 
-      {/* Section Header + Protocol Switch + Mode Selector + NTSC Quick Button + Undo/Redo */}
-      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--border-hairline)] pb-3.5">
-        <div className="flex flex-wrap items-end gap-3">
-          <div>
-            <p className="text-[11px] uppercase tracking-[0.18em] text-[var(--ink-secondary)]">
-              {isAvoxa ? t.avoxa.txEyebrow : isWefax ? t.wefax.txEyebrow : t.composer.eyebrow}
-            </p>
-            <h2 className="font-editorial text-lg text-[var(--ink-primary)]">
-              {isAvoxa ? t.avoxa.txTitle : isWefax ? t.wefax.txTitle : t.composer.title}
-            </h2>
-          </div>
-
-          <ProtocolSwitch protocol={protocol} onChange={onChangeProtocol} />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {isAvoxa ? (
-            <AvoxaModeControls
-              modeId={avoxaModeId}
-              onChangeMode={setAvoxaModeId}
-              aspect={avoxaAspectChoice}
-              autoAspect={avoxaAutoAspect}
-              onChangeAspect={setAvoxaAspectChoice}
-            />
-          ) : isWefax ? (
-            <>
-              <select
-                aria-label={t.wefax.iocAria}
-                value={getWefaxModeId(wefaxIoc, wefaxColor)}
-                onChange={(e) => {
-                  const parsed = parseWefaxModeId(e.target.value as WefaxModeId);
-                  onChangeWefaxMode(parsed.ioc, parsed.color);
-                }}
-                className="touch-target rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-xs text-[var(--ink-primary)] focus:border-[var(--accent-moss)] focus:outline-none"
-              >
-                {WEFAX_MODE_PRESETS.map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    IOC {preset.ioc}
-                    {preset.color ? ` ${t.wefax.colorSuffix}` : ''} ({getWefaxWidth(preset.ioc)} px)
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label={t.wefax.lpmAria}
-                value={wefaxLpm}
-                onChange={(e) => onChangeWefaxLpm(Number(e.target.value) as WefaxLpm)}
-                className="touch-target rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-xs text-[var(--ink-primary)] focus:border-[var(--accent-moss)] focus:outline-none"
-              >
-                {WEFAX_SUPPORTED_LPMS.map((lpmVal) => (
-                  <option key={lpmVal} value={lpmVal}>
-                    {lpmVal} LPM
-                  </option>
-                ))}
-              </select>
-            </>
-          ) : (
+      {/* Protocol Switch + Title + Mode Selector + NTSC Quick Button + Undo/Redo */}
+      <WorkspaceHeader
+        protocol={protocol}
+        onChangeProtocol={onChangeProtocol}
+        eyebrow={isAvoxa ? t.avoxa.txEyebrow : isWefax ? t.wefax.txEyebrow : t.composer.eyebrow}
+        title={isAvoxa ? t.avoxa.txTitle : isWefax ? t.wefax.txTitle : t.composer.title}
+      >
+        {isAvoxa ? (
+          <AvoxaModeControls
+            modeId={avoxaModeId}
+            onChangeMode={setAvoxaModeId}
+            aspect={avoxaAspectChoice}
+            autoAspect={avoxaAutoAspect}
+            onChangeAspect={setAvoxaAspectChoice}
+          />
+        ) : isWefax ? (
+          <>
             <select
-              aria-label={t.composer.selectModeAria}
-              value={modeId}
-              onChange={(e) => setModeId(e.target.value)}
-              className="touch-target rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3 text-xs text-[var(--ink-primary)] focus:border-[var(--accent-moss)] focus:outline-none"
+              aria-label={t.wefax.iocAria}
+              value={getWefaxModeId(wefaxIoc, wefaxColor)}
+              onChange={(e) => {
+                const parsed = parseWefaxModeId(e.target.value as WefaxModeId);
+                onChangeWefaxMode(parsed.ioc, parsed.color);
+              }}
+              className="touch-target rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-xs text-[var(--ink-primary)] focus:border-[var(--accent-moss)] focus:outline-none"
             >
-              {modeGroups.map((group) => (
-                <optgroup key={group.family} label={group.label}>
-                  {group.modes.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} ({m.width}×{m.height})
-                    </option>
-                  ))}
-                </optgroup>
+              {WEFAX_MODE_PRESETS.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  IOC {preset.ioc}
+                  {preset.color ? ` ${t.wefax.colorSuffix}` : ''} ({getWefaxWidth(preset.ioc)} px)
+                </option>
               ))}
             </select>
-          )}
+            <select
+              aria-label={t.wefax.lpmAria}
+              value={wefaxLpm}
+              onChange={(e) => onChangeWefaxLpm(Number(e.target.value) as WefaxLpm)}
+              className="touch-target rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-xs text-[var(--ink-primary)] focus:border-[var(--accent-moss)] focus:outline-none"
+            >
+              {WEFAX_SUPPORTED_LPMS.map((lpmVal) => (
+                <option key={lpmVal} value={lpmVal}>
+                  {lpmVal} LPM
+                </option>
+              ))}
+            </select>
+          </>
+        ) : (
+          <select
+            aria-label={t.composer.selectModeAria}
+            value={modeId}
+            onChange={(e) => setModeId(e.target.value)}
+            className="touch-target rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3 text-xs text-[var(--ink-primary)] focus:border-[var(--accent-moss)] focus:outline-none"
+          >
+            {modeGroups.map((group) => (
+              <optgroup key={group.family} label={group.label}>
+                {group.modes.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.width}×{m.height})
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        )}
 
-          <button
-            type="button"
-            onClick={handleSetNtscTestPattern}
-            title={t.composer.setTestPatternTitle}
-            className="touch-target flex items-center gap-1.5 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
-          >
-            <Grid2x2 size={14} strokeWidth={1.4} />
-            <span className="hidden sm:inline">{t.composer.setTestPattern}</span>
-            <span className="sm:hidden">{t.composer.setTestPatternShort}</span>
-          </button>
+        <button
+          type="button"
+          onClick={handleSetNtscTestPattern}
+          title={t.composer.setTestPatternTitle}
+          className="touch-target flex items-center gap-1.5 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
+        >
+          <Grid2x2 size={14} strokeWidth={1.4} />
+          <span className="hidden sm:inline">{t.composer.setTestPattern}</span>
+          <span className="sm:hidden">{t.composer.setTestPatternShort}</span>
+        </button>
 
-          <button
-            type="button"
-            aria-label={t.composer.undoAria}
-            disabled={historyIndex <= 0}
-            onClick={handleUndo}
-            className="touch-target flex items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-[var(--ink-primary)] hover:bg-[var(--bg-linen)] disabled:opacity-35"
-          >
-            <Undo2 size={15} strokeWidth={1.4} />
-          </button>
-          <button
-            type="button"
-            aria-label={t.composer.redoAria}
-            disabled={historyIndex >= history.length - 1}
-            onClick={handleRedo}
-            className="touch-target flex items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-[var(--ink-primary)] hover:bg-[var(--bg-linen)] disabled:opacity-35"
-          >
-            <Redo2 size={15} strokeWidth={1.4} />
-          </button>
-        </div>
-      </div>
+        <button
+          type="button"
+          aria-label={t.composer.undoAria}
+          disabled={historyIndex <= 0}
+          onClick={handleUndo}
+          className="touch-target flex items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-[var(--ink-primary)] hover:bg-[var(--bg-linen)] disabled:opacity-35"
+        >
+          <Undo2 size={15} strokeWidth={1.4} />
+        </button>
+        <button
+          type="button"
+          aria-label={t.composer.redoAria}
+          disabled={historyIndex >= history.length - 1}
+          onClick={handleRedo}
+          className="touch-target flex items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-[var(--ink-primary)] hover:bg-[var(--bg-linen)] disabled:opacity-35"
+        >
+          <Redo2 size={15} strokeWidth={1.4} />
+        </button>
+      </WorkspaceHeader>
 
       {/* Main Content Grid */}
       <div
         className={`grid gap-7 ${
-          isMobile || isCompactSide ? 'grid-cols-1' : 'lg:grid-cols-[minmax(0,1fr)_340px]'
+          isMobile ? 'grid-cols-1' : 'lg:grid-cols-[minmax(0,1fr)_340px]'
         }`}
       >
         <div className="space-y-4">
@@ -1878,7 +1863,6 @@ export function ComposerWorkspace({
             }
             txTotalLines={txProgress.isPlaying ? txProgress.totalLines : outputSize.height}
             isMobile={isMobile}
-            isCompact={isCompactSide}
             onSelect={setSelectedId}
             onUpdateLayer={updateLayer}
           />

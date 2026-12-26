@@ -301,17 +301,9 @@ export class SstvWorkerClient {
     this.post({ type: 'rxSetFreeRunMode', modeId });
   }
 
-  pushRxSamples(samples: Float32Array, options?: { isSoftwareLoopback?: boolean; transfer?: boolean }): void {
-    const transfer = options?.transfer ?? true;
-    const payload = transfer ? samples : new Float32Array(samples);
-    this.post(
-      {
-        type: 'rxPush',
-        samples: payload,
-        isSoftwareLoopback: options?.isSoftwareLoopback,
-      },
-      [payload.buffer],
-    );
+  /** Transfers the samples: the caller's array is empty afterwards. */
+  pushRxSamples(samples: Float32Array): void {
+    this.post({ type: 'rxPush', samples }, [samples.buffer]);
   }
 
   setAutoVis(enabled: boolean): void {

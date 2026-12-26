@@ -4,7 +4,6 @@ export const es: Messages = {
   header: {
     modeEncode: 'Codificar',
     modeDecode: 'Decodificar',
-    modeSimultaneous: 'Simultáneo',
     modeAdjust: 'Ajustar',
     modeNavAria: 'Cambiar modo de trabajo',
     insecureWarning:
@@ -172,7 +171,6 @@ export const es: Messages = {
     cancelDecode: 'Cancelar',
     stopSim: 'Detener sim.',
     manualCapture: 'Capturar',
-    badgeTxMonitor: 'Monitor TX (Sin guardado auto.)',
     badgeFreeRun: 'Escucha libre (Esperando VIS · Sin captura auto.)',
     badgeVisLocked: 'VIS bloqueado · {mode}',
     offlineDecoding: 'Decodificación rápida sin conexión · {pct}%',
@@ -215,7 +213,6 @@ export const es: Messages = {
     inputGainLabel: 'Ganancia de entrada por software',
     audioInputAria: 'Dispositivo de entrada de audio',
     defaultMicOption: 'Micrófono predeterminado / Audio virtual',
-    txMuteRxLabel: 'Silenciar micrófono al transmitir (TX Mute RX)',
     loadAudioFile: 'Cargar audio',
     speedFast: 'Rápido',
     speed1x: 'Sim. 1x',
@@ -357,7 +354,7 @@ export const es: Messages = {
   },
   avoxa: {
     txEyebrow: 'AVOXA · TRANSMISIÓN RÁPIDA EXPERIMENTAL',
-    txTitle: 'Editor de imagen AVOXA',
+    txTitle: 'Editor AVOXA',
     rxEyebrow: 'AVOXA · RECEPCIÓN RÁPIDA EXPERIMENTAL',
     rxTitle: 'Decodificador AVOXA en vivo',
     experimentalNote: 'Experimental: el receptor también necesita esta aplicación.',

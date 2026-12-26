@@ -57,7 +57,7 @@ export interface WefaxCaptureMeta {
 
 export type AvoxaCaptureMeta = Omit<
   AvoxaReceivedFrame,
-  'frameId' | 'image' | 'isSoftwareLoopback' | 'isManualCapture' | 'restoring'
+  'frameId' | 'image' | 'restoring'
 >;
 
 export interface AvoxaPictureAdjustments extends AvoxaRedrawAdjustments {
@@ -98,7 +98,6 @@ export interface CapturedGalleryItem {
   readonly frequencyOffsetHz: number;
   readonly visDetected: boolean;
   readonly visParityOk: boolean | null;
-  readonly isTxMonitor: boolean;
 }
 
 export function buildImportedDisplayMode(
@@ -217,9 +216,8 @@ export function buildAvoxaDisplayMode(
 export function buildAvoxaGalleryItem(
   frame: AvoxaReceivedFrame,
   timestamp: number,
-  isTxMonitor = false,
 ): CapturedGalleryItem {
-  const { frameId, image, isSoftwareLoopback: _l, isManualCapture: _m, restoring, ...avoxaMeta } = frame;
+  const { frameId, image, restoring, ...avoxaMeta } = frame;
   return {
     frameId,
     sourceKind: 'decoded',
@@ -237,7 +235,6 @@ export function buildAvoxaGalleryItem(
     frequencyOffsetHz: frame.frequencyOffsetHz,
     visDetected: true,
     visParityOk: true,
-    isTxMonitor,
   };
 }
 
@@ -391,7 +388,6 @@ const INITIAL_LIFECYCLE: AudioLifecycleState = {
   micActive: false,
   txPlaying: false,
   realtimeFileActive: false,
-  isTxMonitorActive: false,
   needsUserResume: false,
   wakeLockActive: false,
   secureContext: typeof window !== 'undefined' ? window.isSecureContext : true,
@@ -436,7 +432,7 @@ const INITIAL_WEFAX_STATUS: WefaxDecoderStatus = {
   stopDetected: false,
 };
 
-export function useSstvSession(isMobile: boolean) {
+export function useSstvSession() {
   const { t } = useI18n();
   const { settings: watermarkSettings } = useWatermarkSettings();
   const [protocol, setProtocolState] = useState<RadioProtocol>('sstv');
@@ -451,7 +447,6 @@ export function useSstvSession(isMobile: boolean) {
   const [wefaxLpm, setWefaxLpmState] = useState<WefaxLpm>(120);
   const [wefaxAutoApt, setWefaxAutoAptState] = useState(true);
   const [autoVis, setAutoVisState] = useState(true);
-  const [txMuteRx, setTxMuteRxState] = useState(false);
   const [inputGain, setInputGainState] = useState(1.0);
   const [autoSave, setAutoSave] = useState(false);
   const [avoxaRestoreProgress, setAvoxaRestoreProgress] = useState<AvoxaRestoreProgress | null>(null);
@@ -474,8 +469,6 @@ export function useSstvSession(isMobile: boolean) {
   watermarkSettingsRef.current = watermarkSettings;
   const workspaceModeRef = useRef(workspaceMode);
   workspaceModeRef.current = workspaceMode;
-  const isMobileRef = useRef(isMobile);
-  isMobileRef.current = isMobile;
   const activeAdjustItemIdRef = useRef(activeAdjustItemId);
   activeAdjustItemIdRef.current = activeAdjustItemId;
   const toastNewFrameMsgRef = useRef(t.adjust.toastNewFrameInQueue);
@@ -531,18 +524,15 @@ export function useSstvSession(isMobile: boolean) {
       if (wantsSwitch) {
         setActiveAdjustItemId(item.frameId);
         setHasUnreadAdjust(false);
-        const engine = engineRef.current;
-        if (engine) {
-          const next = engine.applyWorkspaceMode('adjust', isMobileRef.current);
-          setWorkspaceModeState(next);
-        } else {
-          setWorkspaceModeState('adjust');
-        }
+        engineRef.current?.applyWorkspaceMode('adjust');
+        setWorkspaceModeState('adjust');
       } else {
         if (!curActiveId) {
           setActiveAdjustItemId(item.frameId);
         }
         setHasUnreadAdjust(true);
+        // The live picture is not visible on the Encode page (software loopback test)
+        if (curMode === 'encode') showToast(toastNewFrameMsgRef.current);
       }
     },
     [showToast],
@@ -577,13 +567,7 @@ export function useSstvSession(isMobile: boolean) {
   }, [autoSaveItem, registerDecodedCapture]);
 
   const handleCompletedCapture = useCallback((event: CompletedCaptureEvent) => {
-    const { frame, isTxMonitor, disposition, timestamp } = event;
-    // TX Monitor frames NEVER auto-capture, NEVER open adjust tab,
-    // NEVER join gallery automatically, and NEVER trigger Auto-Save.
-    if (disposition === 'monitor-only') {
-      return;
-    }
-
+    const { frame, timestamp } = event;
     const previewUrl = imageBufferToThumbnailUrl(frame.image);
     const item: CapturedGalleryItem = {
       frameId: frame.frameId,
@@ -600,16 +584,13 @@ export function useSstvSession(isMobile: boolean) {
       frequencyOffsetHz: frame.frequencyOffsetHz,
       visDetected: frame.visDetected,
       visParityOk: frame.visParityOk,
-      isTxMonitor,
     };
 
     storeCapture(item);
   }, [storeCapture]);
 
   const handleCompletedWefaxCapture = useCallback((event: CompletedWefaxCaptureEvent) => {
-    const { frame, isTxMonitor, disposition, timestamp } = event;
-    if (disposition === 'monitor-only') return;
-
+    const { frame, timestamp } = event;
     const previewUrl = imageBufferToThumbnailUrl(frame.image);
     const item: CapturedGalleryItem = {
       frameId: frame.frameId,
@@ -636,7 +617,6 @@ export function useSstvSession(isMobile: boolean) {
       frequencyOffsetHz: 0,
       visDetected: frame.aptStartDetected,
       visParityOk: frame.aptStartDetected ? true : null,
-      isTxMonitor,
     };
 
     storeCapture(item);
@@ -648,10 +628,8 @@ export function useSstvSession(isMobile: boolean) {
   }, []);
 
   const handleCompletedAvoxaCapture = useCallback(
-    ({ frame, isTxMonitor, disposition, timestamp }: CompletedAvoxaCaptureEvent) => {
-      if (disposition === 'monitor-only') return;
-      storeCapture(buildAvoxaGalleryItem(frame, timestamp, isTxMonitor));
-    },
+    ({ frame, timestamp }: CompletedAvoxaCaptureEvent) =>
+      storeCapture(buildAvoxaGalleryItem(frame, timestamp)),
     [storeCapture],
   );
 
@@ -760,28 +738,13 @@ export function useSstvSession(isMobile: boolean) {
     };
   }, []);
 
-  // Enforce mobile breakpoint fallback & exclusive audio release when viewport changes
-  useEffect(() => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    const safeMode = engine.applyWorkspaceMode(workspaceMode, isMobile);
-    if (safeMode !== workspaceMode) {
-      setWorkspaceModeState(safeMode);
+  const setWorkspaceMode = useCallback((next: WorkspaceMode) => {
+    engineRef.current?.applyWorkspaceMode(next);
+    setWorkspaceModeState(next);
+    if (next === 'adjust') {
+      setHasUnreadAdjust(false);
     }
-  }, [isMobile, workspaceMode]);
-
-  const setWorkspaceMode = useCallback(
-    (requested: WorkspaceMode) => {
-      const engine = engineRef.current;
-      if (!engine) return;
-      const next = engine.applyWorkspaceMode(requested, isMobile);
-      setWorkspaceModeState(next);
-      if (next === 'adjust') {
-        setHasUnreadAdjust(false);
-      }
-    },
-    [isMobile],
-  );
+  }, []);
 
   const refreshDevices = useCallback(async () => {
     const engine = engineRef.current;
@@ -819,11 +782,6 @@ export function useSstvSession(isMobile: boolean) {
   const setAutoVis = useCallback((enabled: boolean) => {
     setAutoVisState(enabled);
     engineRef.current?.setAutoVis(enabled);
-  }, []);
-
-  const setTxMuteRx = useCallback((enabled: boolean) => {
-    setTxMuteRxState(enabled);
-    engineRef.current?.setTxMuteRx(enabled);
   }, []);
 
   const setInputGain = useCallback((gain: number) => {
@@ -930,12 +888,10 @@ export function useSstvSession(isMobile: boolean) {
         frequencyOffsetHz: rxStatus.frequencyOffsetHz,
         visDetected: rxStatus.visDetected,
         visParityOk: rxStatus.visParityOk,
-        isTxMonitor: audioState.isTxMonitorActive,
       };
       registerDecodedCapture(item);
     },
     [
-      audioState.isTxMonitorActive,
       registerDecodedCapture,
       rxStatus,
       showToast,
@@ -1032,7 +988,6 @@ export function useSstvSession(isMobile: boolean) {
           frequencyOffsetHz: 0,
           visDetected: false,
           visParityOk: null,
-          isTxMonitor: false,
         };
         setGallery((prev) => [item, ...prev].slice(0, 24));
         setActiveAdjustItemId(item.frameId);
@@ -1083,19 +1038,10 @@ export function useSstvSession(isMobile: boolean) {
   const sendToComposerReply = useCallback(
     (item: CapturedGalleryItem) => {
       setReplyImageUrl(imageBufferToDataUrl(item.image));
-      if (workspaceMode === 'decode' || workspaceMode === 'adjust') {
-        setWorkspaceMode(!isMobile && audioState.micActive ? 'simultaneous' : 'encode');
-      }
+      setWorkspaceMode('encode');
       showToast(t.session.toastSentToComposer);
     },
-    [
-      audioState.micActive,
-      isMobile,
-      setWorkspaceMode,
-      showToast,
-      t.session.toastSentToComposer,
-      workspaceMode,
-    ],
+    [setWorkspaceMode, showToast, t.session.toastSentToComposer],
   );
 
   const consumeReplyImageUrl = useCallback(() => {
@@ -1131,8 +1077,6 @@ export function useSstvSession(isMobile: boolean) {
     activeRxDimensions,
     autoVis,
     setAutoVis,
-    txMuteRx,
-    setTxMuteRx,
     inputGain,
     setInputGain,
     autoSave,

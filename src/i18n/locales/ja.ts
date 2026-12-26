@@ -4,7 +4,6 @@ export const ja: Messages = {
   header: {
     modeEncode: '送信',
     modeDecode: '受信',
-    modeSimultaneous: '同時',
     modeAdjust: '調整',
     modeNavAria: 'ワークスペースモード切替',
     insecureWarning:
@@ -53,7 +52,7 @@ export const ja: Messages = {
     eyebrow: 'TRANSMITTER · COMPOSER',
     title: '画像エンコーダー',
     selectModeAria: '送信 SSTV モードを選択',
-    setTestPattern: 'テストパターン',
+    setTestPattern: 'テスト画像',
     setTestPatternShort: 'NTSC',
     setTestPatternTitle: '標準 NTSC / SMPTE カラーバーを適用',
     setTestPatternFull: 'テストパターンを設定（NTSC）',
@@ -172,7 +171,6 @@ export const ja: Messages = {
     cancelDecode: 'デコード中止',
     stopSim: '模擬停止',
     manualCapture: '手動保存',
-    badgeTxMonitor: 'TX モニター（自動保存なし）',
     badgeFreeRun: 'フリーラン監視中（VIS 待機 · 自動保存なし）',
     badgeVisLocked: 'VIS ロック受信中 · {mode}',
     offlineDecoding: '高速オフラインデコード中 · {pct}%',
@@ -215,7 +213,6 @@ export const ja: Messages = {
     inputGainLabel: 'ソフトウェア入力ゲイン',
     audioInputAria: '音声入力デバイス',
     defaultMicOption: '既定のマイク / 仮想オーディオ',
-    txMuteRxLabel: '送信中にマイクを一時停止（TX Mute RX）',
     loadAudioFile: '音声ファイル読込',
     speedFast: '高速',
     speed1x: '1x 模擬',

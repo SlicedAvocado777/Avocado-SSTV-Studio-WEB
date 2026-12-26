@@ -24,7 +24,6 @@ declare function registerProcessor(
 interface WorkletConfigMessage {
   type: 'config';
   gain?: number;
-  muted?: boolean;
 }
 
 class SstvRxCaptureProcessor extends AudioWorkletProcessor {
@@ -32,7 +31,6 @@ class SstvRxCaptureProcessor extends AudioWorkletProcessor {
   private buffer = new Float32Array(this.chunkSize);
   private writePos = 0;
   private gain = 1.0;
-  private muted = false;
   private sumSq = 0;
   private peak = 0;
   private totalSamples = 0;
@@ -44,9 +42,6 @@ class SstvRxCaptureProcessor extends AudioWorkletProcessor {
       if (msg && msg.type === 'config') {
         if (typeof msg.gain === 'number' && Number.isFinite(msg.gain)) {
           this.gain = Math.max(0, Math.min(8, msg.gain));
-        }
-        if (typeof msg.muted === 'boolean') {
-          this.muted = msg.muted;
         }
       }
     };
@@ -64,7 +59,7 @@ class SstvRxCaptureProcessor extends AudioWorkletProcessor {
     }
 
     const ch1 = input.length > 1 ? input[1] : null;
-    const gain = this.muted ? 0 : this.gain;
+    const gain = this.gain;
 
     for (let i = 0; i < ch0.length; i++) {
       const raw = ch1 ? 0.5 * (ch0[i] + ch1[i]) : ch0[i];

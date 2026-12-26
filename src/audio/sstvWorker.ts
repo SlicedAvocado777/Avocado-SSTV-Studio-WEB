@@ -72,7 +72,6 @@ export type WorkerRequest =
   | {
       readonly type: 'rxPush';
       readonly samples: Float32Array;
-      readonly isSoftwareLoopback?: boolean;
     }
   | {
       readonly type: 'rxSetAutoVis';
@@ -219,8 +218,6 @@ export interface SerializedFrameSummary {
   readonly frequencyOffsetHz: number;
   readonly syncQuality: number;
   readonly decodedLines: number;
-  readonly isSoftwareLoopback: boolean;
-  readonly isManualCapture?: boolean;
 }
 
 export interface WefaxScanLinePatch {
@@ -245,8 +242,6 @@ export interface SerializedWefaxFrameSummary {
   readonly phasingInverted: boolean;
   readonly slantPpm: number;
   readonly phaseMs: number;
-  readonly isSoftwareLoopback: boolean;
-  readonly isManualCapture?: boolean;
 }
 
 export type WorkerResponse =
@@ -383,8 +378,6 @@ let currentWefaxIoc: WefaxIoc = 576;
 let currentWefaxLpm: WefaxLpm = 120;
 let currentWefaxColor = false;
 let currentWefaxAutoApt = true;
-let activeLoopbackFlag = false;
-let activeManualCaptureFlag = false;
 let dirtyStartRow = -1;
 let dirtyEndRow = -1;
 let wefaxPendingRows: Array<{
@@ -401,11 +394,7 @@ function postMsg(msg: WorkerResponse, transfer: Transferable[] = []): void {
   workerScope.postMessage(msg, transfer);
 }
 
-function cacheAndSummarizeFrame(
-  frame: DecodedFrame,
-  isSoftwareLoopback: boolean,
-  isManualCapture = false,
-): { summary: SerializedFrameSummary; transfer: Transferable[] } {
+function cacheAndSummarizeFrame(frame: DecodedFrame): { summary: SerializedFrameSummary; transfer: Transferable[] } {
   const frameId = `frame-${Date.now()}-${++frameSeq}`;
   frameCache.set(frameId, frame);
   if (frameCache.size > MAX_CACHED_FRAMES) {
@@ -439,17 +428,11 @@ function cacheAndSummarizeFrame(
     frequencyOffsetHz: frame.frequencyOffsetHz,
     syncQuality: frame.syncQuality,
     decodedLines: frame.decodedLines,
-    isSoftwareLoopback,
-    isManualCapture,
   };
   return { summary, transfer: [rgbaCopy.buffer] };
 }
 
-function cacheAndSummarizeWefaxFrame(
-  frame: WefaxDecodedFrame,
-  isSoftwareLoopback: boolean,
-  isManualCapture = false,
-): { summary: SerializedWefaxFrameSummary; transfer: Transferable[] } {
+function cacheAndSummarizeWefaxFrame(frame: WefaxDecodedFrame): { summary: SerializedWefaxFrameSummary; transfer: Transferable[] } {
   const frameId = `wefax-${Date.now()}-${++frameSeq}`;
   wefaxFrameCache.set(frameId, frame);
   if (wefaxFrameCache.size > MAX_CACHED_WEFAX_FRAMES) {
@@ -470,8 +453,6 @@ function cacheAndSummarizeWefaxFrame(
     phasingInverted: frame.phasingInverted,
     slantPpm: frame.slantPpm,
     phaseMs: frame.phaseMs,
-    isSoftwareLoopback,
-    isManualCapture,
   };
   return { summary, transfer: [rgbaImg.data.buffer] };
 }
@@ -569,11 +550,7 @@ function initWefaxPipeline(
       },
       onFrameComplete: (frame) => {
         flushWefaxScanPatches();
-        const { summary, transfer } = cacheAndSummarizeWefaxFrame(
-          frame,
-          activeLoopbackFlag,
-          activeManualCaptureFlag,
-        );
+        const { summary, transfer } = cacheAndSummarizeWefaxFrame(frame);
         postMsg({ type: 'wefaxFrameComplete', frame: summary }, transfer);
       },
     },
@@ -620,11 +597,7 @@ function initRxPipeline(
       },
       onFrameComplete: (frame) => {
         flushDirtyScanPatch();
-        const { summary, transfer } = cacheAndSummarizeFrame(
-          frame,
-          activeLoopbackFlag,
-          activeManualCaptureFlag,
-        );
+        const { summary, transfer } = cacheAndSummarizeFrame(frame);
         postMsg({ type: 'rxFrameComplete', frame: summary }, transfer);
       },
     },
@@ -739,7 +712,6 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
 
       case 'rxPush': {
         const spectrum = ensureSpectrum();
-        activeLoopbackFlag = Boolean(msg.isSoftwareLoopback);
         const spec = spectrum.pushSamples(msg.samples);
         postMsg({ type: 'spectrum', frame: spec }, [spec.bins.buffer]);
 
@@ -790,12 +762,7 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
 
       case 'rxStopAndCapture': {
         if (rxDecoder) {
-          activeManualCaptureFlag = true;
-          try {
-            rxDecoder.stopAndCapture();
-          } finally {
-            activeManualCaptureFlag = false;
-          }
+          rxDecoder.stopAndCapture();
           postMsg({ type: 'rxStatus', status: rxDecoder.getStatus() });
         }
         break;
@@ -885,7 +852,7 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
         }
 
         if (completed) {
-          const { summary, transfer } = cacheAndSummarizeFrame(completed, false);
+          const { summary, transfer } = cacheAndSummarizeFrame(completed);
           postMsg(
             { type: 'decodeOfflineResult', requestId: msg.requestId, frame: summary },
             transfer,
@@ -1091,12 +1058,7 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
 
       case 'wefaxStopAndCapture': {
         if (wefaxDecoder) {
-          activeManualCaptureFlag = true;
-          try {
-            wefaxDecoder.stopAndCapture();
-          } finally {
-            activeManualCaptureFlag = false;
-          }
+          wefaxDecoder.stopAndCapture();
           postMsg({ type: 'wefaxStatus', status: wefaxDecoder.getStatus() });
         }
         break;
@@ -1213,7 +1175,7 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
         }
 
         if (completed && completed.height > 0) {
-          const { summary, transfer } = cacheAndSummarizeWefaxFrame(completed, false);
+          const { summary, transfer } = cacheAndSummarizeWefaxFrame(completed);
           postMsg(
             { type: 'decodeWefaxOfflineResult', requestId: msg.requestId, frame: summary },
             transfer,

@@ -4,7 +4,6 @@ export const en: Messages = {
   header: {
     modeEncode: 'Encode',
     modeDecode: 'Decode',
-    modeSimultaneous: 'Simultaneous',
     modeAdjust: 'Adjust',
     modeNavAria: 'Workspace mode switch',
     insecureWarning:
@@ -172,7 +171,6 @@ export const en: Messages = {
     cancelDecode: 'Cancel Decode',
     stopSim: 'Stop Sim',
     manualCapture: 'Capture',
-    badgeTxMonitor: 'TX Monitor (No Auto-Save)',
     badgeFreeRun: 'Free-Run Monitoring (Awaiting VIS · No Auto-Capture)',
     badgeVisLocked: 'VIS Locked · {mode}',
     offlineDecoding: 'Fast Offline Decoding · {pct}%',
@@ -215,7 +213,6 @@ export const en: Messages = {
     inputGainLabel: 'Software Input Gain',
     audioInputAria: 'Audio input device',
     defaultMicOption: 'Default Microphone / Virtual Audio',
-    txMuteRxLabel: 'Mute Mic During TX (TX Mute RX)',
     loadAudioFile: 'Load Audio File',
     speedFast: 'Fast',
     speed1x: '1x Sim',

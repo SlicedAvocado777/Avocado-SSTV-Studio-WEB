@@ -57,8 +57,6 @@ export interface SerializedAvoxaFrameSummary {
   readonly frequencyOffsetHz: number;
   readonly clockDriftPpm: number;
   readonly lateJoin: boolean;
-  readonly isSoftwareLoopback: boolean;
-  readonly isManualCapture: boolean;
 }
 
 export type AvoxaWorkerRequest =
@@ -68,7 +66,6 @@ export type AvoxaWorkerRequest =
       readonly requestId: number;
       readonly samples: Float32Array;
       readonly sampleRate: number;
-      readonly isSoftwareLoopback: boolean;
     }
   | {
       readonly type: 'redraw';
@@ -81,11 +78,7 @@ export type AvoxaWorkerRequest =
   | { readonly type: 'evict'; readonly frameId: string }
   /** Starts listening from scratch at the given rate. */
   | { readonly type: 'rxInit'; readonly sampleRate: number }
-  | {
-      readonly type: 'rxPush';
-      readonly samples: Float32Array;
-      readonly isSoftwareLoopback: boolean;
-    }
+  | { readonly type: 'rxPush'; readonly samples: Float32Array }
   | { readonly type: 'rxFlush' }
   | { readonly type: 'rxStopAndCapture' }
   | { readonly type: 'rxCancelDecode' };
@@ -111,8 +104,6 @@ const frameCache = new AvoxaFrameCache(6, 72e6);
 let frameSeq = 0;
 
 let decoder: AvoxaLiveDecoder | null = null;
-let isLoopback = false;
-let isManualCapture = false;
 let postedStatus: AvoxaDecoderStatus | null = null;
 
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
@@ -136,11 +127,7 @@ function cachedState(frameId: string): BaseLayerState {
   return state;
 }
 
-function summarize(
-  frame: AvoxaDecodedFrame,
-  isSoftwareLoopback: boolean,
-  manual = false,
-): SerializedAvoxaFrameSummary {
+function summarize(frame: AvoxaDecodedFrame): SerializedAvoxaFrameSummary {
   const frameId = `avoxa-${Date.now()}-${++frameSeq}`;
   frameCache.add(frameId, frame.retainedState);
   return {
@@ -153,8 +140,6 @@ function summarize(
     frequencyOffsetHz: frame.frequencyOffsetHz,
     clockDriftPpm: frame.clockDriftPpm,
     lateJoin: frame.lateJoin,
-    isSoftwareLoopback,
-    isManualCapture: manual,
   };
 }
 
@@ -168,7 +153,7 @@ function initReceiver(sampleRate: number): void {
       onUpdate: (frame) =>
         post({ type: 'picture', picture: { image: frame.image } }, [frame.image.data.buffer]),
       onFrameComplete: (frame) => {
-        const summary = summarize(frame, isLoopback, isManualCapture);
+        const summary = summarize(frame);
         const { frameId, image } = summary;
         post({ type: 'picture', picture: { frameId, image } });
         post({ type: 'frameComplete', frame: summary }, [image.data.buffer]);
@@ -209,7 +194,7 @@ function handle(msg: AvoxaWorkerRequest): void {
           unsupported = true;
         },
       );
-      const frames = decoded.map((frame) => summarize(frame, msg.isSoftwareLoopback));
+      const frames = decoded.map(summarize);
       const value: AvoxaOfflineResult = { frames, unsupported };
       post(
         { type: 'result', requestId: msg.requestId, value },
@@ -232,7 +217,6 @@ function handle(msg: AvoxaWorkerRequest): void {
       initReceiver(msg.sampleRate);
       break;
     case 'rxPush':
-      isLoopback = msg.isSoftwareLoopback;
       decoder?.processSamples(msg.samples);
       postStatus();
       break;
@@ -241,12 +225,7 @@ function handle(msg: AvoxaWorkerRequest): void {
       postStatus();
       break;
     case 'rxStopAndCapture':
-      isManualCapture = true;
-      try {
-        decoder?.stopAndCapture();
-      } finally {
-        isManualCapture = false;
-      }
+      decoder?.stopAndCapture();
       postStatus();
       break;
     case 'rxCancelDecode':

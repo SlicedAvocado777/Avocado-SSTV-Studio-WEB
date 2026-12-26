@@ -4,7 +4,6 @@ export const zhTW: Messages = {
   header: {
     modeEncode: '編碼',
     modeDecode: '解碼',
-    modeSimultaneous: '同時',
     modeAdjust: '調整',
     modeNavAria: '工作區模式切換',
     insecureWarning:
@@ -168,7 +167,6 @@ export const zhTW: Messages = {
     cancelDecode: '取消解碼',
     stopSim: '停止模擬',
     manualCapture: '手動擷取',
-    badgeTxMonitor: 'TX 監聽畫面（免自動存檔）',
     badgeFreeRun: '自由監聽中（等待 VIS · 不自動擷取）',
     badgeVisLocked: 'VIS 鎖定解碼中 · {mode}',
     offlineDecoding: '高速離線解碼中 · {pct}%',
@@ -211,7 +209,6 @@ export const zhTW: Messages = {
     inputGainLabel: '軟體輸入增益（Input Gain）',
     audioInputAria: '音訊輸入裝置',
     defaultMicOption: '預設麥克風／虛擬音效卡',
-    txMuteRxLabel: '發射時暫停麥克風（TX Mute RX）',
     loadAudioFile: '載入音訊檔',
     speedFast: '高速',
     speed1x: '1x 模擬',

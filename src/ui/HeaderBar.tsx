@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
-  ChevronDown,
+  Globe,
   Monitor,
   Moon,
   Settings,
@@ -16,7 +16,6 @@ import { useTheme } from '../theme';
 import type { ThemePreference } from '../theme';
 
 interface HeaderBarProps {
-  readonly isMobile: boolean;
   readonly workspaceMode: WorkspaceMode;
   readonly onChangeMode: (mode: WorkspaceMode) => void;
   readonly hasUnreadAdjust?: boolean;
@@ -25,7 +24,6 @@ interface HeaderBarProps {
 }
 
 export function HeaderBar({
-  isMobile,
   workspaceMode,
   onChangeMode,
   hasUnreadAdjust = false,
@@ -65,13 +63,11 @@ export function HeaderBar({
     };
   }, [langMenuOpen, themeMenuOpen]);
 
-  const modeLabels: ReadonlyArray<{ id: WorkspaceMode; label: string; desktopOnly?: boolean }> = [
+  const modeLabels: ReadonlyArray<{ id: WorkspaceMode; label: string }> = [
     { id: 'encode', label: t.header.modeEncode },
     { id: 'decode', label: t.header.modeDecode },
-    { id: 'simultaneous', label: t.header.modeSimultaneous, desktopOnly: true },
     { id: 'adjust', label: t.header.modeAdjust },
   ];
-  const visibleModes = modeLabels.filter((m) => !(isMobile && m.desktopOnly));
 
   const themeOptions: ReadonlyArray<{
     readonly id: ThemePreference;
@@ -88,7 +84,7 @@ export function HeaderBar({
 
   const renderModeNav = (className: string) => (
     <nav aria-label={t.header.modeNavAria} className={className}>
-      {visibleModes.map((item) => {
+      {modeLabels.map((item) => {
         const active = workspaceMode === item.id;
         const showUnreadDot = item.id === 'adjust' && hasUnreadAdjust && !active;
         return (
@@ -199,16 +195,9 @@ export function HeaderBar({
                 setThemeMenuOpen((open) => !open);
                 setLangMenuOpen(false);
               }}
-              className="flex min-h-[38px] min-w-[38px] items-center justify-center gap-1 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2 text-[11px] tracking-wider text-[var(--ink-primary)] transition-opacity duration-300 hover:bg-[var(--bg-linen)] sm:text-xs"
+              className="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2 text-[var(--ink-primary)] transition-opacity duration-300 hover:bg-[var(--bg-linen)]"
             >
               <CurrentThemeIcon size={14} strokeWidth={1.5} className="shrink-0" />
-              <span className="hidden lg:inline">
-                {preference === 'system'
-                  ? t.header.themeSystem
-                  : preference === 'dark'
-                    ? t.header.themeDark
-                    : t.header.themeLight}
-              </span>
             </button>
 
             {themeMenuOpen && (
@@ -253,7 +242,7 @@ export function HeaderBar({
             )}
           </div>
 
-          {/* Language Switcher Button: "Language/{Current Language}" */}
+          {/* Language Switcher Button: globe icon / current language */}
           <div ref={langMenuRef} className="relative">
             <button
               type="button"
@@ -266,16 +255,8 @@ export function HeaderBar({
               }}
               className="flex min-h-[38px] items-center gap-1 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2 text-[11px] tracking-wider text-[var(--ink-primary)] transition-opacity duration-300 hover:bg-[var(--bg-linen)] sm:px-2.5 sm:text-xs"
             >
-              <span className="whitespace-nowrap">
-                Language/{currentLocaleOption.nativeName}
-              </span>
-              <ChevronDown
-                size={13}
-                strokeWidth={1.5}
-                className={`shrink-0 text-[var(--ink-secondary)] transition-transform duration-200 ${
-                  langMenuOpen ? 'rotate-180' : ''
-                }`}
-              />
+              <Globe size={14} strokeWidth={1.5} className="shrink-0" />
+              <span className="whitespace-nowrap">/ {currentLocaleOption.nativeName}</span>
             </button>
 
             {langMenuOpen && (

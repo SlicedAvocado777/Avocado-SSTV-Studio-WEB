@@ -27,7 +27,6 @@ import type {
   SpectrumFrame,
   SstvAudioEngine,
   WefaxScanLinePatch,
-  WorkspaceMode,
 } from '../../audio';
 import {
   WEFAX_MODE_PRESETS,
@@ -62,7 +61,7 @@ import {
   ensurePixelWatermarkFontLoaded,
   useWatermarkSettings,
 } from '../../settings';
-import { ProtocolSwitch } from '../ProtocolSwitch';
+import { WorkspaceHeader } from '../WorkspaceHeader';
 import { AvoxaLiveCanvas, isAvoxaReceiving } from './AvoxaLiveCanvas';
 import { AvoxaReceiveControls, AvoxaTelemetryStrip } from './AvoxaReceivePanels';
 import { CoalescedRedrawScheduler } from './redrawScheduler';
@@ -75,7 +74,6 @@ interface DecoderWorkspaceProps {
   readonly protocol: RadioProtocol;
   readonly onChangeProtocol: (protocol: RadioProtocol) => void;
   readonly isMobile: boolean;
-  readonly workspaceMode: WorkspaceMode;
   readonly audioState: AudioLifecycleState;
   readonly rxStatus: DecoderStatus;
   readonly wefaxStatus: WefaxDecoderStatus;
@@ -95,8 +93,6 @@ interface DecoderWorkspaceProps {
   readonly activeRxDimensions: { width: number; height: number };
   readonly autoVis: boolean;
   readonly onChangeAutoVis: (enabled: boolean) => void;
-  readonly txMuteRx: boolean;
-  readonly onChangeTxMuteRx: (enabled: boolean) => void;
   readonly inputGain: number;
   readonly onChangeInputGain: (gain: number) => void;
   readonly autoSave: boolean;
@@ -146,7 +142,6 @@ export function DecoderWorkspace({
   protocol,
   onChangeProtocol,
   isMobile,
-  workspaceMode,
   audioState,
   rxStatus,
   wefaxStatus,
@@ -164,8 +159,6 @@ export function DecoderWorkspace({
   activeRxDimensions,
   autoVis,
   onChangeAutoVis,
-  txMuteRx,
-  onChangeTxMuteRx,
   inputGain,
   onChangeInputGain,
   autoSave,
@@ -532,7 +525,6 @@ export function DecoderWorkspace({
             frequencyOffsetHz: 0,
             visDetected: frame.aptStartDetected,
             visParityOk: frame.aptStartDetected ? true : null,
-            isTxMonitor: false,
           };
           onOpenGalleryItem(item, { respectAutoSwitch: true });
         } else {
@@ -544,7 +536,6 @@ export function DecoderWorkspace({
             autoApt: wefaxAutoApt,
             forceManual: !wefaxAutoApt,
             monitorAudio: fileMonitorAudio,
-            isSoftwareLoopback: false,
           });
           onToast(formatMessage(t.decoder.toastSimStarted, { name: file.name }));
         }
@@ -598,13 +589,11 @@ export function DecoderWorkspace({
           frequencyOffsetHz: frame.frequencyOffsetHz,
           visDetected: frame.visDetected,
           visParityOk: frame.visParityOk,
-          isTxMonitor: false,
         };
         onOpenGalleryItem(item, { respectAutoSwitch: true });
       } else {
         engine.startRealtimeStreamDecode(samples, sampleRate, {
           monitorAudio: fileMonitorAudio,
-          isSoftwareLoopback: false,
           manualModeId: forcedMode,
         });
         onToast(formatMessage(t.decoder.toastSimStarted, { name: file.name }));
@@ -647,10 +636,6 @@ export function DecoderWorkspace({
         : 'var(--accent-moss)'
       : 'var(--border-hairline)';
 
-  // Desktop standalone Decode uses two-column single-screen layout (>= 1024px).
-  // Keep the same DOM branch while hidden in Adjust/Encode so live canvas & waterfall never remount!
-  const isDesktopTwoCol = !isMobile && workspaceMode !== 'simultaneous';
-  const isSimultaneous = !isMobile && workspaceMode === 'simultaneous';
   const latestCaptured = gallery[0] ?? null;
   const canInlineRescue = Boolean(
     latestCaptured &&
@@ -884,7 +869,7 @@ export function DecoderWorkspace({
     activeRxDimensions.width > 0 && activeRxDimensions.height > 0
       ? activeRxDimensions.width / activeRxDimensions.height
       : 4 / 3;
-  const maxCanvasHeight = isDesktopTwoCol ? '54dvh' : isSimultaneous ? '36dvh' : '50dvh';
+  const maxCanvasHeight = isMobile ? '50dvh' : '54dvh';
 
   const wefaxStateText =
     wefaxStatus.state === 'phasing'
@@ -906,7 +891,6 @@ export function DecoderWorkspace({
     isAvoxa ? (
       <AvoxaLiveCanvas
         status={avoxaStatus}
-        isTxMonitor={audioState.isTxMonitorActive}
         maxHeightCss={maxCanvasHeight}
         offlineProgress={offlineProgress}
         restoreProgress={getAvoxaRestoreProgress(gallery[0], avoxaRestoreProgress)}
@@ -923,18 +907,16 @@ export function DecoderWorkspace({
         tapAlignActive={wefaxTapAlignActive}
         maxHeightCss={maxCanvasHeight}
         badgeText={
-          audioState.isTxMonitorActive
-            ? t.decoder.badgeTxMonitor
-            : wefaxStatus.state === 'phasing'
-              ? `${t.wefax.statePhasing} (${wefaxStatus.phasingLinesMatched})`
-              : wefaxStatus.state === 'receiving'
-                ? `IOC ${wefaxStatus.ioc}${wefaxStatus.color ? ` ${t.wefax.colorSuffix}` : ''} · ${wefaxStatus.lpm} LPM`
-                : wefaxStatus.state === 'complete' && wefaxStatus.stopDetected
-                  ? t.wefax.stateStopDetected
-                  : t.wefax.stateIdleApt
+          wefaxStatus.state === 'phasing'
+            ? `${t.wefax.statePhasing} (${wefaxStatus.phasingLinesMatched})`
+            : wefaxStatus.state === 'receiving'
+              ? `IOC ${wefaxStatus.ioc}${wefaxStatus.color ? ` ${t.wefax.colorSuffix}` : ''} · ${wefaxStatus.lpm} LPM`
+              : wefaxStatus.state === 'complete' && wefaxStatus.stopDetected
+                ? t.wefax.stateStopDetected
+                : t.wefax.stateIdleApt
         }
         badgeTone={
-          audioState.isTxMonitorActive || wefaxStatus.state === 'phasing'
+          wefaxStatus.state === 'phasing'
             ? 'terracotta'
             : wefaxStatus.state === 'receiving'
               ? 'moss'
@@ -964,13 +946,9 @@ export function DecoderWorkspace({
           className="block h-full w-full object-contain"
         />
 
-        {/* Top-left Mode / Monitor Badge */}
+        {/* Top-left Mode Badge */}
         <div className="pointer-events-none absolute left-2 top-2 flex flex-wrap gap-1.5">
-          {audioState.isTxMonitorActive ? (
-            <span className="rounded-[2px] border border-[var(--accent-terracotta)] bg-[var(--bg-paper)] px-2 py-0.5 text-[10px] tracking-wider text-[var(--accent-terracotta-text)]">
-              {t.decoder.badgeTxMonitor}
-            </span>
-          ) : isFreeRun ? (
+          {isFreeRun ? (
             <span className="rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2 py-0.5 text-[10px] tracking-wider text-[var(--ink-secondary)]">
               {t.decoder.badgeFreeRun}
             </span>
@@ -1587,18 +1565,6 @@ export function DecoderWorkspace({
         </select>
       )}
 
-      {isSimultaneous && (
-        <label className="flex items-center gap-2 text-xs text-[var(--ink-primary)]">
-          <input
-            type="checkbox"
-            checked={txMuteRx}
-            onChange={(e) => onChangeTxMuteRx(e.target.checked)}
-            className="accent-[var(--accent-moss)]"
-          />
-          {t.decoder.txMuteRxLabel}
-        </label>
-      )}
-
       {/* Local Audio File Dual-Speed Decode */}
       <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-hairline)] pt-2.5">
         <button
@@ -1667,7 +1633,7 @@ export function DecoderWorkspace({
       {galleryOpen && (
         <div
           className={`border-t border-[var(--border-hairline)] p-2.5 ${
-            isDesktopTwoCol ? 'max-h-[24dvh] overflow-y-auto' : ''
+            isMobile ? '' : 'max-h-[24dvh] overflow-y-auto'
           }`}
         >
           {gallery.length === 0 ? (
@@ -1677,7 +1643,7 @@ export function DecoderWorkspace({
           ) : (
             <div
               className={`grid gap-2 ${
-                isDesktopTwoCol ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3'
+                isMobile ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2'
               }`}
             >
               {gallery.map((item) => (
@@ -1778,102 +1744,91 @@ export function DecoderWorkspace({
         }}
       />
 
-      {/* Section Header */}
-      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--border-hairline)] pb-3">
-        <div className="flex flex-wrap items-end gap-3">
-          <div>
-            <p className="text-[11px] uppercase tracking-[0.18em] text-[var(--ink-secondary)]">
-              {isAvoxa ? t.avoxa.rxEyebrow : isWefax ? t.wefax.rxEyebrow : t.decoder.eyebrow}
-            </p>
-            <h2 className="font-editorial text-lg text-[var(--ink-primary)]">
-              {isAvoxa ? t.avoxa.rxTitle : isWefax ? t.wefax.rxTitle : t.decoder.title}
-            </h2>
-          </div>
+      <WorkspaceHeader
+        protocol={protocol}
+        onChangeProtocol={onChangeProtocol}
+        eyebrow={isAvoxa ? t.avoxa.rxEyebrow : isWefax ? t.wefax.rxEyebrow : t.decoder.eyebrow}
+        title={isAvoxa ? t.avoxa.rxTitle : isWefax ? t.wefax.rxTitle : t.decoder.title}
+      >
+        <button
+          type="button"
+          onClick={() => void handleToggleMic()}
+          className={`touch-target flex items-center gap-2 rounded-[2px] border px-4 text-xs tracking-[0.1em] transition-opacity duration-300 ${
+            audioState.micActive
+              ? 'border-[var(--accent-terracotta)] bg-[var(--accent-terracotta)] text-[var(--accent-on-solid)]'
+              : 'border-[var(--accent-moss)] bg-[var(--accent-moss)] text-[var(--accent-on-solid)] hover:opacity-90'
+          }`}
+        >
+          {audioState.micActive ? (
+            <>
+              <MicOff size={14} strokeWidth={1.5} />
+              {t.decoder.stopMic}
+            </>
+          ) : (
+            <>
+              <Mic size={14} strokeWidth={1.5} />
+              {t.decoder.startMic}
+            </>
+          )}
+        </button>
 
-          <ProtocolSwitch protocol={protocol} onChange={onChangeProtocol} />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+        {((isAvoxa && isAvoxaReceiving(avoxaStatus)) ||
+          (protocol === 'sstv' && rxStatus.state === 'receiving') ||
+          (isWefax &&
+            (wefaxStatus.state === 'phasing' || wefaxStatus.state === 'receiving'))) && (
           <button
             type="button"
-            onClick={() => void handleToggleMic()}
-            className={`touch-target flex items-center gap-2 rounded-[2px] border px-4 text-xs tracking-[0.1em] transition-opacity duration-300 ${
-              audioState.micActive
-                ? 'border-[var(--accent-terracotta)] bg-[var(--accent-terracotta)] text-[var(--accent-on-solid)]'
-                : 'border-[var(--accent-moss)] bg-[var(--accent-moss)] text-[var(--accent-on-solid)] hover:opacity-90'
-            }`}
+            onClick={handleCancelDecode}
+            className="touch-target flex items-center gap-1.5 rounded-[2px] border border-[var(--accent-terracotta)] bg-[var(--bg-paper)] px-3 text-xs tracking-wider text-[var(--accent-terracotta-text)] hover:bg-[var(--bg-linen)]"
           >
-            {audioState.micActive ? (
-              <>
-                <MicOff size={14} strokeWidth={1.5} />
-                {t.decoder.stopMic}
-              </>
-            ) : (
-              <>
-                <Mic size={14} strokeWidth={1.5} />
-                {t.decoder.startMic}
-              </>
-            )}
+            <XCircle size={14} strokeWidth={1.5} />
+            {t.decoder.cancelDecode}
           </button>
+        )}
 
-          {((isAvoxa && isAvoxaReceiving(avoxaStatus)) ||
-            (protocol === 'sstv' && rxStatus.state === 'receiving') ||
-            (isWefax &&
-              (wefaxStatus.state === 'phasing' || wefaxStatus.state === 'receiving'))) && (
-            <button
-              type="button"
-              onClick={handleCancelDecode}
-              className="touch-target flex items-center gap-1.5 rounded-[2px] border border-[var(--accent-terracotta)] bg-[var(--bg-paper)] px-3 text-xs tracking-wider text-[var(--accent-terracotta-text)] hover:bg-[var(--bg-linen)]"
-            >
-              <XCircle size={14} strokeWidth={1.5} />
-              {t.decoder.cancelDecode}
-            </button>
-          )}
+        {audioState.realtimeFileActive && (
+          <button
+            type="button"
+            onClick={() => engine.stopRealtimeStream()}
+            className="touch-target flex items-center gap-1.5 rounded-[2px] border border-[var(--accent-terracotta)] bg-[var(--bg-paper)] px-3 text-xs text-[var(--accent-terracotta-text)]"
+          >
+            <Square size={13} strokeWidth={1.5} />
+            {t.decoder.stopSim}
+          </button>
+        )}
 
-          {audioState.realtimeFileActive && (
-            <button
-              type="button"
-              onClick={() => engine.stopRealtimeStream()}
-              className="touch-target flex items-center gap-1.5 rounded-[2px] border border-[var(--accent-terracotta)] bg-[var(--bg-paper)] px-3 text-xs text-[var(--accent-terracotta-text)]"
-            >
-              <Square size={13} strokeWidth={1.5} />
-              {t.decoder.stopSim}
-            </button>
-          )}
+        {isWefax || isAvoxa ? (
+          <button
+            type="button"
+            disabled={
+              isAvoxa
+                ? !isAvoxaReceiving(avoxaStatus) || avoxaStatus.stage === 'preamble'
+                : wefaxStatus.state !== 'receiving' || wefaxStatus.currentLine === 0
+            }
+            onClick={() =>
+              isAvoxa ? engine.stopAndCaptureAvoxaRx() : engine.stopAndCaptureWefaxRx()
+            }
+            className="touch-target flex items-center gap-1.5 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3 text-xs text-[var(--ink-primary)] hover:bg-[var(--bg-linen)] disabled:opacity-45"
+          >
+            <Camera size={14} strokeWidth={1.4} />
+            {t.wefax.stopAndCaptureProgress}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onManualCapture(liveCanvasRef.current)}
+            className="touch-target flex items-center gap-1.5 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3 text-xs text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
+          >
+            <Camera size={14} strokeWidth={1.4} />
+            {t.decoder.manualCapture}
+          </button>
+        )}
+      </WorkspaceHeader>
 
-          {isWefax || isAvoxa ? (
-            <button
-              type="button"
-              disabled={
-                isAvoxa
-                  ? !isAvoxaReceiving(avoxaStatus) || avoxaStatus.stage === 'preamble'
-                  : wefaxStatus.state !== 'receiving' || wefaxStatus.currentLine === 0
-              }
-              onClick={() =>
-                isAvoxa ? engine.stopAndCaptureAvoxaRx() : engine.stopAndCaptureWefaxRx()
-              }
-              className="touch-target flex items-center gap-1.5 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3 text-xs text-[var(--ink-primary)] hover:bg-[var(--bg-linen)] disabled:opacity-45"
-            >
-              <Camera size={14} strokeWidth={1.4} />
-              {t.wefax.stopAndCaptureProgress}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onManualCapture(liveCanvasRef.current)}
-              className="touch-target flex items-center gap-1.5 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-3 text-xs text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
-            >
-              <Camera size={14} strokeWidth={1.4} />
-              {t.decoder.manualCapture}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Responsive Layout:
-          - Desktop Standalone Decode (>=1024px): Two-column single-screen cockpit (Left: Canvas+Controls, Right: VU+Spectrum/Waterfall+Gallery)
-          - Mobile & Desktop Simultaneous: Compact single-column stack with height-capped canvas so Spectrum/VU remain visible */}
-      {isDesktopTwoCol ? (
+      {/* Desktop: two-column single-screen cockpit (Left: Canvas+Controls, Right: VU+Spectrum/Waterfall+Gallery).
+          Mobile: single column. The branch must not depend on the open page: the live canvas and waterfall
+          stay mounted while Encode or Adjust is shown. */}
+      {!isMobile ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[60fr_40fr]">
           {/* Left Column (60%): Live SSTV Scan Canvas + Telemetry + Mode Controls */}
           <div className="flex min-w-0 flex-col gap-3">
@@ -1904,7 +1859,6 @@ export function DecoderWorkspace({
             protocol={protocol}
             active={audioState.micActive || audioState.realtimeFileActive}
             sampleRate={audioState.sampleRate}
-            compact={isSimultaneous}
           />
           {renderDecoderModeControls()}
           {renderInputGainAndFileBlock()}

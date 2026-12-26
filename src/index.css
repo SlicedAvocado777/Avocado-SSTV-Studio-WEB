@@ -57,6 +57,11 @@
 }
 
 @layer base {
+  html {
+    /* Pages with and without a scrollbar keep their content in the same place */
+    scrollbar-gutter: stable;
+  }
+
   html,
   body {
     background-color: var(--bg-paper);

@@ -4,7 +4,6 @@ export const zhCN: Messages = {
   header: {
     modeEncode: '编码',
     modeDecode: '解码',
-    modeSimultaneous: '同时',
     modeAdjust: '调整',
     modeNavAria: '工作区模式切换',
     insecureWarning:
@@ -168,7 +167,6 @@ export const zhCN: Messages = {
     cancelDecode: '取消解码',
     stopSim: '停止模拟',
     manualCapture: '手动捕获',
-    badgeTxMonitor: 'TX 监听画面（免自动保存）',
     badgeFreeRun: '自由监听中（等待 VIS · 不自动捕获）',
     badgeVisLocked: 'VIS 锁定解码中 · {mode}',
     offlineDecoding: '高速离线解码中 · {pct}%',
@@ -211,7 +209,6 @@ export const zhCN: Messages = {
     inputGainLabel: '软件输入增益（Input Gain）',
     audioInputAria: '音频输入设备',
     defaultMicOption: '默认麦克风 / 虚拟声卡',
-    txMuteRxLabel: '发射时暂停麦克风（TX Mute RX）',
     loadAudioFile: '加载音频文件',
     speedFast: '高速',
     speed1x: '1x 模拟',

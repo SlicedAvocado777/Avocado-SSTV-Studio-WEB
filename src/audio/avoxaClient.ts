@@ -52,12 +52,11 @@ export class AvoxaWorkerClient {
   decodeOffline(
     samples: Float32Array,
     sampleRate: number,
-    options?: { isSoftwareLoopback?: boolean; onProgress?: (progress: number) => void },
+    onProgress?: (progress: number) => void,
   ): Promise<{ readonly frames: AvoxaReceivedFrame[]; readonly unsupported: boolean }> {
-    const isSoftwareLoopback = options?.isSoftwareLoopback ?? false;
     return this.request<AvoxaOfflineResult>(
-      (requestId) => ({ type: 'decodeOffline', requestId, samples, sampleRate, isSoftwareLoopback }),
-      options?.onProgress,
+      (requestId) => ({ type: 'decodeOffline', requestId, samples, sampleRate }),
+      onProgress,
     ).then(({ frames, unsupported }) => ({
       frames: frames.map((frame) => this.startAutoRestore(frame)),
       unsupported,
@@ -88,8 +87,8 @@ export class AvoxaWorkerClient {
     this.post({ type: 'rxInit', sampleRate });
   }
 
-  pushRx(samples: Float32Array, isSoftwareLoopback: boolean): void {
-    this.post({ type: 'rxPush', samples, isSoftwareLoopback }, [samples.buffer]);
+  pushRx(samples: Float32Array): void {
+    this.post({ type: 'rxPush', samples }, [samples.buffer]);
   }
 
   flushRx(): void {

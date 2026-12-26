@@ -24,7 +24,6 @@ export interface Messages {
   readonly header: {
     readonly modeEncode: string;
     readonly modeDecode: string;
-    readonly modeSimultaneous: string;
     readonly modeAdjust: string;
     readonly modeNavAria: string;
     readonly insecureWarning: string;
@@ -165,7 +164,6 @@ export interface Messages {
     readonly cancelDecode: string;
     readonly stopSim: string;
     readonly manualCapture: string;
-    readonly badgeTxMonitor: string;
     readonly badgeFreeRun: string;
     readonly badgeVisLocked: string;
     readonly offlineDecoding: string;
@@ -208,7 +206,6 @@ export interface Messages {
     readonly inputGainLabel: string;
     readonly audioInputAria: string;
     readonly defaultMicOption: string;
-    readonly txMuteRxLabel: string;
     readonly loadAudioFile: string;
     readonly speedFast: string;
     readonly speed1x: string;

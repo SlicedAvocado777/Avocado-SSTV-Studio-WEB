@@ -9,16 +9,11 @@ import { DecoderWorkspace } from './ui/decoder/DecoderWorkspace';
 
 export function App() {
   const isMobile = useMobileWorkspace();
-  const session = useSstvSession(isMobile);
+  const session = useSstvSession();
 
-  const showEncode =
-    session.workspaceMode === 'encode' ||
-    (!isMobile && session.workspaceMode === 'simultaneous');
-  const showDecode =
-    session.workspaceMode === 'decode' ||
-    (!isMobile && session.workspaceMode === 'simultaneous');
+  const showEncode = session.workspaceMode === 'encode';
+  const showDecode = session.workspaceMode === 'decode';
   const showAdjust = session.workspaceMode === 'adjust';
-  const isSplitDesktop = !isMobile && session.workspaceMode === 'simultaneous';
 
   // Latch mount state so switching Encode <-> Decode <-> Adjust NEVER unmounts
   // ComposerWorkspace (preserving all Konva layers, edits & undo stack) or
@@ -43,7 +38,6 @@ export function App() {
       }`}
     >
       <HeaderBar
-        isMobile={isMobile}
         workspaceMode={session.workspaceMode}
         onChangeMode={session.setWorkspaceMode}
         hasUnreadAdjust={session.hasUnreadAdjust}
@@ -55,7 +49,7 @@ export function App() {
         className={`mx-auto w-full flex-1 ${
           isDesktopAdjustSingleScreen
             ? 'max-w-none px-3 py-2.5 lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden lg:px-4 lg:py-3'
-            : isSplitDesktop || showAdjust || (session.workspaceMode === 'decode' && !isMobile)
+            : showAdjust || !isMobile
               ? 'safe-x max-w-[1080px] py-5'
               : 'safe-x max-w-[1080px] py-8 md:py-12'
         }`}
@@ -64,21 +58,11 @@ export function App() {
           className={
             isDesktopAdjustSingleScreen
               ? 'mx-auto w-full lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-hidden'
-              : isSplitDesktop
-                ? 'grid grid-cols-1 gap-8 lg:grid-cols-2 lg:gap-8'
-                : 'mx-auto w-full'
+              : 'mx-auto w-full'
           }
         >
           {encodeMounted && (
-            <div
-              className={
-                showEncode
-                  ? isSplitDesktop
-                    ? 'min-w-0 lg:border-r lg:border-[var(--border-hairline)] lg:pr-10'
-                    : 'min-w-0'
-                  : 'hidden'
-              }
-            >
+            <div className={showEncode ? 'min-w-0' : 'hidden'}>
               <ComposerWorkspace
                 engine={session.engine}
                 protocol={session.protocol}
@@ -89,7 +73,6 @@ export function App() {
                 wefaxLpm={session.wefaxLpm}
                 onChangeWefaxLpm={session.setWefaxLpm}
                 isMobile={isMobile}
-                workspaceMode={session.workspaceMode}
                 txProgress={session.txProgress}
                 replyImageUrl={session.replyImageUrl}
                 onConsumeReplyImage={session.consumeReplyImageUrl}
@@ -105,7 +88,6 @@ export function App() {
                 protocol={session.protocol}
                 onChangeProtocol={session.setProtocol}
                 isMobile={isMobile}
-                workspaceMode={session.workspaceMode}
                 audioState={session.audioState}
                 rxStatus={session.rxStatus}
                 wefaxStatus={session.wefaxStatus}
@@ -123,8 +105,6 @@ export function App() {
                 activeRxDimensions={session.activeRxDimensions}
                 autoVis={session.autoVis}
                 onChangeAutoVis={session.setAutoVis}
-                txMuteRx={session.txMuteRx}
-                onChangeTxMuteRx={session.setTxMuteRx}
                 inputGain={session.inputGain}
                 onChangeInputGain={session.setInputGain}
                 autoSave={session.autoSave}

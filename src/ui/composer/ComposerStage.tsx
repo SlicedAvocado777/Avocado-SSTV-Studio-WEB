@@ -34,7 +34,6 @@ interface ComposerStageProps {
   readonly txScanLine: number | null;
   readonly txTotalLines?: number;
   readonly isMobile?: boolean;
-  readonly isCompact?: boolean;
   readonly onSelect: (id: string | null) => void;
   readonly onUpdateLayer: (
     id: string,
@@ -84,7 +83,6 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
       txScanLine,
       txTotalLines,
       isMobile = false,
-      isCompact = false,
       onSelect,
       onUpdateLayer,
     },
@@ -118,9 +116,7 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
     const maxDisplayW = Math.max(180, Math.min(containerWidth - 16, 640));
     const maxDisplayH = isMobile
       ? Math.max(240, Math.min(460, Math.round(viewportHeight * 0.54)))
-      : isCompact
-        ? Math.max(260, Math.min(460, Math.round(viewportHeight * 0.52)))
-        : Math.max(320, Math.min(600, Math.round(viewportHeight * 0.64)));
+      : Math.max(320, Math.min(600, Math.round(viewportHeight * 0.64)));
     const fitScale = Math.min(
       maxDisplayW / Math.max(1, logical.width),
       maxDisplayH / Math.max(1, logical.height),
