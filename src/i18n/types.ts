@@ -30,6 +30,7 @@ export interface Messages {
     readonly audioInterrupted: string;
     readonly resumeAudio: string;
     readonly statusTx: string;
+    readonly statusReceiving: string;
     readonly statusRx: string;
     readonly statusIdle: string;
     readonly languageSwitcherAria: string;
@@ -279,7 +280,6 @@ export interface Messages {
     readonly selectDecodedEmpty: string;
     readonly importImageBtn: string;
     readonly goToDecodeBtn: string;
-    readonly rxListeningBg: string;
     readonly emptyTitle: string;
     readonly emptyHint: string;
     readonly importedBadge: string;

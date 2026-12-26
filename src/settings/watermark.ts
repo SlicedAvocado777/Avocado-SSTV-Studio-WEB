@@ -107,7 +107,7 @@ export const DEFAULT_WATERMARK_SETTINGS: WatermarkSettings = {
   wefaxUpscale: { ...DEFAULT_PROTOCOL_UPSCALE },
   avoxaUpscale: { ...DEFAULT_PROTOCOL_UPSCALE },
   showSoftwareName: true,
-  softwareName: 'Avocado SSTV',
+  softwareName: 'AvoSSTV',
   showMode: true,
   showTimestamp: true,
   timezone: 'utc',

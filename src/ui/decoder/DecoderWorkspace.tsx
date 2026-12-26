@@ -75,6 +75,7 @@ interface DecoderWorkspaceProps {
   readonly onChangeProtocol: (protocol: RadioProtocol) => void;
   readonly isMobile: boolean;
   readonly audioState: AudioLifecycleState;
+  readonly receiving: boolean;
   readonly rxStatus: DecoderStatus;
   readonly wefaxStatus: WefaxDecoderStatus;
   readonly avoxaStatus: AvoxaDecoderStatus;
@@ -143,6 +144,7 @@ export function DecoderWorkspace({
   onChangeProtocol,
   isMobile,
   audioState,
+  receiving,
   rxStatus,
   wefaxStatus,
   avoxaStatus,
@@ -1772,10 +1774,7 @@ export function DecoderWorkspace({
           )}
         </button>
 
-        {((isAvoxa && isAvoxaReceiving(avoxaStatus)) ||
-          (protocol === 'sstv' && rxStatus.state === 'receiving') ||
-          (isWefax &&
-            (wefaxStatus.state === 'phasing' || wefaxStatus.state === 'receiving'))) && (
+        {receiving && (
           <button
             type="button"
             onClick={handleCancelDecode}

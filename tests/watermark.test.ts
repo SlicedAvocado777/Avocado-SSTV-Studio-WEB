@@ -17,8 +17,8 @@ import {
 describe('Decoded Image Watermark & Settings', () => {
   const fixedTs = Date.UTC(2026, 11, 13, 4, 5, 9); // 2026-12-13 04:05:09 UTC
 
-  it('uses Avocado SSTV, Cubic 11 pixel font, and top position as defaults and sanitizes corrupted storage values', () => {
-    expect(DEFAULT_WATERMARK_SETTINGS.softwareName).toBe('Avocado SSTV');
+  it('uses AvoSSTV, Cubic 11 pixel font, and top position as defaults and sanitizes corrupted storage values', () => {
+    expect(DEFAULT_WATERMARK_SETTINGS.softwareName).toBe('AvoSSTV');
     expect(DEFAULT_WATERMARK_SETTINGS.fontStyle).toBe('pixel');
     expect(DEFAULT_WATERMARK_SETTINGS.position).toBe('top');
     expect(DEFAULT_WATERMARK_SETTINGS.enabled).toBe(false);
@@ -87,7 +87,7 @@ describe('Decoded Image Watermark & Settings', () => {
       },
       { modeName: 'Robot 36 Color', timestamp: fixedTs },
     );
-    expect(text1).toBe('Avocado SSTV | Robot 36 Color | 2026-12-13 04:05:09 UTC');
+    expect(text1).toBe('AvoSSTV | Robot 36 Color | 2026-12-13 04:05:09 UTC');
     expect(text1.includes('| |')).toBe(false);
     expect(text1.endsWith('|')).toBe(false);
 
@@ -130,7 +130,7 @@ describe('Decoded Image Watermark & Settings', () => {
     const fixedCharWidth = (s: string) => Array.from(s).length * 8;
 
     const latinLines = wrapWatermarkLines(
-      'Avocado SSTV | WEFAX IOC 576 Color · 120 LPM | 2026-12-13 04:05:09 UTC | BV2XX | 14.230 MHz USB',
+      'AvoSSTV | WEFAX IOC 576 Color · 120 LPM | 2026-12-13 04:05:09 UTC | BV2XX | 14.230 MHz USB',
       200,
       fixedCharWidth,
     );
@@ -158,9 +158,9 @@ describe('Decoded Image Watermark & Settings', () => {
 
     const layoutOf = (text: string) =>
       computeWatermarkLayout(320, 320, text, smooth, (s) => Array.from(s).length * 7);
-    const shortLayout = layoutOf('Avocado SSTV');
+    const shortLayout = layoutOf('AvoSSTV');
     const longLayout = layoutOf(
-      'Avocado SSTV | Robot 36 Color | 2026-12-13 04:05:09 UTC | BV2XX | Long receiver station note for wrapping',
+      'AvoSSTV | Robot 36 Color | 2026-12-13 04:05:09 UTC | BV2XX | Long receiver station note for wrapping',
     );
     expect(longLayout.fontPx).toBe(shortLayout.fontPx); // NEVER shrinks font to fit single line
     expect(longLayout.lines.length).toBeGreaterThan(shortLayout.lines.length);
@@ -169,7 +169,7 @@ describe('Decoded Image Watermark & Settings', () => {
 
   it('draws the pixel font at the chosen magnification of its 12px grid, whatever the picture size', () => {
     const measure = (s: string) => Array.from(s).length * 7;
-    const text = 'Avocado SSTV | Robot 36 Color | 2026-12-13 04:05:09 UTC | BV2XX | 繁體中文備註測試';
+    const text = 'AvoSSTV | Robot 36 Color | 2026-12-13 04:05:09 UTC | BV2XX | 繁體中文備註測試';
     for (const pixelScale of WATERMARK_PIXEL_SCALES) {
       const settings = { fontStyle: 'pixel', fontSize: 'xl', pixelScale } as const;
       for (const width of [160, 320, 640, 1809]) {
@@ -181,7 +181,7 @@ describe('Decoded Image Watermark & Settings', () => {
   });
 
   it('keeps the text size of both fonts when the export is enlarged and only gains line length', () => {
-    const text = 'Avocado SSTV | Robot 36 Color | 2026-12-13 04:05:09 UTC | BV2XX | 14.230 MHz USB';
+    const text = 'AvoSSTV | Robot 36 Color | 2026-12-13 04:05:09 UTC | BV2XX | 14.230 MHz USB';
     for (const settings of [
       { fontStyle: 'pixel', fontSize: 'md', pixelScale: 1 },
       { fontStyle: 'pixel', fontSize: 'md', pixelScale: 3 },

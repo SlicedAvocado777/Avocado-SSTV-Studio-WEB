@@ -21,7 +21,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { AudioLifecycleState, SstvAudioEngine } from '../../audio';
+import type { SstvAudioEngine } from '../../audio';
 import {
   estimatePixelAutoSlant,
   transformImagePixelDomain,
@@ -65,7 +65,6 @@ interface AdjustWorkspaceProps {
   readonly item: CapturedGalleryItem | null;
   readonly gallery: readonly CapturedGalleryItem[];
   readonly engine: SstvAudioEngine;
-  readonly audioState: AudioLifecycleState;
   readonly avoxaRestoreProgress: AvoxaRestoreProgress | null;
   readonly onSelectItem: (frameId: string) => void;
   readonly onImportImage: (file: File) => Promise<CapturedGalleryItem | null>;
@@ -186,7 +185,6 @@ export function AdjustWorkspace({
   item,
   gallery,
   engine,
-  audioState,
   avoxaRestoreProgress,
   onSelectItem,
   onImportImage,
@@ -804,16 +802,6 @@ export function AdjustWorkspace({
             </h2>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {audioState.micActive && (
-              <button
-                type="button"
-                onClick={onGoToDecode}
-                className="touch-target inline-flex items-center gap-1.5 rounded-[2px] border border-[var(--accent-moss)] bg-[var(--bg-linen)] px-3 text-xs text-[var(--accent-moss-text)] hover:opacity-85"
-              >
-                <span className="inline-block h-1.5 w-1.5 rounded-[1px] bg-[var(--accent-moss)]" />
-                {t.adjust.rxListeningBg}
-              </button>
-            )}
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
@@ -1280,19 +1268,7 @@ export function AdjustWorkspace({
       {renderDecodedPickerDrawer()}
 
       {/* Mobile Source Switcher Row (shown above preview on <1024px so mobile users don't scroll down to switch) */}
-      <div className="flex flex-col gap-2 lg:hidden">
-        {audioState.micActive && (
-          <button
-            type="button"
-            onClick={onGoToDecode}
-            className="touch-target inline-flex items-center justify-center gap-1.5 rounded-[2px] border border-[var(--accent-moss)] bg-[var(--bg-linen)] px-3 text-xs text-[var(--accent-moss-text)] hover:opacity-85"
-          >
-            <span className="inline-block h-1.5 w-1.5 rounded-[1px] bg-[var(--accent-moss)]" />
-            {t.adjust.rxListeningBg}
-          </button>
-        )}
-        {renderSourceButtons()}
-      </div>
+      {renderSourceButtons('lg:hidden')}
 
       {/* Main Desktop Full-Width Viewport-Locked Resizable Split Pane (default ~76:24 / 360px right) */}
       <div
@@ -1447,20 +1423,8 @@ export function AdjustWorkspace({
         {/* Right Column (Desktop Resizable, default 360px): Independent Scroll Container */}
         <div className="min-w-0 lg:h-full lg:w-[var(--adjust-right-w)] lg:min-h-0 lg:shrink-0 lg:overflow-y-auto lg:overscroll-contain">
           <div className="flex flex-col gap-3.5 lg:min-h-full lg:pr-1">
-            {/* Desktop Top Bar inside Right Controls: Background RX badge + [Select Decoded] [Import Image] */}
-            <div className="hidden flex-col gap-2 lg:flex">
-              {audioState.micActive && (
-                <button
-                  type="button"
-                  onClick={onGoToDecode}
-                  className="touch-target inline-flex items-center justify-center gap-1.5 rounded-[2px] border border-[var(--accent-moss)] bg-[var(--bg-linen)] px-3 text-xs text-[var(--accent-moss-text)] hover:opacity-85"
-                >
-                  <span className="inline-block h-1.5 w-1.5 rounded-[1px] bg-[var(--accent-moss)]" />
-                  {t.adjust.rxListeningBg}
-                </button>
-              )}
-              {renderSourceButtons()}
-            </div>
+            {/* Desktop Top Bar inside Right Controls: [Select Decoded] [Import Image] */}
+            <div className="hidden lg:block">{renderSourceButtons()}</div>
 
             {/* AVOXA detail controls, or Geometry & Slant Rescue Controls */}
             {isAvoxa ? (

@@ -5,6 +5,7 @@ import { HeaderBar } from './ui/HeaderBar';
 import { SettingsModal } from './ui/SettingsModal';
 import { AdjustWorkspace } from './ui/adjust/AdjustWorkspace';
 import { ComposerWorkspace } from './ui/composer/ComposerWorkspace';
+import { isAvoxaReceiving } from './ui/decoder/AvoxaLiveCanvas';
 import { DecoderWorkspace } from './ui/decoder/DecoderWorkspace';
 
 export function App() {
@@ -14,6 +15,14 @@ export function App() {
   const showEncode = session.workspaceMode === 'encode';
   const showDecode = session.workspaceMode === 'decode';
   const showAdjust = session.workspaceMode === 'adjust';
+  /** The decoder has locked on to a transmission. */
+  const receiving =
+    session.protocol === 'avoxa'
+      ? isAvoxaReceiving(session.avoxaStatus)
+      : session.protocol === 'wefax'
+        ? session.wefaxStatus.state === 'phasing' || session.wefaxStatus.state === 'receiving'
+        : session.rxStatus.state === 'receiving';
+
 
   // Latch mount state so switching Encode <-> Decode <-> Adjust NEVER unmounts
   // ComposerWorkspace (preserving all Konva layers, edits & undo stack) or
@@ -42,6 +51,7 @@ export function App() {
         onChangeMode={session.setWorkspaceMode}
         hasUnreadAdjust={session.hasUnreadAdjust}
         audioState={session.audioState}
+        receiving={receiving}
         onResumeAudio={() => session.engine.resumeFromUserGesture()}
       />
 
@@ -89,6 +99,7 @@ export function App() {
                 onChangeProtocol={session.setProtocol}
                 isMobile={isMobile}
                 audioState={session.audioState}
+                receiving={receiving}
                 rxStatus={session.rxStatus}
                 wefaxStatus={session.wefaxStatus}
                 avoxaStatus={session.avoxaStatus}
@@ -142,7 +153,6 @@ export function App() {
                 item={session.activeAdjustItem}
                 gallery={session.gallery}
                 engine={session.engine}
-                audioState={session.audioState}
                 avoxaRestoreProgress={session.avoxaRestoreProgress}
                 onSelectItem={session.selectAdjustItem}
                 onImportImage={session.importExternalImage}

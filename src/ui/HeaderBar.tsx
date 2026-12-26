@@ -20,6 +20,8 @@ interface HeaderBarProps {
   readonly onChangeMode: (mode: WorkspaceMode) => void;
   readonly hasUnreadAdjust?: boolean;
   readonly audioState: AudioLifecycleState;
+  /** The decoder has locked on to a transmission. */
+  readonly receiving: boolean;
   readonly onResumeAudio: () => void;
 }
 
@@ -28,6 +30,7 @@ export function HeaderBar({
   onChangeMode,
   hasUnreadAdjust = false,
   audioState,
+  receiving,
   onResumeAudio,
 }: HeaderBarProps) {
   const { locale, setLocale, currentLocaleOption, t } = useI18n();
@@ -79,8 +82,35 @@ export function HeaderBar({
     { id: 'dark', label: t.header.themeDark, icon: Moon },
   ];
 
-  const CurrentThemeIcon =
-    preference === 'system' ? Monitor : resolvedTheme === 'dark' ? Moon : Sun;
+  const CurrentThemeIcon = resolvedTheme === 'dark' ? Moon : Sun;
+
+  // The decoder keeps its state when the audio stops in the middle of a picture
+  const receivingNow = receiving && (audioState.micActive || audioState.realtimeFileActive);
+  const status = audioState.txPlaying
+    ? { label: t.header.statusTx, dot: 'bg-[var(--accent-terracotta)]' }
+    : receivingNow
+      ? {
+          label: t.header.statusReceiving,
+          dot: 'bg-[var(--accent-moss)] animate-pulse motion-reduce:animate-none',
+        }
+      : audioState.micActive
+        ? { label: t.header.statusRx, dot: 'bg-[var(--accent-moss)]' }
+        : { label: t.header.statusIdle, dot: 'bg-[var(--border-hairline)]' };
+  const statusLabels = [
+    t.header.statusTx,
+    t.header.statusReceiving,
+    t.header.statusRx,
+    t.header.statusIdle,
+  ];
+
+  const renderStatusDot = (className: string) => (
+    <span
+      role="img"
+      aria-label={status.label}
+      title={status.label}
+      className={`h-2 w-2 shrink-0 rounded-full ${status.dot} ${className}`}
+    />
+  );
 
   const renderModeNav = (className: string) => (
     <nav aria-label={t.header.modeNavAria} className={className}>
@@ -297,22 +327,19 @@ export function HeaderBar({
             )}
           </div>
 
-          <div className="hidden items-center gap-3 text-[11px] tracking-wider text-[var(--ink-secondary)] lg:flex">
-            <span className="flex items-center gap-1.5 whitespace-nowrap">
-              <span
-                className={`inline-block h-1.5 w-1.5 rounded-[1px] ${
-                  audioState.txPlaying
-                    ? 'bg-[var(--accent-terracotta)]'
-                    : audioState.micActive
-                      ? 'bg-[var(--accent-moss)]'
-                      : 'bg-[var(--border-hairline)]'
-                }`}
-              />
-              {audioState.txPlaying
-                ? t.header.statusTx
-                : audioState.micActive
-                  ? t.header.statusRx
-                  : t.header.statusIdle}
+          {renderStatusDot('hidden md:block lg:hidden')}
+          <div className="hidden items-center gap-1.5 whitespace-nowrap text-[11px] tracking-wider text-[var(--ink-secondary)] lg:flex">
+            <span className={`h-1.5 w-1.5 shrink-0 rounded-[1px] ${status.dot}`} />
+            {/* All labels share one cell: as wide as the longest, so a change never moves the header */}
+            <span className="grid">
+              {statusLabels.map((label) => (
+                <span
+                  key={label}
+                  className={`col-start-1 row-start-1 ${label === status.label ? '' : 'invisible'}`}
+                >
+                  {label}
+                </span>
+              ))}
             </span>
           </div>
         </div>
@@ -321,7 +348,7 @@ export function HeaderBar({
       {/* Mobile / Narrow Viewport Mode Switcher Sub-Row (3-col grid keeps tabs strictly centered) */}
       <div className="border-t border-[var(--border-hairline)] md:hidden">
         <div className="safe-x mx-auto grid max-w-[1080px] grid-cols-[1fr_auto_1fr] items-center">
-          <div aria-hidden="true" />
+          <div className="flex">{renderStatusDot('')}</div>
           {renderModeNav('flex items-stretch justify-center gap-1')}
           <div className="flex justify-end">
             <button
