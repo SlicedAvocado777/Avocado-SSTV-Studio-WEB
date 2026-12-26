@@ -9,7 +9,7 @@ import Konva from 'konva';
 import { applyOklabGrayscaleRgba } from '../../dsp';
 import type { ImageBuffer, SstvModeSpec } from '../../dsp';
 import { formatMessage, useI18n } from '../../i18n';
-import { getLogicalArtboardSize } from './types';
+import { getExportPixelRatio, getLogicalArtboardSize } from './types';
 import type { ComposerLayer, TextLayer } from './types';
 
 export interface ComposerStageHandle {
@@ -758,8 +758,7 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
               y: 0,
               width: logical.width,
               height: logical.height,
-              // Modes larger than the logical artboard need more real pixels, not an upscaled picture
-              pixelRatio: Math.max(1, outH / logical.height),
+              pixelRatio: getExportPixelRatio(logical.height, outH),
             });
 
             const ctx = canvas.getContext('2d');
@@ -777,7 +776,8 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
           }
         },
       }),
-      [logical.width, logical.height],
+      // The output can change alone: many modes share one logical artboard
+      [logical.width, logical.height, outH],
     );
 
     const effectiveTxTotal = txTotalLines ?? outH;

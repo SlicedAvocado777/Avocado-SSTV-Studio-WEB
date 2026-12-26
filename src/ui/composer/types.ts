@@ -18,6 +18,14 @@ export function getLogicalArtboardSize(mode: SstvModeSpec): { width: number; hei
   };
 }
 
+/**
+ * Real pixels per logical pixel for the exported artboard: modes larger than it need more real pixels, not an
+ * upscaled picture. Canvas sizes are cut to whole pixels, so the tiny surplus keeps rounding from losing a line.
+ */
+export function getExportPixelRatio(logicalHeight: number, outputHeight: number): number {
+  return outputHeight > logicalHeight ? (outputHeight + 0.01) / logicalHeight : 1;
+}
+
 export interface BaseLayer {
   readonly id: string;
   readonly name: string;
