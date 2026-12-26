@@ -2,16 +2,24 @@ import type { RadioProtocol } from '../audio/protocol';
 import type { ImageBuffer } from '../dsp';
 
 export type WatermarkTimezone = 'utc' | 'local';
-export type WatermarkDateFormat =
-  | 'ymd-hms'
-  | 'ymd-hm'
-  | 'slash-hms'
-  | 'slash-hm'
-  | 'date-only'
-  | 'time-only';
-/** `'pixel'` is Cubic 11; the name is kept for stored settings. */
-export type WatermarkPixelFont = 'pixel' | 'galmuri9' | 'vga';
-export type WatermarkFontStyle = WatermarkPixelFont | 'smooth';
+/** In the order of the menu. `yy` = year with two digits. */
+export const WATERMARK_DATE_FORMATS = [
+  'ymd-hms',
+  'ymd-hm',
+  'slash-hms',
+  'slash-hm',
+  'date-only',
+  'yy-hms',
+  'yy-hm',
+  'yy-slash-hms',
+  'yy-slash-hm',
+  'yy-date-only',
+  'yy-slash-date-only',
+  'time-only',
+] as const;
+export type WatermarkDateFormat = (typeof WATERMARK_DATE_FORMATS)[number];
+export type WatermarkFontStyle = 'pixel' | 'smooth';
+export type WatermarkPixelFont = 'cubic11' | 'vga' | 'galmuri9';
 /** Size of the smooth font. */
 export type WatermarkFontSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 /** Size of the pixel font: output pixels per font pixel. */
@@ -51,12 +59,17 @@ export interface WatermarkSettings {
   readonly customNote: string;
   readonly separator: string;
   readonly fontStyle: WatermarkFontStyle;
+  /** Font of the pixel style, kept while the smooth style is chosen. */
+  readonly pixelFont: WatermarkPixelFont;
   readonly fontSize: WatermarkFontSize;
   readonly pixelScale: WatermarkPixelScale;
   readonly alignment: WatermarkAlignment;
   readonly position: WatermarkPosition;
   readonly theme: WatermarkTheme;
 }
+
+type WatermarkFont = Pick<WatermarkSettings, 'fontStyle' | 'pixelFont'>;
+type WatermarkTextSize = WatermarkFont & Pick<WatermarkSettings, 'fontSize' | 'pixelScale'>;
 
 export interface WatermarkMetadata {
   readonly modeName: string;
@@ -93,7 +106,7 @@ interface PixelFontSpec {
 }
 
 export const PIXEL_FONTS: Readonly<Record<WatermarkPixelFont, PixelFontSpec>> = {
-  pixel: {
+  cubic11: {
     label: 'Cubic 11',
     nativePx: 12,
     family: '"Cubic 11", monospace',
@@ -120,9 +133,8 @@ export const PIXEL_FONTS: Readonly<Record<WatermarkPixelFont, PixelFontSpec>> = 
   },
 };
 
-export function isPixelFont(style: WatermarkFontStyle): style is WatermarkPixelFont {
-  return style !== 'smooth';
-}
+/** In the order of the menu. */
+export const WATERMARK_PIXEL_FONTS: readonly WatermarkPixelFont[] = ['cubic11', 'vga', 'galmuri9'];
 
 export const WATERMARK_PIXEL_SCALES: readonly WatermarkPixelScale[] = [1, 2, 3, 4, 5];
 
@@ -161,6 +173,7 @@ export const DEFAULT_WATERMARK_SETTINGS: WatermarkSettings = {
   customNote: '',
   separator: ' | ',
   fontStyle: 'pixel',
+  pixelFont: 'cubic11',
   fontSize: 'md',
   pixelScale: 1,
   alignment: 'left',
@@ -169,15 +182,9 @@ export const DEFAULT_WATERMARK_SETTINGS: WatermarkSettings = {
 };
 
 const VALID_TIMEZONES = new Set<WatermarkTimezone>(['utc', 'local']);
-const VALID_DATE_FORMATS = new Set<WatermarkDateFormat>([
-  'ymd-hms',
-  'ymd-hm',
-  'slash-hms',
-  'slash-hm',
-  'date-only',
-  'time-only',
-]);
-const VALID_FONT_STYLES = new Set<WatermarkFontStyle>(['pixel', 'galmuri9', 'vga', 'smooth']);
+const VALID_DATE_FORMATS = new Set<WatermarkDateFormat>(WATERMARK_DATE_FORMATS);
+const VALID_FONT_STYLES = new Set<WatermarkFontStyle>(['pixel', 'smooth']);
+const VALID_PIXEL_FONTS = new Set<WatermarkPixelFont>(WATERMARK_PIXEL_FONTS);
 const VALID_FONT_SIZES = new Set<WatermarkFontSize>(['xs', 'sm', 'md', 'lg', 'xl']);
 const VALID_PIXEL_SCALES = new Set<WatermarkPixelScale>(WATERMARK_PIXEL_SCALES);
 const VALID_ALIGNMENTS = new Set<WatermarkAlignment>(['left', 'center', 'right']);
@@ -298,6 +305,9 @@ export function sanitizeWatermarkSettings(raw: unknown): WatermarkSettings {
     fontStyle: VALID_FONT_STYLES.has(obj.fontStyle as WatermarkFontStyle)
       ? (obj.fontStyle as WatermarkFontStyle)
       : DEFAULT_WATERMARK_SETTINGS.fontStyle,
+    pixelFont: VALID_PIXEL_FONTS.has(obj.pixelFont as WatermarkPixelFont)
+      ? (obj.pixelFont as WatermarkPixelFont)
+      : DEFAULT_WATERMARK_SETTINGS.pixelFont,
     fontSize: VALID_FONT_SIZES.has(obj.fontSize as WatermarkFontSize)
       ? (obj.fontSize as WatermarkFontSize)
       : DEFAULT_WATERMARK_SETTINGS.fontSize,
@@ -319,25 +329,25 @@ export function sanitizeWatermarkSettings(raw: unknown): WatermarkSettings {
 const pixelFontLoads = new Map<WatermarkPixelFont, Promise<boolean>>();
 
 /** Loads the bundled files of a pixel font before it is drawn. Nothing to do for the smooth font. */
-export function ensureWatermarkFontLoaded(fontStyle: WatermarkFontStyle): Promise<boolean> {
-  if (!isPixelFont(fontStyle)) return Promise.resolve(true);
+export function ensureWatermarkFontLoaded({ fontStyle, pixelFont }: WatermarkFont): Promise<boolean> {
+  if (fontStyle !== 'pixel') return Promise.resolve(true);
   if (typeof document === 'undefined' || !document.fonts?.load) {
     return Promise.resolve(false);
   }
-  let load = pixelFontLoads.get(fontStyle);
+  let load = pixelFontLoads.get(pixelFont);
   if (!load) {
     load = document.fonts
       .load(
-        buildWatermarkFontCss(PIXEL_FONTS[fontStyle].nativePx, fontStyle),
+        buildWatermarkFontCss(PIXEL_FONTS[pixelFont].nativePx, { fontStyle, pixelFont }),
         'Avocado SSTV 0123456789 繁體簡体日本',
       )
       .then((faces) => faces.length > 0)
       .catch(() => false)
       .then((loaded) => {
-        if (!loaded) pixelFontLoads.delete(fontStyle);
+        if (!loaded) pixelFontLoads.delete(pixelFont);
         return loaded;
       });
-    pixelFontLoads.set(fontStyle, load);
+    pixelFontLoads.set(pixelFont, load);
   }
   return load;
 }
@@ -400,6 +410,7 @@ export function formatWatermarkTimestamp(
   const h = pad2(useUtc ? date.getUTCHours() : date.getHours());
   const mi = pad2(useUtc ? date.getUTCMinutes() : date.getMinutes());
   const s = pad2(useUtc ? date.getUTCSeconds() : date.getSeconds());
+  const yy = pad2(y % 100);
   const suffix = useUtc ? ' UTC' : '';
 
   switch (format) {
@@ -413,6 +424,18 @@ export function formatWatermarkTimestamp(
       return `${y}/${mo}/${d} ${h}:${mi}${suffix}`;
     case 'date-only':
       return `${y}-${mo}-${d}${suffix}`;
+    case 'yy-hms':
+      return `${yy}-${mo}-${d} ${h}:${mi}:${s}${suffix}`;
+    case 'yy-hm':
+      return `${yy}-${mo}-${d} ${h}:${mi}${suffix}`;
+    case 'yy-slash-hms':
+      return `${yy}/${mo}/${d} ${h}:${mi}:${s}${suffix}`;
+    case 'yy-slash-hm':
+      return `${yy}/${mo}/${d} ${h}:${mi}${suffix}`;
+    case 'yy-date-only':
+      return `${yy}-${mo}-${d}${suffix}`;
+    case 'yy-slash-date-only':
+      return `${yy}/${mo}/${d}${suffix}`;
     case 'time-only':
       return `${h}:${mi}:${s}${suffix}`;
   }
@@ -461,35 +484,29 @@ export function buildWatermarkText(
   return segments.join(sep);
 }
 
-const SMOOTH_FONT_SIZE_SPEC: Readonly<
-  Record<WatermarkFontSize, { readonly ratio: number; readonly minPx: number }>
-> = {
-  xs: { ratio: 0.025, minPx: 9 },
-  sm: { ratio: 0.032, minPx: 10 },
-  md: { ratio: 0.039, minPx: 12 },
-  lg: { ratio: 0.048, minPx: 14 },
-  xl: { ratio: 0.058, minPx: 16 },
+const SMOOTH_FONT_PX: Readonly<Record<WatermarkFontSize, number>> = {
+  xs: 10,
+  sm: 12,
+  md: 16,
+  lg: 24,
+  xl: 32,
 };
 
-/**
- * Font size in output pixels. It does not depend on the export upscale: the pixel font has the chosen integer
- * magnification, the smooth font follows the width of the picture before it is enlarged (`sourceWidth`).
- */
-export function computeWatermarkFontPx(
-  { fontStyle, fontSize, pixelScale }: Pick<WatermarkSettings, 'fontStyle' | 'fontSize' | 'pixelScale'>,
-  sourceWidth: number,
-): number {
-  if (isPixelFont(fontStyle)) return pixelScale * PIXEL_FONTS[fontStyle].nativePx;
-  const spec = SMOOTH_FONT_SIZE_SPEC[fontSize];
-  return Math.max(spec.minPx, Math.round(sourceWidth * spec.ratio));
+/** Font size in output pixels, the same for every picture size and export upscale. */
+export function computeWatermarkFontPx({
+  fontStyle,
+  pixelFont,
+  fontSize,
+  pixelScale,
+}: WatermarkTextSize): number {
+  return fontStyle === 'pixel'
+    ? pixelScale * PIXEL_FONTS[pixelFont].nativePx
+    : SMOOTH_FONT_PX[fontSize];
 }
 
-export function buildWatermarkFontCss(
-  fontPx: number,
-  fontStyle: WatermarkFontStyle = 'smooth',
-): string {
-  if (isPixelFont(fontStyle)) {
-    return `400 ${fontPx}px ${PIXEL_FONTS[fontStyle].family}`;
+function buildWatermarkFontCss(fontPx: number, { fontStyle, pixelFont }: WatermarkFont): string {
+  if (fontStyle === 'pixel') {
+    return `400 ${fontPx}px ${PIXEL_FONTS[pixelFont].family}`;
   }
   return `500 ${fontPx}px "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, "Noto Sans TC", "PingFang TC", "Hiragino Sans", "Malgun Gothic", sans-serif`;
 }
@@ -605,15 +622,14 @@ const PIXEL_BASE_BORDER_HEIGHT = 1;
 /** Lays the text out in a bar as wide as the exported picture (`barWidth`). */
 export function computeWatermarkLayout(
   barWidth: number,
-  sourceWidth: number,
   text: string,
-  settings: Pick<WatermarkSettings, 'fontStyle' | 'fontSize' | 'pixelScale'>,
+  settings: WatermarkTextSize,
   measureText: (sample: string) => number,
 ): WatermarkLayoutMetrics {
-  const fontPx = computeWatermarkFontPx(settings, sourceWidth);
-  if (isPixelFont(settings.fontStyle)) {
+  const fontPx = computeWatermarkFontPx(settings);
+  if (settings.fontStyle === 'pixel') {
     const { pixelScale } = settings;
-    const font = PIXEL_FONTS[settings.fontStyle];
+    const font = PIXEL_FONTS[settings.pixelFont];
     const baseWidth = Math.max(font.nativePx, Math.floor(barWidth / pixelScale));
     const maxBaseTextWidth = Math.max(font.nativePx, baseWidth - PIXEL_BASE_PAD_X * 2);
     const lines = wrapWatermarkLines(text, maxBaseTextWidth, measureText);
@@ -706,8 +722,8 @@ function paintFooterBar(
 
   const palette = getFooterPalette(settings.theme);
 
-  if (isPixelFont(settings.fontStyle)) {
-    const font = PIXEL_FONTS[settings.fontStyle];
+  if (settings.fontStyle === 'pixel') {
+    const font = PIXEL_FONTS[settings.pixelFont];
     const scale = layout.pixelScale;
     const baseW = Math.max(font.nativePx, Math.floor(drawW / scale));
     const baseH = Math.max(1, Math.round(layout.barHeight / scale));
@@ -726,7 +742,7 @@ function paintFooterBar(
     // Stepping each character with Math.round(advance) prevents iOS Safari / CoreText subpixel
     // advance accumulation from drifting by 0.5px mid-line and clipping 1px vertical stems.
     offCtx.clearRect(0, 0, baseW, baseH);
-    offCtx.font = buildWatermarkFontCss(font.nativePx, settings.fontStyle);
+    offCtx.font = buildWatermarkFontCss(font.nativePx, settings);
     offCtx.fillStyle = '#ffffff';
     offCtx.textAlign = 'left';
     offCtx.textBaseline = 'alphabetic';
@@ -836,7 +852,7 @@ function paintFooterBar(
   );
 
   ctx.fillStyle = palette.fgCss;
-  ctx.font = buildWatermarkFontCss(layout.fontPx, 'smooth');
+  ctx.font = buildWatermarkFontCss(layout.fontPx, settings);
   ctx.textBaseline = 'middle';
 
   let xPos: number;
@@ -860,22 +876,20 @@ function paintFooterBar(
 function measureLayoutForCanvas(
   ctx: CanvasRenderingContext2D,
   barWidth: number,
-  sourceWidth: number,
   caption: string,
   settings: WatermarkSettings,
 ): WatermarkLayoutMetrics {
   if (caption.length === 0) return EMPTY_LAYOUT;
-  const isPixel = isPixelFont(settings.fontStyle);
-  const measurePx = isPixelFont(settings.fontStyle)
-    ? PIXEL_FONTS[settings.fontStyle].nativePx
-    : computeWatermarkFontPx(settings, sourceWidth);
-  ctx.font = buildWatermarkFontCss(measurePx, settings.fontStyle);
+  const isPixel = settings.fontStyle === 'pixel';
+  const measurePx = isPixel
+    ? PIXEL_FONTS[settings.pixelFont].nativePx
+    : computeWatermarkFontPx(settings);
+  ctx.font = buildWatermarkFontCss(measurePx, settings);
   if (isPixel && 'fontKerning' in ctx) {
     (ctx as CanvasRenderingContext2D & { fontKerning?: string }).fontKerning = 'none';
   }
   return computeWatermarkLayout(
     barWidth,
-    sourceWidth,
     caption,
     settings,
     isPixel
@@ -884,29 +898,23 @@ function measureLayoutForCanvas(
   );
 }
 
-export interface WatermarkPreviewSize {
-  /** Width of the exported picture. */
-  readonly barWidth: number;
-  /** Width of the picture before the export upscale. */
-  readonly sourceWidth: number;
-}
-
 /**
  * Renders ONLY the footer watermark bar onto a preview canvas (used in SettingsModal
  * for 100% WYSIWYG 1-bit pixel & smooth font preview).
  */
 export function renderWatermarkFooterPreviewToCanvas(
   targetCanvas: HTMLCanvasElement,
-  size: WatermarkPreviewSize,
+  /** Width of the exported picture. */
+  barWidth: number,
   settings: WatermarkSettings,
   meta: WatermarkMetadata,
 ): WatermarkLayoutMetrics {
-  const drawW = Math.max(160, Math.round(size.barWidth));
+  const drawW = Math.max(160, Math.round(barWidth));
   const caption = buildWatermarkText({ ...settings, enabled: true }, meta);
   const ctx = targetCanvas.getContext('2d');
   if (!ctx) return EMPTY_LAYOUT;
 
-  const layout = measureLayoutForCanvas(ctx, drawW, size.sourceWidth, caption, settings);
+  const layout = measureLayoutForCanvas(ctx, drawW, caption, settings);
   const canvasH = Math.max(1, layout.barHeight);
   if (targetCanvas.width !== drawW || targetCanvas.height !== canvasH) {
     targetCanvas.width = drawW;
@@ -989,7 +997,7 @@ export function renderImageWithWatermarkToCanvas(
   // Always lay out the watermark at the true export width so Preview line wraps match Export 1:1
   const layoutWidth = exportTargetW;
   const layout = wm
-    ? measureLayoutForCanvas(ctx, layoutWidth, refBaseW, caption, wm.settings)
+    ? measureLayoutForCanvas(ctx, layoutWidth, caption, wm.settings)
     : EMPTY_LAYOUT;
 
   const hasBar = Boolean(wm && layout.barHeight > 0 && layout.lines.length > 0);
@@ -1223,7 +1231,7 @@ export function renderExportDataUrl(
     if (!outCtx) return null;
 
     const layout = wm
-      ? measureLayoutForCanvas(outCtx, upW, baseDrawW, caption, wm.settings)
+      ? measureLayoutForCanvas(outCtx, upW, caption, wm.settings)
       : EMPTY_LAYOUT;
 
     const hasBar = Boolean(wm && layout.barHeight > 0 && layout.lines.length > 0);

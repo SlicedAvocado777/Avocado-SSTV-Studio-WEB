@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlignCenter, AlignLeft, AlignRight } from 'lucide-react';
-import { formatMessage, useI18n } from '../i18n';
+import { useI18n } from '../i18n';
 import {
   PIXEL_FONTS,
+  WATERMARK_DATE_FORMATS,
+  WATERMARK_PIXEL_FONTS,
   WATERMARK_PIXEL_SCALES,
   WATERMARK_SEPARATOR_PRESETS,
   buildWatermarkText,
   formatWatermarkTimestamp,
-  isPixelFont,
   renderWatermarkFooterPreviewToCanvas,
   useWatermarkSettings,
 } from '../settings';
@@ -19,19 +20,9 @@ import type {
   WatermarkLayoutMetrics,
   WatermarkMetadata,
   WatermarkPosition,
-  WatermarkPreviewSize,
   WatermarkTheme,
   WatermarkTimezone,
 } from '../settings';
-
-const DATE_FORMAT_OPTIONS: readonly WatermarkDateFormat[] = [
-  'ymd-hms',
-  'ymd-hm',
-  'slash-hms',
-  'slash-hm',
-  'date-only',
-  'time-only',
-];
 
 const PIXEL_FONT_CREDITS = [
   {
@@ -69,7 +60,7 @@ export function WatermarkFontSizePicker() {
     { id: 'xl', label: t.settings.fontSizeXl },
   ];
   const options =
-    isPixelFont(settings.fontStyle)
+    settings.fontStyle === 'pixel'
       ? WATERMARK_PIXEL_SCALES.map((scale) => ({
           label: `${scale}×`,
           chosen: settings.pixelScale === scale,
@@ -101,9 +92,28 @@ export function WatermarkFontSizePicker() {
   );
 }
 
+/** Device pixels per CSS pixel; changes with the browser zoom and between monitors. */
+function useDevicePixelRatio(): number {
+  const [ratio, setRatio] = useState(window.devicePixelRatio);
+  useEffect(() => {
+    const query = window.matchMedia(`(resolution: ${ratio}dppx)`);
+    const update = () => setRatio(window.devicePixelRatio);
+    query.addEventListener('change', update);
+    window.addEventListener('resize', update);
+    return () => {
+      query.removeEventListener('change', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [ratio]);
+  return ratio;
+}
+
 interface WatermarkOptionsProps {
   /** Picture that the preview strip is made for. */
-  readonly meta: WatermarkMetadata & { readonly previewSize: WatermarkPreviewSize };
+  readonly meta: WatermarkMetadata & {
+    /** Width of the exported picture. */
+    readonly barWidth: number;
+  };
 }
 
 /** All watermark options with a live preview strip. */
@@ -111,6 +121,9 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
   const { t } = useI18n();
   const { settings, watermarkFontReady, updateSettings } = useWatermarkSettings();
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewBoxRef = useRef<HTMLDivElement | null>(null);
+  const [previewBoxWidth, setPreviewBoxWidth] = useState(0);
+  const pixelRatio = useDevicePixelRatio();
   const [previewMetrics, setPreviewMetrics] = useState<WatermarkLayoutMetrics | null>(null);
 
   // Render preview text even when master toggle is currently off so user sees what turning it on produces
@@ -127,22 +140,34 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
     }
     const metrics = renderWatermarkFooterPreviewToCanvas(
       canvas,
-      meta.previewSize,
+      meta.barWidth,
       settings,
       meta,
     );
-    // Wide pictures are shown smaller than they are; dropping whole pixels then would garble the letters
-    const enlarged = canvas.clientWidth * window.devicePixelRatio >= canvas.width;
-    canvas.style.imageRendering = isPixelFont(settings.fontStyle) && enlarged ? 'pixelated' : 'auto';
     setPreviewMetrics(metrics);
   }, [previewCaption, settings, meta, watermarkFontReady]);
 
+  useEffect(() => {
+    const box = previewBoxRef.current;
+    if (!box) return;
+    const measure = () => setPreviewBoxWidth(box.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
+
+  // Every picture pixel covers the same whole number of screen pixels. Only pictures wider than the box are
+  // shown smaller than they are; they are smoothed, as dropping whole pixels would garble the letters.
+  const previewZoom = Math.floor((previewBoxWidth * pixelRatio) / meta.barWidth);
+  const previewStyle =
+    previewZoom >= 1
+      ? { width: `${(previewZoom * meta.barWidth) / pixelRatio}px`, imageRendering: 'pixelated' as const }
+      : { width: '100%' };
+
   const fontStyleOptions: ReadonlyArray<{ readonly id: WatermarkFontStyle; readonly label: string }> =
     [
-      ...(['pixel', 'galmuri9', 'vga'] as const).map((id) => ({
-        id,
-        label: formatMessage(t.settings.fontStylePixel, { font: PIXEL_FONTS[id].label }),
-      })),
+      { id: 'pixel', label: t.settings.fontStylePixel },
       { id: 'smooth', label: t.settings.fontStyleSmooth },
     ];
 
@@ -199,14 +224,17 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
           <span className="uppercase tracking-[0.12em]">{t.settings.previewLabel}</span>
           {previewMetrics && (
             <span className="font-mono tabular-nums">
-              {meta.previewSize.barWidth}px ·{' '}
-              {isPixelFont(settings.fontStyle)
+              {meta.barWidth}px ·{' '}
+              {settings.fontStyle === 'pixel'
                 ? `${previewMetrics.fontPx}px (${previewMetrics.pixelScale}×)`
                 : `${previewMetrics.fontPx}px`}
             </span>
           )}
         </div>
-        <div className="overflow-hidden border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)]">
+        <div
+          ref={previewBoxRef}
+          className="overflow-hidden border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)]"
+        >
           {settings.position === 'bottom' && (
             <div className="h-3 bg-[var(--ink-deep-canvas)]" aria-hidden="true" />
           )}
@@ -214,7 +242,8 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
             <canvas
               ref={previewCanvasRef}
               aria-label={t.settings.previewLabel}
-              className={`block w-full h-auto transition-opacity ${
+              style={previewStyle}
+              className={`mx-auto block h-auto transition-opacity ${
                 settings.enabled ? 'opacity-100' : 'opacity-45'
               }`}
             />
@@ -317,7 +346,7 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
             }
             className="min-h-[38px] w-full rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 font-mono text-xs text-[var(--ink-primary)] disabled:opacity-45"
           >
-            {DATE_FORMAT_OPTIONS.map((fmt) => (
+            {WATERMARK_DATE_FORMATS.map((fmt) => (
               <option key={fmt} value={fmt}>
                 {formatWatermarkTimestamp(meta.timestamp, settings.timezone, fmt)}
               </option>
@@ -419,6 +448,29 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
             ))}
           </div>
         </div>
+
+        {/* Pixel Font */}
+        {settings.fontStyle === 'pixel' && (
+          <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-center">
+            <span className="text-xs text-[var(--ink-primary)]">{t.settings.pixelFontLabel}</span>
+            <div className="grid grid-cols-3 rounded-[2px] border border-[var(--border-hairline)] text-xs">
+              {WATERMARK_PIXEL_FONTS.map((font) => (
+                <button
+                  key={font}
+                  type="button"
+                  onClick={() => updateSettings({ pixelFont: font })}
+                  className={`min-h-[38px] px-2.5 ${
+                    settings.pixelFont === font
+                      ? 'bg-[var(--ink-primary)] text-[var(--bg-paper)]'
+                      : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  {PIXEL_FONTS[font].label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Separator */}
         <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-center">

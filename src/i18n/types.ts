@@ -423,6 +423,7 @@ export interface Messages {
     readonly positionBottom: string;
     readonly fontStyleLabel: string;
     readonly fontStylePixel: string;
+    readonly pixelFontLabel: string;
     readonly fontStyleSmooth: string;
     readonly fontLicenses: string;
     readonly separatorLabel: string;

@@ -552,7 +552,7 @@ export function useSstvSession() {
       }
     };
     if (wm.enabled) {
-      void ensureWatermarkFontLoaded(wm.fontStyle).then(runAutoDownload);
+      void ensureWatermarkFontLoaded(wm).then(runAutoDownload);
     } else {
       runAutoDownload();
     }

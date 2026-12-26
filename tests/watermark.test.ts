@@ -44,6 +44,7 @@ describe('Decoded Image Watermark & Settings', () => {
     expect(sanitized.timezone).toBe(DEFAULT_WATERMARK_SETTINGS.timezone);
     expect(sanitized.dateFormat).toBe(DEFAULT_WATERMARK_SETTINGS.dateFormat);
     expect(sanitized.fontStyle).toBe('pixel');
+    expect(sanitized.pixelFont).toBe('cubic11');
     expect(sanitized.position).toBe('top');
     expect(sanitizeWatermarkSettings({ position: 'bottom' }).position).toBe('bottom');
     expect(sanitized.fontSize).toBe(DEFAULT_WATERMARK_SETTINGS.fontSize);
@@ -60,6 +61,13 @@ describe('Decoded Image Watermark & Settings', () => {
     expect(formatWatermarkTimestamp(fixedTs, 'utc', 'slash-hms')).toBe('2026/12/13 04:05:09 UTC');
     expect(formatWatermarkTimestamp(fixedTs, 'utc', 'slash-hm')).toBe('2026/12/13 04:05 UTC');
     expect(formatWatermarkTimestamp(fixedTs, 'utc', 'date-only')).toBe('2026-12-13 UTC');
+    expect(formatWatermarkTimestamp(fixedTs, 'utc', 'yy-hms')).toBe('26-12-13 04:05:09 UTC');
+    expect(formatWatermarkTimestamp(fixedTs, 'utc', 'yy-hm')).toBe('26-12-13 04:05 UTC');
+    expect(formatWatermarkTimestamp(fixedTs, 'utc', 'yy-slash-hms')).toBe('26/12/13 04:05:09 UTC');
+    expect(formatWatermarkTimestamp(fixedTs, 'utc', 'yy-slash-hm')).toBe('26/12/13 04:05 UTC');
+    expect(formatWatermarkTimestamp(fixedTs, 'utc', 'yy-date-only')).toBe('26-12-13 UTC');
+    expect(formatWatermarkTimestamp(fixedTs, 'utc', 'yy-slash-date-only')).toBe('26/12/13 UTC');
+    expect(formatWatermarkTimestamp(Date.UTC(2005, 0, 2), 'utc', 'yy-date-only')).toBe('05-01-02 UTC');
     expect(formatWatermarkTimestamp(fixedTs, 'utc', 'time-only')).toBe('04:05:09 UTC');
 
     const localStr = formatWatermarkTimestamp(fixedTs, 'local', 'ymd-hms');
@@ -153,13 +161,13 @@ describe('Decoded Image Watermark & Settings', () => {
     }
 
     // Verify larger font size and longer text both expand footer bar height downward without shrinking fontPx
-    const smooth = { fontStyle: 'smooth', fontSize: 'md', pixelScale: 1 } as const;
-    const fontSm = computeWatermarkFontPx({ ...smooth, fontSize: 'sm' }, 320);
-    const fontLg = computeWatermarkFontPx({ ...smooth, fontSize: 'lg' }, 320);
+    const smooth = { fontStyle: 'smooth', pixelFont: 'cubic11', fontSize: 'md', pixelScale: 1 } as const;
+    const fontSm = computeWatermarkFontPx({ ...smooth, fontSize: 'sm' });
+    const fontLg = computeWatermarkFontPx({ ...smooth, fontSize: 'lg' });
     expect(fontLg).toBeGreaterThan(fontSm);
 
     const layoutOf = (text: string) =>
-      computeWatermarkLayout(320, 320, text, smooth, (s) => Array.from(s).length * 7);
+      computeWatermarkLayout(320, text, smooth, (s) => Array.from(s).length * 7);
     const shortLayout = layoutOf('AvoSSTV');
     const longLayout = layoutOf(
       'AvoSSTV | Robot 36 Color | 2026-12-13 04:05:09 UTC | BV2XX | Long receiver station note for wrapping',
@@ -172,16 +180,16 @@ describe('Decoded Image Watermark & Settings', () => {
   it('draws every pixel font at the chosen magnification of its own grid, whatever the picture size', () => {
     const measure = (s: string) => Array.from(s).length * 7;
     const text = 'AvoSSTV | Robot 36 Color | 2026-12-13 04:05:09 UTC | BV2XX | 繁體中文備註測試';
-    for (const [fontStyle, nativePx, padY, lineHeight] of [
-      ['pixel', 12, 3, 15],
+    for (const [pixelFont, nativePx, padY, lineHeight] of [
+      ['cubic11', 12, 3, 15],
       ['galmuri9', 10, 3, 12],
       ['vga', 16, 2, 16],
     ] as const) {
-      expect(sanitizeWatermarkSettings({ fontStyle }).fontStyle).toBe(fontStyle);
+      expect(sanitizeWatermarkSettings({ pixelFont }).pixelFont).toBe(pixelFont);
       for (const pixelScale of WATERMARK_PIXEL_SCALES) {
-        const settings = { fontStyle, fontSize: 'xl', pixelScale } as const;
+        const settings = { fontStyle: 'pixel', pixelFont, fontSize: 'xl', pixelScale } as const;
         for (const width of [160, 320, 640, 1809]) {
-          const layout = computeWatermarkLayout(width, width, text, settings, measure);
+          const layout = computeWatermarkLayout(width, text, settings, measure);
           expect([layout.pixelScale, layout.fontPx]).toEqual([pixelScale, nativePx * pixelScale]);
           expect(layout.barHeight).toBe((1 + 2 * padY + layout.lines.length * lineHeight) * pixelScale);
         }
@@ -194,21 +202,21 @@ describe('Decoded Image Watermark & Settings', () => {
     for (const { nativePx } of [PIXEL_FONTS.galmuri9, PIXEL_FONTS.vga]) {
       const face = css.split('@font-face').find((rule) => rule.includes(`"Cubic 11 at ${nativePx}px"`));
       const percent = Number(face?.match(/size-adjust: (\d+)%/)?.[1]);
-      expect((nativePx * percent) / 100).toBe(PIXEL_FONTS.pixel.nativePx);
+      expect((nativePx * percent) / 100).toBe(PIXEL_FONTS.cubic11.nativePx);
     }
   });
 
-  it('keeps the text size of both fonts when the export is enlarged and only gains line length', () => {
+  it('keeps the text size of both fonts on wider pictures and only gains line length', () => {
     const text = 'AvoSSTV | Robot 36 Color | 2026-12-13 04:05:09 UTC | BV2XX | 14.230 MHz USB';
     for (const settings of [
-      { fontStyle: 'pixel', fontSize: 'md', pixelScale: 1 },
-      { fontStyle: 'pixel', fontSize: 'md', pixelScale: 3 },
-      { fontStyle: 'smooth', fontSize: 'lg', pixelScale: 1 },
+      { fontStyle: 'pixel', pixelFont: 'cubic11', fontSize: 'md', pixelScale: 1 },
+      { fontStyle: 'pixel', pixelFont: 'cubic11', fontSize: 'md', pixelScale: 3 },
+      { fontStyle: 'smooth', pixelFont: 'cubic11', fontSize: 'lg', pixelScale: 1 },
     ] as const) {
-      const [plain, ...enlarged] = [1, 2, 3, 4].map((factor) =>
-        computeWatermarkLayout(320 * factor, 320, text, settings, (s) => Array.from(s).length * 7),
+      const [plain, ...wider] = [1, 2, 3, 4].map((factor) =>
+        computeWatermarkLayout(320 * factor, text, settings, (s) => Array.from(s).length * 7),
       );
-      for (const { fontPx, lineHeight, padX, lines } of enlarged) {
+      for (const { fontPx, lineHeight, padX, lines } of wider) {
         expect([fontPx, lineHeight, padX]).toEqual([plain.fontPx, plain.lineHeight, plain.padX]);
         expect(lines.length).toBeLessThan(plain.lines.length);
       }

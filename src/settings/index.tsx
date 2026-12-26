@@ -7,7 +7,7 @@ import {
   resetWatermarkOptions,
   sanitizeWatermarkSettings,
 } from './watermark';
-import type { WatermarkFontStyle, WatermarkMetadata, WatermarkSettings } from './watermark';
+import type { WatermarkMetadata, WatermarkPixelFont, WatermarkSettings } from './watermark';
 
 export * from './watermark';
 
@@ -36,7 +36,7 @@ export type SettingsView = 'all' | 'watermark';
 
 interface WatermarkSettingsContextValue {
   readonly settings: WatermarkSettings;
-  /** The font files of the chosen style are loaded. */
+  /** The files of the chosen font are loaded. */
   readonly watermarkFontReady: boolean;
   readonly updateSettings: (patch: Partial<WatermarkSettings>) => void;
   /** Restores the defaults of everything that `view` shows. */
@@ -52,27 +52,27 @@ const WatermarkSettingsContext = createContext<WatermarkSettingsContextValue | n
 
 export function WatermarkSettingsProvider({ children }: { readonly children: ReactNode }) {
   const [settings, setSettingsState] = useState<WatermarkSettings>(readStoredWatermarkSettings);
-  const [loadedFontStyle, setLoadedFontStyle] = useState<WatermarkFontStyle | null>(null);
+  const [loadedPixelFont, setLoadedPixelFont] = useState<WatermarkPixelFont | null>(null);
   const [settingsView, setSettingsView] = useState<SettingsView | null>(null);
   const [previewMeta, setPreviewMeta] = useState<WatermarkMetadata | null>(null);
 
-  const { fontStyle } = settings;
-  const watermarkFontReady = loadedFontStyle === fontStyle;
+  const { fontStyle, pixelFont } = settings;
+  const watermarkFontReady = fontStyle === 'smooth' || loadedPixelFont === pixelFont;
 
   // Preload the chosen font whenever the watermark is on or the settings dialog opens
   useEffect(() => {
     if (watermarkFontReady) return;
     if (!settings.enabled && !settingsView) return;
     let cancelled = false;
-    void ensureWatermarkFontLoaded(fontStyle).then((loaded) => {
+    void ensureWatermarkFontLoaded({ fontStyle, pixelFont }).then((loaded) => {
       if (!cancelled && loaded) {
-        setLoadedFontStyle(fontStyle);
+        setLoadedPixelFont(pixelFont);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [watermarkFontReady, settings.enabled, fontStyle, settingsView]);
+  }, [watermarkFontReady, settings.enabled, fontStyle, pixelFont, settingsView]);
 
   const updateSettings = useCallback((patch: Partial<WatermarkSettings>) => {
     setSettingsState((prev) => {

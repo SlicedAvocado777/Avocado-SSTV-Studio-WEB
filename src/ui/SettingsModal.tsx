@@ -51,11 +51,11 @@ export function SettingsModal() {
     const upscaleCfg = settings[PROTOCOL_UPSCALE_KEYS[protocol]];
     const safe = upscaleCfg.enabled
       ? resolveSafeUpscaleFactor(baseW, baseH, upscaleCfg.factor)
-      : { width: baseW, height: baseH, effectiveFactor: 1 };
+      : { width: baseW };
     return {
       modeName: previewMeta?.modeName ?? 'Robot 36 Color',
       timestamp: previewMeta?.timestamp ?? fallbackTimestamp,
-      previewSize: { barWidth: safe.width, sourceWidth: baseW },
+      barWidth: safe.width,
     };
   }, [previewMeta, fallbackTimestamp, settings]);
 

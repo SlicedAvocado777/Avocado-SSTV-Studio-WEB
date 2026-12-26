@@ -1106,7 +1106,7 @@ export function AdjustWorkspace({
   };
 
   const handleDownload = async (format: 'png' | 'jpg') => {
-    if (watermarkSettings.enabled) await ensureWatermarkFontLoaded(watermarkSettings.fontStyle);
+    if (watermarkSettings.enabled) await ensureWatermarkFontLoaded(watermarkSettings);
     const fullImage = await ensureLatestFullImage();
     const res = triggerImageDownload(
       { ...item, image: fullImage },
@@ -1123,7 +1123,7 @@ export function AdjustWorkspace({
 
   const handleWebShare = async () => {
     try {
-      if (watermarkSettings.enabled) await ensureWatermarkFontLoaded(watermarkSettings.fontStyle);
+      if (watermarkSettings.enabled) await ensureWatermarkFontLoaded(watermarkSettings);
       const fullImage = await ensureLatestFullImage();
       const exported = renderExportDataUrl(fullImage, {
         format: 'image/png',
@@ -1164,7 +1164,7 @@ export function AdjustWorkspace({
 
   const handleCopyImage = async () => {
     try {
-      if (watermarkSettings.enabled) await ensureWatermarkFontLoaded(watermarkSettings.fontStyle);
+      if (watermarkSettings.enabled) await ensureWatermarkFontLoaded(watermarkSettings);
       const fullImage = await ensureLatestFullImage();
       const exported = renderExportDataUrl(fullImage, {
         format: 'image/png',

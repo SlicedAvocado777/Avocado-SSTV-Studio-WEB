@@ -1693,7 +1693,7 @@ export function DecoderWorkspace({
                             }
                           };
                           if (watermarkSettings.enabled) {
-                            void ensureWatermarkFontLoaded(watermarkSettings.fontStyle).then(runDownload);
+                            void ensureWatermarkFontLoaded(watermarkSettings).then(runDownload);
                           } else {
                             runDownload();
                           }
