@@ -15,6 +15,8 @@ import { FastDct2D } from './dct';
 
 /** More iterations no longer change the picture visibly. */
 const ITERATIONS = 8;
+/** Time the preparation takes, in iterations; only used to report progress. */
+const PREPARATION = 2;
 /** Extrapolation of every step; anything below 2 converges, this is the usual sweet spot. */
 const RELAXATION = 1.7;
 /** Gradient, in multiples of the Huber smoothing, that a single step can remove at normal strength. */
@@ -140,6 +142,7 @@ function smoothingAmounts(
 /**
  * Restores planes that share their edges (the two colour planes) together. `spectra` holds the received DCT
  * coefficients (raster `fy * width + fx`), `precisions` their inverse noise variances (`0` = not received).
+ * `onProgress` reports the finished share (`0..1`).
  */
 export function restoreBandLimited(
   spectra: readonly Float32Array[],
@@ -147,6 +150,7 @@ export function restoreBandLimited(
   width: number,
   height: number,
   strength: number,
+  onProgress?: (progress: number) => void,
 ): Float32Array[] {
   const n = width * height;
   let noiseEnergy = 0;
@@ -191,6 +195,8 @@ export function restoreBandLimited(
     };
   });
   const factor = new Float32Array(width);
+  const report = (iterations: number): void => onProgress?.((PREPARATION + iterations) / (PREPARATION + ITERATIONS));
+  report(0);
 
   for (let iteration = 0; iteration < ITERATIONS; iteration++) {
     const relax = iteration === 0 ? 1 : RELAXATION;
@@ -237,6 +243,7 @@ export function restoreBandLimited(
       for (let i = 0; i < n; i++) picture[i] = picture[i] * gain[i] + pull[i];
       dct.inverse(picture);
     }
+    report(iteration + 1);
   }
   return planes.map((plane) => plane.picture);
 }

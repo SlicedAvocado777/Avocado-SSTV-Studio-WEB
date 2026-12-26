@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { AvoxaFrameCache } from '../src/audio/avoxaFrameCache';
-import type { AvoxaWaveletRetainedState } from '../src/dsp';
+import type { BaseLayerState } from '../src/dsp';
 
-/** Half of the bytes in the base layer, half next to it. */
-const state = (bytes: number): AvoxaWaveletRetainedState =>
-  ({ l2Residual: new Uint8Array(bytes / 2), base: { observed: new Uint8Array(bytes / 2) } }) as unknown as AvoxaWaveletRetainedState;
+const state = (bytes: number): BaseLayerState =>
+  ({ means: [0], observed: new Uint8Array(bytes / 2), precision: new Uint8Array(bytes / 2) }) as unknown as BaseLayerState;
 const kept = (cache: AvoxaFrameCache): string => ['a', 'b', 'c', 'd'].filter((id) => cache.get(id)).join('');
 
 describe('Avoxa frame cache', () => {

@@ -8,17 +8,14 @@ import {
   decodeAvoxaRecording,
   encodeAvoxa,
   encodeWav,
-  getAvoxaCoverage,
   reconstructAvoxaImage,
 } from '../dsp';
 import type {
   AvoxaAspectCode,
-  AvoxaCoverage,
   AvoxaDecodedFrame,
   AvoxaDecoderStatus,
   AvoxaModeId,
   AvoxaRedrawAdjustments,
-  AvoxaWaveletRetainedState,
   BaseLayerState,
   ImageBuffer,
   ResampleMethod,
@@ -48,7 +45,6 @@ export interface AvoxaLivePicture {
   /** Set on the last picture of a transmission. */
   readonly frameId?: string;
   readonly image: ImageBuffer;
-  readonly coverage: AvoxaCoverage;
 }
 
 export interface SerializedAvoxaFrameSummary {
@@ -57,8 +53,6 @@ export interface SerializedAvoxaFrameSummary {
   readonly image: ImageBuffer;
   readonly receivedFrames: number;
   readonly totalFrames: number;
-  readonly validL1Tiles: number;
-  readonly totalL1Tiles: number;
   readonly estimatedSnrDb: number;
   readonly frequencyOffsetHz: number;
   readonly clockDriftPpm: number;
@@ -109,7 +103,7 @@ export type AvoxaWorkerResponse =
 export interface AvoxaOfflineResult {
   readonly frames: SerializedAvoxaFrameSummary[];
   /** The audio holds a transmission in a format this version does not know. */
-  readonly newerFormat: boolean;
+  readonly unsupported: boolean;
 }
 
 /** Phones have little memory to spare: this holds 3 pictures of the largest mode or 6 up to 640x480. */
@@ -136,7 +130,7 @@ function postStatus(): void {
   post({ type: 'status', status });
 }
 
-function cachedState(frameId: string): AvoxaWaveletRetainedState {
+function cachedState(frameId: string): BaseLayerState {
   const state = frameCache.get(frameId);
   if (!state) throw new Error(`Frame not cached: ${frameId}`);
   return state;
@@ -155,8 +149,6 @@ function summarize(
     image: frame.image,
     receivedFrames: frame.receivedFrames,
     totalFrames: frame.totalFrames,
-    validL1Tiles: frame.validL1Tiles,
-    totalL1Tiles: frame.totalL1Tiles,
     estimatedSnrDb: frame.estimatedSnrDb,
     frequencyOffsetHz: frame.frequencyOffsetHz,
     clockDriftPpm: frame.clockDriftPpm,
@@ -174,14 +166,11 @@ function initReceiver(sampleRate: number): void {
       onLock: (status) => post({ type: 'lock', status }),
       onUnsupported: () => post({ type: 'unsupported' }),
       onUpdate: (frame) =>
-        post(
-          { type: 'picture', picture: { image: frame.image, coverage: getAvoxaCoverage(frame) } },
-          [frame.image.data.buffer],
-        ),
+        post({ type: 'picture', picture: { image: frame.image } }, [frame.image.data.buffer]),
       onFrameComplete: (frame) => {
         const summary = summarize(frame, isLoopback, isManualCapture);
         const { frameId, image } = summary;
-        post({ type: 'picture', picture: { frameId, image, coverage: getAvoxaCoverage(frame) } });
+        post({ type: 'picture', picture: { frameId, image } });
         post({ type: 'frameComplete', frame: summary }, [image.data.buffer]);
       },
     },
@@ -211,28 +200,26 @@ function handle(msg: AvoxaWorkerRequest): void {
       break;
     }
     case 'decodeOffline': {
-      let newerFormat = false;
+      let unsupported = false;
       const decoded = decodeAvoxaRecording(
         msg.samples,
         msg.sampleRate,
         (progress) => post({ type: 'progress', requestId: msg.requestId, progress }),
         () => {
-          newerFormat = true;
+          unsupported = true;
         },
       );
       const frames = decoded.map((frame) => summarize(frame, msg.isSoftwareLoopback));
-      const value: AvoxaOfflineResult = { frames, newerFormat };
+      const value: AvoxaOfflineResult = { frames, unsupported };
       post(
         { type: 'result', requestId: msg.requestId, value },
         frames.map((frame) => frame.image.data.buffer),
       );
       break;
     }
-    case 'getBase': {
-      const value: BaseLayerState = cachedState(msg.frameId).base;
-      post({ type: 'result', requestId: msg.requestId, value });
+    case 'getBase':
+      post({ type: 'result', requestId: msg.requestId, value: cachedState(msg.frameId) });
       break;
-    }
     case 'redraw': {
       const value = reconstructAvoxaImage(cachedState(msg.frameId), msg.adjustments);
       post({ type: 'result', requestId: msg.requestId, value }, [value.data.buffer]);

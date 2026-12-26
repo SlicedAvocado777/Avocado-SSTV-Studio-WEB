@@ -90,8 +90,8 @@ describe('Avoxa live decoder', () => {
     }
   });
 
-  it('sharpens step by step and ends with the offline result', () => {
-    const audio = simulateImpairedChannel(send('avoxa_m24'), 16000, {
+  it('sharpens steadily and ends with the offline result', () => {
+    const audio = simulateImpairedChannel(send('avoxa_uq47s'), 16000, {
       seed: 3,
       snrDb3kHz: 16,
       frequencyOffsetHz: 45,
@@ -100,14 +100,13 @@ describe('Avoxa live decoder', () => {
     });
     const { locks, updates, frames } = listen(join(noise(1.3), audio, noise(1)));
     expect(locks.length).toBe(1);
-    expect(locks[0].mode?.id).toBe('avoxa_m24');
+    expect(locks[0].mode?.id).toBe('avoxa_uq47s');
     expect(locks[0].lateJoin).toBe(false);
     expect(frames.length).toBe(1);
 
-    const stages = updates.map((u) => u.status.stage);
-    expect([...new Set(stages)]).toEqual(['l0-base', 'l1-edges', 'l2-texture']);
+    expect([...new Set(updates.map((u) => u.status.stage))]).toEqual(['receiving']);
     for (let i = 1; i < updates.length; i++) {
-      expect(updates[i].status.validL1Tiles).toBeGreaterThanOrEqual(updates[i - 1].status.validL1Tiles);
+      expect(updates[i].status.pictureProgress).toBeGreaterThan(updates[i - 1].status.pictureProgress);
       expect(updates[i].status.remainingMs).toBeLessThan(updates[i - 1].status.remainingMs);
     }
     const error = (img: ImageBuffer): number => {
@@ -118,37 +117,35 @@ describe('Avoxa live decoder', () => {
     expect(error(updates[Math.floor(updates.length / 2)].image)).toBeLessThan(0.8 * error(updates[0].image));
 
     const offline = decodeAvoxaOffline(audio, 16000)!;
-    expect(frames[0].validL1Tiles).toBe(offline.validL1Tiles);
     expect(frames[0].receivedFrames).toBe(offline.receivedFrames);
     expect(Math.abs(frames[0].estimatedSnrDb - offline.estimatedSnrDb)).toBeLessThan(0.5);
   });
 
   it('works at the native rates of phones and sound cards', () => {
     for (const sampleRate of [44100, 48000]) {
-      const { frames } = listen(join(noise(0.7, sampleRate), send('avoxa_xs6', sampleRate), noise(0.6, sampleRate)), sampleRate);
-      expect(frames.map((f) => f.validL1Tiles)).toEqual([23]);
+      const { frames } = listen(join(noise(0.7, sampleRate), send('avoxa_uq9', sampleRate), noise(0.6, sampleRate)), sampleRate);
+      expect(frames.map((f) => f.receivedFrames)).toEqual([55]);
     }
   });
 
   it('receives transmissions back to back and joins one already on air', () => {
-    const late = send('avoxa_m24').subarray(16000 * 9);
-    const { locks, frames } = listen(join(late, send('avoxa_xs6'), send('avoxa_xs12_dx', 16000, 1), noise(1)));
-    expect(frames.map((f) => f.mode.id)).toEqual(['avoxa_m24', 'avoxa_xs6', 'avoxa_xs12_dx']);
+    const late = send('avoxa_uq47s').subarray(16000 * 30);
+    const { locks, frames } = listen(join(late, send('avoxa_uq9'), send('avoxa_uq13', 16000, 1), noise(1)));
+    expect(frames.map((f) => f.mode.id)).toEqual(['avoxa_uq47s', 'avoxa_uq9', 'avoxa_uq13']);
     expect(locks.map((s) => s.lateJoin)).toEqual([true, false, false]);
-    expect(frames[1].validL1Tiles).toBe(23);
-    expect(frames[2].validL1Tiles).toBe(48);
+    expect(frames.slice(1).map((f) => f.receivedFrames)).toEqual([55, 79]);
   });
 
   it('switches over when the sender aborts and starts again', () => {
-    const aborted = send('avoxa_m24').subarray(0, 16000 * 11);
-    const { frames } = listen(join(noise(1), aborted, noise(0.8), send('avoxa_xs6', 16000, 1), noise(1)));
-    expect(frames.map((f) => f.mode.id)).toEqual(['avoxa_m24', 'avoxa_xs6']);
+    const aborted = send('avoxa_uq47s').subarray(0, 16000 * 11);
+    const { frames } = listen(join(noise(1), aborted, noise(0.8), send('avoxa_uq9', 16000, 1), noise(1)));
+    expect(frames.map((f) => f.mode.id)).toEqual(['avoxa_uq47s', 'avoxa_uq9']);
     expect(frames[0].receivedFrames).toBeLessThan(80);
-    expect(frames[1].validL1Tiles).toBe(23);
+    expect(frames[1].receivedFrames).toBe(55);
   });
 
   it('keeps, drops or finishes a reception on request', () => {
-    const tx = join(noise(0.5), send('avoxa_m24'), noise(1));
+    const tx = join(noise(0.5), send('avoxa_uq47s'), noise(1));
     const half = tx.subarray(0, 16000 * 12);
     const rest = tx.subarray(16000 * 12);
 
@@ -161,13 +158,13 @@ describe('Avoxa live decoder', () => {
     const cancelled = listen(half);
     cancelled.decoder.cancelCurrentFrame();
     expect(cancelled.decoder.getStatus().stage).toBe('idle');
-    cancelled.feed(join(rest, send('avoxa_xs6'), noise(1)));
-    expect(cancelled.frames.map((f) => f.mode.id)).toEqual(['avoxa_xs6']);
+    cancelled.feed(join(rest, send('avoxa_uq9'), noise(1)));
+    expect(cancelled.frames.map((f) => f.mode.id)).toEqual(['avoxa_uq9']);
 
     const flushed = listen(half);
     flushed.decoder.flush();
     expect(flushed.frames.length).toBe(1);
-    expect(flushed.frames[0].validL1Tiles).toBeGreaterThan(10);
+    expect(flushed.frames[0].receivedFrames).toBeGreaterThan(60);
   });
 
   it('stays silent on noise and SSTV signals', () => {
@@ -177,35 +174,37 @@ describe('Avoxa live decoder', () => {
     expect(frames.length).toBe(0);
   });
 
-  it('reports a newer format instead of decoding garbage', () => {
+  it('reports an unknown format instead of decoding garbage', () => {
     const frames = Array.from({ length: 12 }, () => new Float32Array(AVOXA_DATA_SYMBOLS).fill(0.7));
-    const header = { modeWireIndex: 14, aspectCode: 0, beaconSlot: 63, scaleCode: 128 };
-    const bb = transmitAvoxaBaseband(header, frames, frames);
-    let unsupported = 0;
-    let locks = 0;
-    const decoder = new AvoxaLiveDecoder({
-      sampleRate: 16000,
-      callbacks: { onUnsupported: () => unsupported++, onLock: () => locks++ },
-    });
-    decoder.processSamples(join(noise(1), basebandToPassbandAudio(bb.re, bb.im, 16000, 0.8), noise(3)));
-    expect([unsupported, locks]).toEqual([1, 0]);
+    // An unused variant, and the index of a mode that no longer exists
+    for (const [modeWireIndex, scaleCode] of [[14, 128], [3, 90]]) {
+      const bb = transmitAvoxaBaseband({ modeWireIndex, aspectCode: 0, beaconSlot: 63, scaleCode }, frames, frames);
+      let unsupported = 0;
+      let locks = 0;
+      const decoder = new AvoxaLiveDecoder({
+        sampleRate: 16000,
+        callbacks: { onUnsupported: () => unsupported++, onLock: () => locks++ },
+      });
+      decoder.processSamples(join(noise(1), basebandToPassbandAudio(bb.re, bb.im, 16000, 0.8), noise(3)));
+      expect([unsupported, locks]).toEqual([1, 0]);
+    }
   });
 
   it('receives a transmission that opens a VOX with leading tones', () => {
-    const options = { sampleRate: 16000, mode: 'avoxa_xs6', aspectCode: 0 } as const;
+    const options = { sampleRate: 16000, mode: 'avoxa_uq9', aspectCode: 0 } as const;
     const plain = encodeAvoxa(picture(320, 240), options);
     const vox = encodeAvoxa(picture(320, 240), { ...options, includeVox: true });
     expect(vox.durationMs - plain.durationMs).toBeCloseTo(800, 3);
     const { locks, frames } = listen(join(noise(0.5), vox.samples, noise(1)));
     expect(locks[0].lateJoin).toBe(false);
-    expect(frames.map((f) => f.validL1Tiles)).toEqual([23]);
+    expect(frames.map((f) => f.receivedFrames)).toEqual([55]);
   });
 
   it('finds every transmission in a recording', () => {
     const progress: number[] = [];
-    const recording = join(noise(1), send('avoxa_xs6'), noise(4), send('avoxa_xs12_dx'));
+    const recording = join(noise(1), send('avoxa_uq9'), noise(4), send('avoxa_uq13'));
     const frames = decodeAvoxaRecording(recording, 16000, (p) => progress.push(p));
-    expect(frames.map((f) => [f.mode.id, f.validL1Tiles])).toEqual([['avoxa_xs6', 23], ['avoxa_xs12_dx', 48]]);
+    expect(frames.map((f) => [f.mode.id, f.receivedFrames])).toEqual([['avoxa_uq9', 55], ['avoxa_uq13', 79]]);
     expect(progress[progress.length - 1]).toBe(1);
   });
 });

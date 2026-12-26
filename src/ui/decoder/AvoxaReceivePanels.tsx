@@ -17,7 +17,6 @@ export function AvoxaTelemetryStrip({ status }: { readonly status: AvoxaDecoderS
         : status.stage === 'complete'
           ? t.avoxa.stateComplete
           : t.avoxa.stateReceiving;
-  const isAnalog = status.mode?.analogCutoff !== undefined;
   const measured = status.mode !== null && status.stage !== 'preamble';
   const cells = [
     {
@@ -28,12 +27,8 @@ export function AvoxaTelemetryStrip({ status }: { readonly status: AvoxaDecoderS
     },
     { label: t.decoder.telemetryRxState, value: stateText, dot: true },
     {
-      label: isAnalog ? t.avoxa.stepPicture : t.avoxa.telemetryDetail,
-      value: isAnalog
-        ? `${Math.round(status.l0Progress * 100)}%`
-        : status.mode
-          ? `${status.validL1Tiles} / ${status.totalL1Tiles}`
-          : '--',
+      label: t.avoxa.stepPicture,
+      value: status.mode ? `${Math.round(status.pictureProgress * 100)}%` : '--',
     },
     {
       label: t.avoxa.telemetrySnr,
@@ -70,8 +65,6 @@ export function AvoxaTelemetryStrip({ status }: { readonly status: AvoxaDecoderS
 
 interface AvoxaReceiveControlsProps {
   readonly status: AvoxaDecoderStatus;
-  readonly showCoverage: boolean;
-  readonly onChangeShowCoverage: (show: boolean) => void;
   readonly autoSave: boolean;
   readonly onChangeAutoSave: (enabled: boolean) => void;
   readonly autoRestore: boolean;
@@ -83,8 +76,6 @@ interface AvoxaReceiveControlsProps {
 
 export function AvoxaReceiveControls({
   status,
-  showCoverage,
-  onChangeShowCoverage,
   autoSave,
   onChangeAutoSave,
   autoRestore,
@@ -107,15 +98,6 @@ export function AvoxaReceiveControls({
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-1.5 text-[var(--ink-primary)]">
-            <input
-              type="checkbox"
-              checked={showCoverage}
-              onChange={(e) => onChangeShowCoverage(e.target.checked)}
-              className="accent-[var(--accent-moss)]"
-            />
-            {t.avoxa.coverageLabel}
-          </label>
           <label className="flex items-center gap-1.5 text-[var(--ink-primary)]">
             <input
               type="checkbox"

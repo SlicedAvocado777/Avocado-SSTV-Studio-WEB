@@ -5,7 +5,7 @@ import type { AvoxaRestoreRequest, AvoxaRestoreResponse } from '../src/audio/avo
 import type { BaseLayerState, ImageBuffer } from '../src/dsp';
 
 const base = (tag: number): BaseLayerState => ({
-  spec: { planes: [], llGain: 1 },
+  spec: { planes: [], cutoff: [0.5, 0.5], coarsePriority: false },
   means: [tag],
   variance: new Float32Array(1),
   observed: new Float32Array(1),
@@ -31,7 +31,7 @@ function setup() {
     return current;
   });
   const reply = (data: AvoxaRestoreResponse) =>
-    (current!.onmessage as (ev: MessageEvent) => void)({ data } as MessageEvent);
+    (current!.onmessage as ((ev: MessageEvent) => void) | null)?.({ data } as MessageEvent);
   return { queue, started, reply, counts: () => ({ created, terminated }) };
 }
 
@@ -67,6 +67,22 @@ describe('Avoxa restoration queue', () => {
     reply({ image: image(2) });
     expect((await other)?.width).toBe(2);
     expect(counts()).toEqual({ created: 2, terminated: 1 });
+  });
+
+  it('reports the progress of the running job only', async () => {
+    const { queue, reply } = setup();
+    const seen: Array<[string, number]> = [];
+    const watch = (id: string) => ({ onProgress: (progress: number) => seen.push([id, progress]) });
+    void queue.restore('a', async () => base(1), watch('a'));
+    void queue.restore('b', async () => base(2), watch('b'));
+    await settled();
+    reply({ progress: 0.4 });
+    reply({ image: image(1) });
+    await settled();
+    reply({ progress: 0.7 });
+    queue.cancel((job) => job.frameId === 'b');
+    reply({ progress: 0.8 }); // was still on its way when the job was cancelled
+    expect(seen).toEqual([['a', 0], ['a', 0.4], ['b', 0], ['b', 0.7]]);
   });
 
   it('never starts a job that was cancelled while its data was loading', async () => {

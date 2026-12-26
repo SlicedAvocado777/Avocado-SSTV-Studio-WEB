@@ -61,8 +61,14 @@ export type AvoxaCaptureMeta = Omit<
 >;
 
 export interface AvoxaPictureAdjustments extends AvoxaRedrawAdjustments {
-  /** All-analog modes: the picture has been restored (no ripples and grain). */
+  /** The picture has been restored (no ripples and grain). */
   readonly restore?: boolean;
+}
+
+/** Finished share (`0..1`) of the AVOXA restoration that is running or ended last. */
+export interface AvoxaRestoreProgress {
+  readonly frameId: string;
+  readonly progress: number;
 }
 
 export type CapturedSourceKind = 'decoded' | 'imported';
@@ -204,7 +210,7 @@ export function buildAvoxaDisplayMode(
     ...buildImportedDisplayMode(mode.name, width, height),
     id: mode.id,
     shortName: mode.shortName,
-    colorEncoding: mode.color ? 'rgb' : 'bw',
+    colorEncoding: 'rgb',
   };
 }
 
@@ -224,10 +230,7 @@ export function buildAvoxaGalleryItem(
     image,
     previewUrl: imageBufferToThumbnailUrl(image),
     timestamp,
-    syncQuality:
-      frame.totalL1Tiles > 0
-        ? frame.validL1Tiles / frame.totalL1Tiles
-        : frame.receivedFrames / frame.totalFrames,
+    syncQuality: frame.receivedFrames / frame.totalFrames,
     slantPpm: 0,
     phaseMs: 0,
     verticalShiftRows: 0,
@@ -236,6 +239,16 @@ export function buildAvoxaGalleryItem(
     visParityOk: true,
     isTxMonitor,
   };
+}
+
+/** Progress to show for a picture; `null` if it is not being restored. */
+export function getAvoxaRestoreProgress(
+  item: CapturedGalleryItem | null | undefined,
+  running: AvoxaRestoreProgress | null,
+  isRestoring = item?.avoxaRestoring ?? false,
+): number | null {
+  if (!item || !isRestoring) return null;
+  return running?.frameId === item.frameId ? running.progress : 0;
 }
 
 const AVOXA_AUTO_RESTORE_KEY = 'sstv-studio-avoxa-auto-restore';
@@ -441,6 +454,7 @@ export function useSstvSession(isMobile: boolean) {
   const [txMuteRx, setTxMuteRxState] = useState(false);
   const [inputGain, setInputGainState] = useState(1.0);
   const [autoSave, setAutoSave] = useState(false);
+  const [avoxaRestoreProgress, setAvoxaRestoreProgress] = useState<AvoxaRestoreProgress | null>(null);
   const [avoxaAutoRestore, setAvoxaAutoRestoreState] = useState(loadAvoxaAutoRestore);
   const [inputDevices, setInputDevices] = useState<AudioInputDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
@@ -723,6 +737,7 @@ export function useSstvSession(isMobile: boolean) {
       },
       onAvoxaPicture: (picture) => publishAvoxaPicture(picture),
       onAvoxaFrameComplete: (ev) => handleCompletedAvoxaCapture(ev),
+      onAvoxaRestoreProgress: (frameId, progress) => setAvoxaRestoreProgress({ frameId, progress }),
       onAvoxaRestored: (frameId, image) => handleAvoxaRestored(frameId, image),
       onAvoxaUnsupported: () => showToast(t.avoxa.toastUnsupported),
       onAudioDropout: (gapMs) =>
@@ -1121,6 +1136,7 @@ export function useSstvSession(isMobile: boolean) {
     inputGain,
     setInputGain,
     autoSave,
+    avoxaRestoreProgress,
     avoxaAutoRestore,
     setAvoxaAutoRestore,
     setAutoSave,

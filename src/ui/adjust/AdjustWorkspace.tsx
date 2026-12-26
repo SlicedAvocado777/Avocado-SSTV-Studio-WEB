@@ -23,17 +23,17 @@ import {
 } from 'lucide-react';
 import type { AudioLifecycleState, SstvAudioEngine } from '../../audio';
 import {
-  getAvoxaModeById,
   estimatePixelAutoSlant,
   transformImagePixelDomain,
   wefaxPixelXToPhaseMs,
 } from '../../dsp';
 import type { ImageBuffer, WefaxColorLineShift, WefaxSplitPhase } from '../../dsp';
 import {
+  getAvoxaRestoreProgress,
   resolveProtocolUpscaleFactor,
   triggerImageDownload,
 } from '../../hooks/useSstvSession';
-import type { CapturedGalleryItem } from '../../hooks/useSstvSession';
+import type { AvoxaRestoreProgress, CapturedGalleryItem } from '../../hooks/useSstvSession';
 import { formatMessage, useI18n } from '../../i18n';
 import { AvoxaAdjustPanel, DEFAULT_AVOXA_ADJUSTMENTS } from './AvoxaAdjustPanel';
 import type { AvoxaAdjustments } from './AvoxaAdjustPanel';
@@ -65,6 +65,7 @@ interface AdjustWorkspaceProps {
   readonly gallery: readonly CapturedGalleryItem[];
   readonly engine: SstvAudioEngine;
   readonly audioState: AudioLifecycleState;
+  readonly avoxaRestoreProgress: AvoxaRestoreProgress | null;
   readonly onSelectItem: (frameId: string) => void;
   readonly onImportImage: (file: File) => Promise<CapturedGalleryItem | null>;
   readonly onUpdateItem: (
@@ -101,7 +102,6 @@ interface AdjustRedrawParams {
   readonly colorLineShift: WefaxColorLineShift;
   /** Set for AVOXA pictures, which have no geometry to correct. */
   readonly avoxa?: AvoxaAdjustments;
-  readonly avoxaAnalog?: boolean;
 }
 
 /** Settings the current picture was drawn with. */
@@ -185,6 +185,7 @@ export function AdjustWorkspace({
   gallery,
   engine,
   audioState,
+  avoxaRestoreProgress,
   onSelectItem,
   onImportImage,
   onUpdateItem,
@@ -253,9 +254,6 @@ export function AdjustWorkspace({
   const isImported = item?.sourceKind === 'imported';
   const [avoxaAdjustments, setAvoxaAdjustments] = useState<AvoxaAdjustments>(
     DEFAULT_AVOXA_ADJUSTMENTS,
-  );
-  const isAvoxaAnalog = Boolean(
-    item?.avoxaMeta && getAvoxaModeById(item.avoxaMeta.modeId).analogCutoff,
   );
   /** Restorations requested here that are still running. */
   const [pendingRestores, setPendingRestores] = useState(0);
@@ -348,21 +346,15 @@ export function AdjustWorkspace({
         if (params.avoxa) {
           const { engine: activeEngine } = callbacksRef.current;
           const { frameId, avoxa } = params;
-          if (isPreview || !params.avoxaAnalog || !avoxa.restore) {
+          if (!avoxa.restore) {
             return activeEngine.redrawAvoxaFrame(frameId, avoxa);
           }
           const before = latestCommittedImageRef.current;
           setPendingRestores((n) => n + 1);
           return activeEngine
             .restoreAvoxaFrame(frameId, avoxa)
-            .then(async (image) => {
-              if (image) return image;
-              // Cancelled: a newer change replaces this quick version right away, or the picture was discarded
-              return activeEngine.redrawAvoxaFrame(frameId, avoxa).catch((err: unknown) => {
-                if (before) return before;
-                throw err;
-              });
-            })
+            // Cancelled: a newer change follows right away, or the picture was discarded
+            .then((image) => image ?? before ?? activeEngine.redrawAvoxaFrame(frameId, avoxa))
             .finally(() => setPendingRestores((n) => n - 1));
         }
         if (params.isWefax) {
@@ -905,25 +897,21 @@ export function AdjustWorkspace({
     );
   };
 
-  const handleAvoxaAdjust = (next: AvoxaAdjustments, interactive: boolean) => {
+  const handleAvoxaAdjust = (next: AvoxaAdjustments) => {
     setAvoxaAdjustments(next);
-    if (isAvoxaAnalog) engine.cancelAvoxaRestore(item.frameId);
-    schedulerRef.current?.schedule(
-      {
-        frameId: item.frameId,
-        isWefax: false,
-        isPixelDomain: false,
-        slantPpm: 0,
-        phaseMs: 0,
-        horizontalShiftPx: 0,
-        verticalShiftRows: 0,
-        splitPhase: null,
-        colorLineShift: 0,
-        avoxa: next,
-        avoxaAnalog: isAvoxaAnalog,
-      },
-      { interactivePreview: interactive },
-    );
+    engine.cancelAvoxaRestore(item.frameId);
+    schedulerRef.current?.schedule({
+      frameId: item.frameId,
+      isWefax: false,
+      isPixelDomain: false,
+      slantPpm: 0,
+      phaseMs: 0,
+      horizontalShiftPx: 0,
+      verticalShiftRows: 0,
+      splitPhase: null,
+      colorLineShift: 0,
+      avoxa: next,
+    });
   };
 
   const handleSliderRelease = () => {
@@ -1325,7 +1313,7 @@ export function AdjustWorkspace({
                   t.adjust.pixelModeTag
                 ) : isAvoxa && item.avoxaMeta ? (
                   <>
-                    {formatMessage(t.avoxa.detailReceived, {
+                    {formatMessage(t.avoxa.pictureReceived, {
                       pct: Math.round(item.syncQuality * 100),
                     })}
                     {' · '}SNR {item.avoxaMeta.estimatedSnrDb.toFixed(0)} dB
@@ -1476,10 +1464,12 @@ export function AdjustWorkspace({
             {isAvoxa ? (
               <AvoxaAdjustPanel
                 value={avoxaAdjustments}
-                isAnalog={isAvoxaAnalog}
-                isRestoring={pendingRestores > 0 || Boolean(item.avoxaRestoring)}
+                restoreProgress={getAvoxaRestoreProgress(
+                  item,
+                  avoxaRestoreProgress,
+                  pendingRestores > 0 || item.avoxaRestoring,
+                )}
                 onChange={handleAvoxaAdjust}
-                onRelease={handleSliderRelease}
               />
             ) : (
             <div className="space-y-3 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-4">

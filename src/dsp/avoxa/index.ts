@@ -6,7 +6,6 @@ export * from './restore';
 export * from './fec';
 export * from './baseLayer';
 export * from './modem';
-export * from './wavelet';
-export * from './tileCoder';
+export * from './oklab';
 export * from './codec';
 export * from './liveDecoder';

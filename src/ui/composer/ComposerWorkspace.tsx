@@ -37,6 +37,7 @@ import {
   WEFAX_SUPPORTED_LPMS,
   estimateTransmissionMs,
   getAvoxaDimensions,
+  DEFAULT_AVOXA_MODE_ID,
   getAvoxaModeById,
   estimateWefaxDurationMs,
   getModeById,
@@ -135,7 +136,7 @@ export function ComposerWorkspace({
   const [layers, setLayers] = useState<ComposerLayer[]>([]);
 
   // AVOXA: "auto" follows the shape of the first picture on the artboard
-  const [avoxaModeId, setAvoxaModeId] = useState<AvoxaModeId>('avoxa_m24');
+  const [avoxaModeId, setAvoxaModeId] = useState<AvoxaModeId>(DEFAULT_AVOXA_MODE_ID);
   const [avoxaAspectChoice, setAvoxaAspectChoice] = useState<AvoxaAspectChoice>('auto');
   const avoxaMode = getAvoxaModeById(avoxaModeId);
   const avoxaAutoAspect = useMemo<AvoxaAspectCode>(() => {

@@ -6,12 +6,14 @@ import {
 } from '../src/dsp/avoxa/modes';
 import { scrambleFrameHadamard, unscrambleFrameHadamard } from '../src/dsp/avoxa/fft';
 import {
-  decodeL1DigitalFrame,
+  convEncodeRateHalf,
   decodeMicroHeaderSymbols,
   demapSoftAnalogSymbols,
-  encodeL1DigitalFrame,
+  demodulatePi4QpskLlrs,
   encodeMicroHeaderSymbols,
   mapSoftAnalogSymbols,
+  modulatePi4Qpsk,
+  viterbiDecodeRateHalf,
 } from '../src/dsp/avoxa/fec';
 import {
   AVOXA_UW_IM,
@@ -26,6 +28,18 @@ import {
   measurePaprDb,
   simulateImpairedChannel,
 } from '../src/dsp/avoxa/channelSim';
+
+/** Bits of one digital test block: with the 6 tail bits they fill all 220 symbols at Rate 1/2. */
+const PACKET_BITS = AVOXA_DATA_SYMBOLS - 6;
+
+function sendPacket(rng: SeededRng, re: Float32Array, im: Float32Array): string {
+  const bits = Uint8Array.from({ length: PACKET_BITS }, () => (rng.next() < 0.5 ? 0 : 1));
+  modulatePi4Qpsk(convEncodeRateHalf(bits), re, im, 0);
+  return bits.join('');
+}
+
+const receivePacket = (blk: { readonly dataRe: Float32Array; readonly dataIm: Float32Array }): string =>
+  viterbiDecodeRateHalf(demodulatePi4QpskLlrs(blk.dataRe, blk.dataIm, 0, AVOXA_DATA_SYMBOLS), PACKET_BITS).join('');
 
 describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () => {
   it('inverts intra-frame dyadic Walsh-Hadamard scrambling exactly for 440 and 216 dims', () => {
@@ -43,21 +57,21 @@ describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () =>
     }
   });
 
-  it('maintains low PAPR (<= 4.0 dB) and round-trips mixed Std/DX/Soft/Beacon frames at 48kHz and 44.1kHz', () => {
+  it('maintains low PAPR (<= 4.0 dB) and round-trips mixed digital/soft/beacon frames at 48kHz and 44.1kHz', () => {
     const rng = new SeededRng(101);
     const totalFrames = 25;
     const isBeacon = (f: number) => (f + 1) % 10 === 0;
 
     const payloadRe: Float32Array[] = [];
     const payloadIm: Float32Array[] = [];
-    const txBytesMap = new Map<number, Uint8Array>();
+    const txPackets = new Map<number, string>();
     const txSoftMap = new Map<number, Float32Array>();
 
     const superHdr = {
-      modeWireIndex: 3,
+      modeWireIndex: 14,
       aspectCode: 2,
       beaconSlot: 63,
-      scaleCode: 185,
+      scaleCode: 8,
     };
 
     for (let f = 0; f < totalFrames; f++) {
@@ -76,20 +90,14 @@ describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () =>
         mapSoftAnalogSymbols(scram, re, im, AVOXA_UW_SYMBOLS + 68);
         txSoftMap.set(f, soft232);
       } else if (f < 5) {
-        // Soft analog L0 frame (440 real dims)
+        // Soft analog frame (440 real dims)
         const soft440 = new Float32Array(AVOXA_SOFT_DIMS_PER_FRAME);
         for (let i = 0; i < 440; i++) soft440[i] = rng.gaussian();
         const scram = scrambleFrameHadamard(soft440, 2000 + f);
         mapSoftAnalogSymbols(scram, re, im, 0);
         txSoftMap.set(f, soft440);
       } else {
-        // Alternating Std (38B QPSK R3/4) and DX (24B QPSK R1/2) digital frames
-        const isDx = (f & 1) === 1;
-        const len = isDx ? 24 : 38;
-        const bytes = new Uint8Array(len);
-        for (let i = 0; i < len; i++) bytes[i] = Math.floor(rng.next() * 256);
-        encodeL1DigitalFrame(bytes, f & 3, isDx, re, im, 0);
-        txBytesMap.set(f, bytes);
+        txPackets.set(f, sendPacket(rng, re, im));
       }
       payloadRe.push(re);
       payloadIm.push(im);
@@ -112,7 +120,7 @@ describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () =>
       }));
       expect(rx).not.toBeNull();
       expect(rx!.lateJoin).toBe(false);
-      expect(rx!.header.modeWireIndex).toBe(3);
+      expect(rx!.header).toMatchObject({ modeWireIndex: 14, scaleCode: 8 });
       expect(rx!.header.aspectCode).toBe(2);
       expect(rx!.frames.length).toBe(totalFrames);
 
@@ -135,10 +143,7 @@ describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () =>
           for (let i = 0; i < 440; i++) mse += (rec[i] - ref[i]) ** 2;
           expect(mse / 440).toBeLessThan(0.02);
         } else {
-          const isDx = (f & 1) === 1;
-          const dec = decodeL1DigitalFrame(blk.dataRe, blk.dataIm, isDx, 0);
-          expect(dec).not.toBeNull();
-          expect(Array.from(dec!.payload)).toEqual(Array.from(txBytesMap.get(f)!));
+          expect(receivePacket(blk)).toBe(txPackets.get(f));
         }
       }
     }
@@ -150,9 +155,9 @@ describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () =>
     const isBeacon = (f: number) => (f + 1) % 10 === 0;
     const payloadRe: Float32Array[] = [];
     const payloadIm: Float32Array[] = [];
-    const txBytes: Uint8Array[] = [];
+    const txPackets: string[] = [];
 
-    const superHdr = { modeWireIndex: 4, aspectCode: 0, beaconSlot: 63, scaleCode: 200 };
+    const superHdr = { modeWireIndex: 12, aspectCode: 0, beaconSlot: 63, scaleCode: 0 };
 
     for (let f = 0; f < totalFrames; f++) {
       const re = new Float32Array(AVOXA_DATA_SYMBOLS);
@@ -163,13 +168,9 @@ describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () =>
         encodeMicroHeaderSymbols({ ...superHdr, beaconSlot: Math.floor(f / 10) }, re, im, AVOXA_UW_SYMBOLS, 2);
         const soft = new Float32Array(232);
         mapSoftAnalogSymbols(soft, re, im, AVOXA_UW_SYMBOLS + 68);
-        txBytes.push(new Uint8Array(0));
+        txPackets.push('');
       } else {
-        const isDx = f >= 15;
-        const bytes = new Uint8Array(isDx ? 24 : 38);
-        for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(rng.next() * 256);
-        encodeL1DigitalFrame(bytes, 1, isDx, re, im, 0);
-        txBytes.push(bytes);
+        txPackets.push(sendPacket(rng, re, im));
       }
       payloadRe.push(re);
       payloadIm.push(im);
@@ -213,11 +214,7 @@ describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () =>
       const f = blk.frameIndex;
       if (isBeacon(f)) continue;
       digitalTotal++;
-      const isDx = f >= 15;
-      const dec = decodeL1DigitalFrame(blk.dataRe, blk.dataIm, isDx, 0);
-      if (dec && Buffer.compare(Buffer.from(dec.payload), Buffer.from(txBytes[f])) === 0) {
-        digitalOk++;
-      }
+      if (receivePacket(blk) === txPackets[f]) digitalOk++;
     }
     console.log(`[Acoustic+SSB Packet Delivery] ${digitalOk}/${digitalTotal}`);
     expect(digitalOk).toBeGreaterThanOrEqual(Math.floor(digitalTotal * 0.92));
@@ -229,9 +226,9 @@ describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () =>
     const isBeacon = (f: number) => (f + 1) % 10 === 0;
     const payloadRe: Float32Array[] = [];
     const payloadIm: Float32Array[] = [];
-    const txBytes: Uint8Array[] = [];
+    const txPackets: string[] = [];
 
-    const superHdr = { modeWireIndex: 5, aspectCode: 1, beaconSlot: 63, scaleCode: 210 };
+    const superHdr = { modeWireIndex: 13, aspectCode: 1, beaconSlot: 63, scaleCode: 0 };
     for (let f = 0; f < totalFrames; f++) {
       const re = new Float32Array(AVOXA_DATA_SYMBOLS);
       const im = new Float32Array(AVOXA_DATA_SYMBOLS);
@@ -240,12 +237,9 @@ describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () =>
         im.set(AVOXA_UW_IM, 0);
         encodeMicroHeaderSymbols({ ...superHdr, beaconSlot: Math.floor(f / 10) }, re, im, AVOXA_UW_SYMBOLS, 2);
         mapSoftAnalogSymbols(new Float32Array(232), re, im, AVOXA_UW_SYMBOLS + 68);
-        txBytes.push(new Uint8Array(0));
+        txPackets.push('');
       } else {
-        const bytes = new Uint8Array(38);
-        for (let i = 0; i < 38; i++) bytes[i] = Math.floor(rng.next() * 256);
-        encodeL1DigitalFrame(bytes, 0, false, re, im, 0);
-        txBytes.push(bytes);
+        txPackets.push(sendPacket(rng, re, im));
       }
       payloadRe.push(re);
       payloadIm.push(im);
@@ -268,7 +262,7 @@ describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () =>
 
     expect(rx).not.toBeNull();
     expect(rx!.lateJoin).toBe(true);
-    expect(rx!.header.modeWireIndex).toBe(5);
+    expect(rx!.header.modeWireIndex).toBe(13);
     expect(rx!.header.aspectCode).toBe(1);
     console.log(
       `[Late-Join @ 35%] Locked at frame ${rx!.header.beaconSlot * 10 + 9}/${totalFrames}, CFO=${rx!.frequencyOffsetHz.toFixed(2)}Hz, recovered=${rx!.frames.length} frames`,
@@ -280,26 +274,22 @@ describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () =>
     for (const blk of rx!.frames) {
       if (isBeacon(blk.frameIndex)) continue;
       totalData++;
-      const dec = decodeL1DigitalFrame(blk.dataRe, blk.dataIm, false, 0);
-      if (dec && Buffer.compare(Buffer.from(dec.payload), Buffer.from(txBytes[blk.frameIndex])) === 0) {
-        validPackets++;
-      }
+      if (receivePacket(blk) === txPackets[blk.frameIndex]) validPackets++;
     }
     expect(validPackets).toBe(totalData);
   });
 
-  describe('two-pass receiver robustness (Rate-1/2 packets)', () => {
+  describe('two-pass receiver robustness', () => {
     const totalFrames = 60;
     const isBeacon = (f: number) => (f + 1) % 10 === 0;
-    const hdr = { modeWireIndex: 4, aspectCode: 0, beaconSlot: 63, scaleCode: 200 };
+    const hdr = { modeWireIndex: 12, aspectCode: 0, beaconSlot: 63, scaleCode: 0 };
     const rng = new SeededRng(4242);
     const re: Float32Array[] = [];
     const im: Float32Array[] = [];
     for (let f = 0; f < totalFrames; f++) {
       const r = new Float32Array(AVOXA_DATA_SYMBOLS);
       const q = new Float32Array(AVOXA_DATA_SYMBOLS);
-      const bytes = Uint8Array.from({ length: 24 }, () => Math.floor(rng.next() * 256));
-      encodeL1DigitalFrame(bytes, f & 3, true, r, q, 0);
+      sendPacket(rng, r, q);
       if (isBeacon(f)) {
         r.set(AVOXA_UW_RE, 0);
         q.set(AVOXA_UW_IM, 0);
@@ -389,7 +379,7 @@ describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () =>
             }),
           )!;
           expect(rx.frames.length).toBe(totalFrames);
-          // Without drift: ~18 dB. The first frames lose most, but must stay decodable (Rate-3/4 needs ~6 dB)
+          // Without drift: ~18 dB. The first frames lose most, but must stay usable
           expect(mean(frameSnrs(rx))).toBeGreaterThan(13);
           expect(Math.min(...frameSnrs(rx))).toBeGreaterThan(7);
         }

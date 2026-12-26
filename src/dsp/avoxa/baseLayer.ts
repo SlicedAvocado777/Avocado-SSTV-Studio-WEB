@@ -1,6 +1,5 @@
 /**
- * Avoxa L0 Base Layer: power-allocated soft-analog transmission of the wavelet `LL` thumbnails, or in the
- * all-analog modes of the full-size picture up to a cut-off frequency.
+ * Avoxa picture layer: power-allocated soft-analog transmission of the picture up to a cut-off frequency.
  *
  * Every plane is decorrelated with a 2D DCT and split into radial frequency bands. The digital side info
  * (plane means + band levels, repeated in every beacon) lets both ends derive the same transmission plan:
@@ -27,7 +26,6 @@ const CHROMA_WEIGHT = 2.2;
 
 const LUMA_BANDS = 7;
 const CHROMA_BANDS = 5;
-const MONO_BANDS = 12;
 const BAND_CODE_BITS = 4;
 // Band RMS relative to the plane size, log2 domain; code 0 = empty band
 const BAND_LOG2_MIN = -6.6;
@@ -41,38 +39,33 @@ export interface BasePlaneSpec {
 }
 
 export interface BaseLayerSpec {
-  /** `LL` dimensions of luma and, in colour modes, the two chroma planes. */
+  /** Dimensions of lightness and the two colour planes. */
   readonly planes: readonly BasePlaneSpec[];
-  /** Amplitude gain of an `LL` coefficient over the plane value (`2^levels`). */
-  readonly llGain: number;
-  /** Only frequencies inside this ellipse (lightness, colour) are sent; unset = all. */
-  readonly cutoff?: readonly [number, number];
+  /** Only frequencies inside this ellipse (lightness, colour) are sent. */
+  readonly cutoff: readonly [number, number];
   /** Coarse structure gets more airtime than detail. */
-  readonly coarsePriority?: boolean;
+  readonly coarsePriority: boolean;
 }
 
 export function getBaseLayerSpec(
   width: number,
   height: number,
-  mode: Pick<AvoxaModeSpec, 'color' | 'waveletLevels' | 'analogCutoff' | 'coarsePriority'>,
+  { analogCutoff: cutoff, coarsePriority }: Pick<AvoxaModeSpec, 'analogCutoff' | 'coarsePriority'>,
 ): BaseLayerSpec {
-  const { color, analogCutoff: cutoff, coarsePriority } = mode;
-  const levels = cutoff ? 0 : mode.waveletLevels;
-  const luma = { width: width >> levels, height: height >> levels };
-  const chroma = { width: width >> (levels + 1), height: height >> (levels + 1) };
-  return { planes: color ? [luma, chroma, chroma] : [luma], llGain: 1 << levels, cutoff, coarsePriority };
+  const chroma = { width: width >> 1, height: height >> 1 };
+  return { planes: [{ width, height }, chroma, chroma], cutoff, coarsePriority };
 }
 
 /** Quantized statistics shared by both ends. */
 export interface BaseLayerSideInfo {
   readonly meanCodes: readonly number[];
   readonly bandCodes: ReadonlyArray<readonly number[]>;
-  /** All-analog modes only: the picture has long straight edges (see `AXIS_GAIN`). */
+  /** The picture has long straight edges (see `AXIS_GAIN`). */
   readonly strongAxes: boolean;
 }
 
-const bandCount = (spec: BaseLayerSpec, plane: number): number =>
-  spec.planes.length === 1 ? MONO_BANDS : plane === 0 ? LUMA_BANDS : CHROMA_BANDS;
+const bandCount = (plane: number): number => (plane === 0 ? LUMA_BANDS : CHROMA_BANDS);
+const planeCutoff = (spec: BaseLayerSpec, plane: number): number => spec.cutoff[plane === 0 ? 0 : 1];
 const meanFormat = (plane: number): { readonly bits: number; readonly step: number } =>
   plane === 0 ? LUMA_MEAN : CHROMA_MEAN;
 
@@ -82,10 +75,10 @@ const NOT_SENT = 255;
 /** Radial band of every DCT coefficient of plane `p`; DC is sent digitally, so it has none. */
 function buildBandMap(spec: BaseLayerSpec, p: number): Uint8Array {
   const { width, height } = spec.planes[p];
-  const bands = bandCount(spec, p);
+  const bands = bandCount(p);
   const size = Math.max(width, height);
-  const cutoff = spec.cutoff?.[p === 0 ? 0 : 1];
-  const maxRSq = (cutoff ? cutoff * cutoff : 2) * size * size;
+  const cutoff = planeCutoff(spec, p);
+  const maxRSq = cutoff * cutoff * size * size;
   const edges = Array.from({ length: bands }, (_, b) => Math.pow(maxRSq, (b + 1) / bands));
   const map = new Uint8Array(width * height);
   for (let y = 0; y < height; y++) {
@@ -93,7 +86,7 @@ function buildBandMap(spec: BaseLayerSpec, p: number): Uint8Array {
       const rSq = ((x / width) ** 2 + (y / height) ** 2) * size * size;
       let b = 0;
       while (b < bands - 1 && rSq >= edges[b]) b++;
-      map[y * width + x] = cutoff && rSq > maxRSq ? NOT_SENT : b;
+      map[y * width + x] = rSq > maxRSq ? NOT_SENT : b;
     }
   }
   map[0] = NOT_SENT;
@@ -113,7 +106,7 @@ const axisGain = (side: Pick<BaseLayerSideInfo, 'strongAxes'>, plane: BasePlaneS
   side.strongAxes && (i < plane.width || i % plane.width === 0) ? AXIS_GAIN : 1;
 
 const planeScale = (spec: BaseLayerSpec, p: number): number =>
-  spec.llGain * Math.sqrt(spec.planes[p].width * spec.planes[p].height);
+  Math.sqrt(spec.planes[p].width * spec.planes[p].height);
 
 function bandRms(spec: BaseLayerSpec, side: BaseLayerSideInfo, p: number, band: number): number {
   const code = side.bandCodes[p][band];
@@ -139,7 +132,7 @@ export function packBaseSideInfo(spec: BaseLayerSpec, side: BaseLayerSideInfo): 
     put(side.meanCodes[p], meanFormat(p).bits);
     for (const code of side.bandCodes[p]) put(code, BAND_CODE_BITS);
   });
-  if (spec.cutoff) put(side.strongAxes ? 1 : 0, 1);
+  put(side.strongAxes ? 1 : 0, 1);
   return bits;
 }
 
@@ -154,9 +147,9 @@ export function unpackBaseSideInfo(spec: BaseLayerSpec, bits: Uint8Array): BaseL
   const bandCodes: number[][] = [];
   spec.planes.forEach((_, p) => {
     meanCodes.push(get(meanFormat(p).bits));
-    bandCodes.push(Array.from({ length: bandCount(spec, p) }, () => get(BAND_CODE_BITS)));
+    bandCodes.push(Array.from({ length: bandCount(p) }, () => get(BAND_CODE_BITS)));
   });
-  return { meanCodes, bandCodes, strongAxes: spec.cutoff !== undefined && get(1) === 1 };
+  return { meanCodes, bandCodes, strongAxes: get(1) === 1 };
 }
 
 // ---- Transmission Plan ----
@@ -170,7 +163,7 @@ interface BasePlan {
   readonly variance: Float32Array;
 }
 
-/** Steps in which a full-size picture sharpens on air: frequencies up to these fractions of the resolution. */
+/** Steps in which the picture sharpens on air: frequencies up to these fractions of the resolution. */
 const PROGRESSIVE_STEPS = [0.15, 0.3, 0.45];
 /** Repeats are spread over this last part of the transmission: late joiners still get all of them. */
 const REPEAT_SPAN = 0.6;
@@ -239,14 +232,14 @@ function buildBasePlan(spec: BaseLayerSpec, side: BaseLayerSideInfo, frames: num
   const members: number[] = [];
   let base = 0;
   spec.planes.forEach((plane, p) => {
-    const bands = bandCount(spec, p);
+    const bands = bandCount(p);
     const map = buildBandMap(spec, p);
     const first = demand.length;
-    const cutoff = spec.coarsePriority ? spec.cutoff?.[p === 0 ? 0 : 1] : undefined;
-    const rings = cutoff ? COARSE_RINGS : 1;
+    const cutoff = planeCutoff(spec, p);
+    const rings = spec.coarsePriority ? COARSE_RINGS : 1;
     for (let b = 0; b < bands; b++) {
       for (let ring = 0; ring < rings; ring++) {
-        const weight = cutoff ? coarseWeight(ring, p === 0 ? cutoff : cutoff / 2) : 1;
+        const weight = spec.coarsePriority ? coarseWeight(ring, p === 0 ? cutoff : cutoff / 2) : 1;
         demand.push(bandRms(spec, side, p, b) * (p === 0 ? 1 : CHROMA_WEIGHT) * weight);
         members.push(0);
       }
@@ -256,7 +249,7 @@ function buildBasePlan(spec: BaseLayerSpec, side: BaseLayerSideInfo, frames: num
       gain[base + i] = axisGain(side, plane, i);
       variance[base + i] = (gain[base + i] * bandRms(spec, side, p, map[i])) ** 2;
       if (variance[base + i] <= 0) continue;
-      const ring = cutoff ? coarseRing(plane, cutoff, i % plane.width, Math.floor(i / plane.width)) : 0;
+      const ring = spec.coarsePriority ? coarseRing(plane, cutoff, i % plane.width, Math.floor(i / plane.width)) : 0;
       const g = first + map[i] * rings + ring;
       group[base + i] = g;
       members[g]++;
@@ -270,18 +263,15 @@ function buildBasePlan(spec: BaseLayerSpec, side: BaseLayerSideInfo, frames: num
   for (let j = 0, i = 0; j < total; j++, i = (i + step) % total) if (group[i] >= 0) order[group[i]].push(i);
 
   // Every coefficient once (strongest bands first if airtime is short), then extra copies wherever the
-  // power per copy is highest. A progressive picture always repeats its first step, which includes
-  // strong axes because their loss is most visible.
-  const stages = spec.cutoff ? buildStageMap(spec) : null;
+  // power per copy is highest. The first progressive step is always repeated. It includes strong axes
+  // because their loss is most visible.
+  const stages = buildStageMap(spec);
   const copies = new Uint16Array(total);
-  let left = slotCount;
-  if (stages) {
-    for (let i = 0; i < total; i++) {
-      if (gain[i] > 1) stages[i] = 0;
-      if (group[i] >= 0 && stages[i] === 0) copies[i] = 1;
-    }
-    left -= copies.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < total; i++) {
+    if (gain[i] > 1) stages[i] = 0;
+    if (group[i] >= 0 && stages[i] === 0) copies[i] = 1;
   }
+  let left = slotCount - copies.reduce((a, b) => a + b, 0);
   const groupCopies = demand.map(() => 0);
   const active = demand.map((_, g) => g).filter((g) => members[g] > 0);
   while (left > 0 && active.length > 0) {
@@ -308,7 +298,7 @@ function buildBasePlan(spec: BaseLayerSpec, side: BaseLayerSideInfo, frames: num
     found = list.length > 0;
     passes.push(list);
   }
-  const sequence = stages ? orderProgressively(passes, stages) : passes.flat();
+  const sequence = orderProgressively(passes, stages);
 
   const slots = new Int32Array(slotCount).fill(-1);
   const power = new Float32Array(slotCount);
@@ -334,7 +324,7 @@ const frameSeed = (frame: number): number => 0x1000 + frame;
 
 export interface EncodedBaseLayer {
   readonly side: BaseLayerSideInfo;
-  /** Writes the symbols of L0 frame `frame`. */
+  /** Writes the symbols of picture frame `frame`. */
   readonly mapFrame: (frame: number, outRe: Float32Array, outIm: Float32Array) => void;
 }
 
@@ -358,7 +348,7 @@ function hasStrongAxes(dct: Float32Array, map: Uint8Array, bands: number, width:
   return n > 0 && sum / n > STRONG_AXES_POWER;
 }
 
-/** `planes[p]` holds the `LL` coefficients of plane `p` in raster order. */
+/** `planes[p]` holds plane `p` in raster order. */
 export function encodeBaseLayer(
   spec: BaseLayerSpec,
   planes: readonly Float32Array[],
@@ -378,9 +368,9 @@ export function encodeBaseLayer(
     const mean = dct[0] / planeScale(spec, p);
     meanCodes.push(Math.max(0, Math.min((1 << bits) - 1, Math.round(mean / step) + (1 << (bits - 1)))));
 
-    const bands = bandCount(spec, p);
+    const bands = bandCount(p);
     const map = buildBandMap(spec, p);
-    if (p === 0 && spec.cutoff) strongAxes = hasStrongAxes(dct, map, bands, width);
+    if (p === 0) strongAxes = hasStrongAxes(dct, map, bands, width);
     const energy = new Float64Array(bands);
     const count = new Float64Array(bands);
     for (let i = 0; i < dct.length; i++) {
@@ -418,7 +408,7 @@ export function encodeBaseLayer(
 
 // ---- Decoder ----
 
-/** Combined L0 observations: everything needed to (re)estimate the `LL` planes. */
+/** Combined observations: everything needed to (re)estimate the planes. */
 export interface BaseLayerState {
   readonly spec: BaseLayerSpec;
   readonly means: readonly number[];
@@ -436,7 +426,7 @@ export interface SoftFrame {
   readonly symbolSnr: Float32Array;
 }
 
-/** `null` side info (no beacon survived) yields a neutral grey base under whatever L1 detail arrived. */
+/** `null` side info (no beacon survived) yields a neutral grey picture. */
 export function decodeBaseLayer(
   spec: BaseLayerSpec,
   side: BaseLayerSideInfo | null,
@@ -472,7 +462,7 @@ export function decodeBaseLayer(
  * Descrambles one soft-analog frame. Each output is `gain * sent + noise`, with the gain and noise
  * variance (for unit-variance input) of its Hadamard block.
  */
-export function receiveSoftFrame(
+function receiveSoftFrame(
   blk: SoftFrame,
   seed: number,
 ): { readonly values: Float32Array; readonly gain: Float32Array; readonly noiseVar: Float32Array } {
@@ -489,7 +479,7 @@ export function receiveSoftFrame(
 }
 
 /**
- * LLSE estimate of the `LL` coefficients of plane `p`. The band prior is refined by the locally received
+ * LLSE estimate of plane `p`. The band prior is refined by the locally received
  * power, which keeps real structure and suppresses noise in empty parts of the spectrum.
  */
 export function estimateBasePlane(state: BaseLayerState, p: number, denoiseStrength = 0): Float32Array {
@@ -535,10 +525,14 @@ export function estimateBasePlane(state: BaseLayerState, p: number, denoiseStren
 const RESTORE_STRENGTH = 0.4;
 
 /**
- * All planes of a band-limited base (`spec.cutoff`), without the ripples and grain that `estimateBasePlane`
- * leaves. Meant for the finished picture: it takes too long for live updates.
+ * All planes without the ripples and grain that `estimateBasePlane` leaves. Meant for the finished picture:
+ * it takes too long for live updates. `onProgress` reports the finished share (`0..1`).
  */
-export function restoreBasePlanes(state: BaseLayerState, denoiseStrength = 0): Float32Array[] {
+export function restoreBasePlanes(
+  state: BaseLayerState,
+  denoiseStrength = 0,
+  onProgress?: (progress: number) => void,
+): Float32Array[] {
   let base = 0;
   const parts = state.spec.planes.map(({ width, height }, p) => {
     const n = width * height;
@@ -551,16 +545,19 @@ export function restoreBasePlanes(state: BaseLayerState, denoiseStrength = 0): F
     return { width, height, spectrum, precision };
   });
   const planes: Float32Array[] = [];
+  let done = 0;
   // Lightness alone, then both colour planes together so that their edges coincide
   for (const group of [parts.slice(0, 1), parts.slice(1)]) {
-    if (group.length === 0) continue;
+    const share = group.reduce((n, g) => n + g.spectrum.length, 0) / base;
     const restored = restoreBandLimited(
       group.map((g) => g.spectrum),
       group.map((g) => g.precision),
       group[0].width,
       group[0].height,
       RESTORE_STRENGTH + Math.max(0, denoiseStrength),
+      onProgress && ((progress) => onProgress(done + share * progress)),
     );
+    done += share;
     planes.push(...restored);
   }
   return planes;

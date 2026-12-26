@@ -139,9 +139,11 @@ export interface AudioEngineCallbacks {
   onAvoxaLock?: (status: AvoxaDecoderStatus) => void;
   onAvoxaPicture?: (picture: AvoxaLivePicture) => void;
   onAvoxaFrameComplete?: (event: CompletedAvoxaCaptureEvent) => void;
+  /** Finished share (`0..1`) of the restoration that is running. */
+  onAvoxaRestoreProgress?: (frameId: string, progress: number) => void;
   /** Follows every frame with `restoring`; `null` = keep the picture as received. */
   onAvoxaRestored?: (frameId: string, image: ImageBuffer | null) => void;
-  /** Signal of a newer AVOXA format that this version cannot decode. */
+  /** Signal of an AVOXA format that this version cannot decode. */
   onAvoxaUnsupported?: () => void;
   onAudioDropout?: (gapMs: number) => void;
   onError?: (message: string) => void;
@@ -303,6 +305,7 @@ export class SstvAudioEngine {
       },
       onPicture: (picture) => this.callbacks.onAvoxaPicture?.(picture),
       onUnsupported: () => this.callbacks.onAvoxaUnsupported?.(),
+      onRestoreProgress: (frameId, progress) => this.callbacks.onAvoxaRestoreProgress?.(frameId, progress),
       onRestored: (frameId, image) => this.callbacks.onAvoxaRestored?.(frameId, image),
       onFrameComplete: (frame) => {
         const result = this.txMonitor.onRxFrameComplete(performance.now(), {
@@ -1540,7 +1543,7 @@ export class SstvAudioEngine {
     samples: Float32Array,
     sampleRate: number,
     onProgress?: (progress: number) => void,
-  ): Promise<{ readonly frames: AvoxaReceivedFrame[]; readonly newerFormat: boolean }> {
+  ): Promise<{ readonly frames: AvoxaReceivedFrame[]; readonly unsupported: boolean }> {
     return this.avoxa.decodeOffline(samples, sampleRate, { onProgress });
   }
 
@@ -1586,7 +1589,7 @@ export class SstvAudioEngine {
     return this.avoxa.redraw(frameId, adjustments);
   }
 
-  /** Slow final redraw of the all-analog modes; `null` if it was cancelled. */
+  /** Slow final redraw; `null` if it was cancelled. */
   restoreAvoxaFrame(frameId: string, adjustments: AvoxaRedrawAdjustments): Promise<ImageBuffer | null> {
     return this.avoxa.restore(frameId, adjustments);
   }

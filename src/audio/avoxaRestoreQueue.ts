@@ -8,6 +8,8 @@ interface RestoreJob {
   readonly adjustments?: AvoxaRedrawAdjustments;
   /** Fetches the received data when it is this job's turn. */
   readonly load: () => Promise<BaseLayerState>;
+  /** Called with `0` when it is this job's turn, then with the finished share. */
+  readonly onProgress?: (progress: number) => void;
   readonly settle: (image: ImageBuffer | null) => void;
   readonly fail: (err: Error) => void;
 }
@@ -27,11 +29,11 @@ export class AvoxaRestoreQueue {
   restore(
     frameId: string,
     load: () => Promise<BaseLayerState>,
-    options: { readonly adjustments?: AvoxaRedrawAdjustments; readonly interactive?: boolean } = {},
+    options: Partial<Pick<RestoreJob, 'adjustments' | 'interactive' | 'onProgress'>> = {},
   ): Promise<ImageBuffer | null> {
-    const { adjustments, interactive = false } = options;
+    const { adjustments, interactive = false, onProgress } = options;
     return new Promise((settle, fail) => {
-      const job: RestoreJob = { frameId, interactive, adjustments, load, settle, fail };
+      const job: RestoreJob = { frameId, interactive, adjustments, load, onProgress, settle, fail };
       if (interactive) this.waiting.unshift(job);
       else this.waiting.push(job);
       this.next();
@@ -56,7 +58,11 @@ export class AvoxaRestoreQueue {
   }
 
   private stopWorker(): void {
-    this.worker?.terminate();
+    if (!this.worker) return;
+    // Messages sent before the termination must not reach the next job
+    this.worker.onmessage = null;
+    this.worker.onerror = null;
+    this.worker.terminate();
     this.worker = null;
   }
 
@@ -65,6 +71,7 @@ export class AvoxaRestoreQueue {
     const job = this.waiting.shift();
     if (!job) return;
     this.running = job;
+    job.onProgress?.(0);
     job.load().then(
       (base) => {
         if (this.running === job) this.start({ base, adjustments: job.adjustments });
@@ -79,7 +86,8 @@ export class AvoxaRestoreQueue {
     if (!this.worker) {
       this.worker = this.createWorker();
       this.worker.onmessage = ({ data }: MessageEvent<AvoxaRestoreResponse>) => {
-        this.finish((job) => ('image' in data ? job.settle(data.image) : job.fail(new Error(data.error))));
+        if ('progress' in data) this.running?.onProgress?.(data.progress);
+        else this.finish((job) => ('image' in data ? job.settle(data.image) : job.fail(new Error(data.error))));
       };
       this.worker.onerror = (ev: ErrorEvent) => {
         this.stopWorker();

@@ -8,7 +8,7 @@ import {
   decodeWav,
   encodeAvoxa,
   getAvoxaDimensions,
-  getAvoxaFrameSchedule,
+  isAvoxaBeaconFrame,
 } from '../src/dsp';
 import type { AvoxaAspectCode, AvoxaModeSpec, ImageBuffer } from '../src/dsp';
 import { computeImagePsnr } from '../src/dsp/avoxa/channelSim';
@@ -19,7 +19,7 @@ import { computeImagePsnr } from '../src/dsp/avoxa/channelSim';
  * index 15) instead of updating these values.
  */
 
-/** Test picture of `fixtures/avoxa_xs6.wav` (XS6, 4:3, 12 kHz). */
+/** Test picture of `fixtures/avoxa_uq9.wav` (UQ9, 4:3, 12 kHz). */
 function goldenPicture(): ImageBuffer {
   const [width, height] = [320, 240];
   const data = new Uint8ClampedArray(width * height * 4);
@@ -36,18 +36,18 @@ function goldenPicture(): ImageBuffer {
 }
 
 describe('Avoxa frozen on-air format', () => {
-  const golden = decodeWav(readFileSync(resolve('tests/fixtures/avoxa_xs6.wav')));
+  const golden = decodeWav(readFileSync(resolve('tests/fixtures/avoxa_uq9.wav')));
 
   it('still decodes the reference transmission', () => {
     const frame = decodeAvoxaOffline(golden.samples, golden.sampleRate)!;
-    expect(frame.mode.id).toBe('avoxa_xs6');
+    expect(frame.mode.id).toBe('avoxa_uq9');
     expect(frame.aspectCode).toBe(0);
-    expect(frame.validL1Tiles).toBe(23);
+    expect(frame.receivedFrames).toBe(55);
     expect(computeImagePsnr(goldenPicture(), frame.image)).toBeGreaterThan(20.5);
   });
 
   it('still transmits the reference waveform', () => {
-    const { samples } = encodeAvoxa(goldenPicture(), { sampleRate: 12000, mode: 'avoxa_xs6', aspectCode: 0 });
+    const { samples } = encodeAvoxa(goldenPicture(), { sampleRate: 12000, mode: 'avoxa_uq9', aspectCode: 0 });
     expect(samples.length).toBe(golden.samples.length);
     let error = 0;
     let power = 0;
@@ -59,26 +59,26 @@ describe('Avoxa frozen on-air format', () => {
   });
 
   it('keeps the frame layout and picture sizes of all modes', () => {
-    const layoutOf = (modes: readonly AvoxaModeSpec[]) => modes.map((mode) => [
+    const layoutOf = (mode: AvoxaModeSpec) => [
       mode.wireIndex,
-      ...(mode.wireVariant === undefined ? [] : [mode.wireVariant]),
-      mode.id,
-      mode.profile,
-      mode.color,
-      mode.waveletLevels,
+      mode.wireVariant,
       ([0, 1, 2, 3] as AvoxaAspectCode[]).map((a) => Object.values(getAvoxaDimensions(mode.tier, a))),
-      getAvoxaFrameSchedule(mode).map((e) => [e.role, e.targetIndex]),
-      ...(mode.analogCutoff ?? []),
-      ...(mode.coarsePriority ? ['coarse'] : []),
-    ]);
-    const hash = (modes: readonly AvoxaModeSpec[]) =>
-      createHash('sha256').update(JSON.stringify(layoutOf(modes))).digest('hex').slice(0, 16);
-    expect(hash(AVOXA_MODES.slice(0, 12))).toBe('ec8bc15aa2b38cc9');
-    expect(hash(AVOXA_MODES.slice(12, 14))).toBe('3b31c23def94fdaf');
-    expect(hash(AVOXA_MODES.slice(14, 16))).toBe('1adcaa27ee945590');
-    expect(hash(AVOXA_MODES.slice(16, 17))).toBe('d51e886cbebcabe9');
-    expect(hash(AVOXA_MODES.slice(17, 18))).toBe('418e45903c6ecb39');
-    expect(hash(AVOXA_MODES.slice(18, 19))).toBe('b06249f0b1590c74');
-    expect(hash(AVOXA_MODES.slice(19))).toBe('6d69b74e22eb1958');
+      Array.from({ length: mode.totalFrames }, (_, f) => (isAvoxaBeaconFrame(f) ? 'beacon' : 'picture')),
+      mode.analogCutoff,
+      mode.coarsePriority,
+    ];
+    const hash = (mode: AvoxaModeSpec) =>
+      createHash('sha256').update(JSON.stringify(layoutOf(mode))).digest('hex').slice(0, 16);
+    expect(Object.fromEntries(AVOXA_MODES.map((mode) => [mode.id, hash(mode)]))).toEqual({
+      avoxa_uq9: '498f1c0cf65f7a1d',
+      avoxa_uq13: '2f6ce2f82217ab10',
+      avoxa_uq47: '49876a82da9866b4',
+      avoxa_uq64: 'd8939b4d499a20f5',
+      avoxa_uq96: 'c89249beaf070d1c',
+      avoxa_uq144: 'fe355d432110112e',
+      avoxa_uq47s: '7eea7aa14f5d06f4',
+      avoxa_uq96s: '459c9a25011790f3',
+      avoxa_uq144s: '12ae16e3850526b3',
+    });
   });
 });

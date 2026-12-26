@@ -38,7 +38,7 @@ const basebandOf = (audio: Float32Array): [Float32Array, Float32Array] => {
   const { re, im } = passbandAudioToBaseband(audio, RATE);
   return [re, im];
 };
-const restore = (frame: AvoxaDecodedFrame): ImageBuffer => restoreAvoxaImage(frame.retainedState.base);
+const restore = (frame: AvoxaDecodedFrame): ImageBuffer => restoreAvoxaImage(frame.retainedState);
 
 /** Standard deviation of green in the flat area next to the frame, where ripples and grain would show. */
 function flatNoise({ width, height, data }: ImageBuffer): number {
@@ -56,7 +56,7 @@ function flatNoise({ width, height, data }: ImageBuffer): number {
   return Math.sqrt(squares / n - (sum / n) ** 2);
 }
 
-describe('Avoxa all-analog UQ modes', () => {
+describe('Avoxa UQ modes', () => {
   it('uses an exact DCT for every plane size', () => {
     for (const [w, h] of [[80, 60], [17, 8], [46, 26], [1, 3], [90, 69]]) {
       const input = Float32Array.from({ length: w * h }, (_, i) => ((i * 37) % 101) - 50);
@@ -100,7 +100,7 @@ describe('Avoxa all-analog UQ modes', () => {
       callbacks: {
         onUpdate: (frame, status) => {
           psnr.push(computeImagePsnr(picture, frame.image));
-          progress.push(status.l0Progress);
+          progress.push(status.pictureProgress);
         },
         onFrameComplete: (frame) => (final = frame),
       },
@@ -195,7 +195,7 @@ describe('Avoxa all-analog UQ modes', () => {
       }
       return sum / (72 * 252);
     };
-expect(flatNoise(restored)).toBeLessThan(0.85 * flatNoise(frame.image));
+    expect(flatNoise(restored)).toBeLessThan(0.85 * flatNoise(frame.image));
     // Smoothing the whole picture alike leaves 0.41 of it; judging by coarse structure alone 0.24
     expect(contrast(restored)).toBeGreaterThan(0.44 * contrast(picture));
   });
@@ -246,7 +246,7 @@ expect(flatNoise(restored)).toBeLessThan(0.85 * flatNoise(frame.image));
     const picture = testPicture(320, 240);
     const audio = simulateImpairedChannel(send(picture, 'avoxa_uq13'), RATE, { seed: 5, snrDb3kHz: 2 });
     const { retainedState } = decodeAvoxaOffline(audio, RATE)!;
-    const restored = restoreAvoxaImage(retainedState.base, { denoiseStrength: 0.3 });
+    const restored = restoreAvoxaImage(retainedState, { denoiseStrength: 0.3 });
     const meanRed = ({ width, data }: ImageBuffer, x0: number, y0: number): number => {
       let sum = 0;
       for (let y = y0; y < y0 + 30; y++) for (let x = x0; x < x0 + 30; x++) sum += data[(y * width + x) * 4];
@@ -255,6 +255,18 @@ expect(flatNoise(restored)).toBeLessThan(0.85 * flatNoise(frame.image));
     // The disc against the dark caption bar
     const contrast = (image: ImageBuffer): number => meanRed(image, 225, 105) - meanRed(image, 225, 203);
     expect(contrast(restored)).toBeGreaterThan(0.88 * contrast(picture));
+  });
+
+  it('reports the progress of a restoration evenly up to the end', () => {
+    const { retainedState } = decodeAvoxaOffline(send(testPicture(320, 240), 'avoxa_uq9'), RATE)!;
+    const progress: number[] = [];
+    restoreAvoxaImage(retainedState, undefined, (p) => progress.push(p));
+    expect(progress[0]).toBeGreaterThan(0);
+    progress.slice(1).forEach((p, i) => {
+      expect(p).toBeGreaterThan(progress[i]);
+      expect(p - progress[i]).toBeLessThan(0.15);
+    });
+    expect(progress[progress.length - 1]).toBeCloseTo(1, 6);
   });
 
   it('beats Robot 36 in a quarter of its airtime', () => {

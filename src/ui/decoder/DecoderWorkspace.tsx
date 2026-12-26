@@ -52,10 +52,11 @@ import { groupModesByFamily } from '../composer/types';
 import {
   buildAvoxaGalleryItem,
   buildWefaxDisplayMode,
+  getAvoxaRestoreProgress,
   imageBufferToThumbnailUrl,
   triggerImageDownload,
 } from '../../hooks/useSstvSession';
-import type { CapturedGalleryItem } from '../../hooks/useSstvSession';
+import type { AvoxaRestoreProgress, CapturedGalleryItem } from '../../hooks/useSstvSession';
 import { formatMessage, useI18n } from '../../i18n';
 import {
   ensurePixelWatermarkFontLoaded,
@@ -83,6 +84,7 @@ interface DecoderWorkspaceProps {
     listener: (picture: AvoxaLivePicture | null) => void,
   ) => () => void;
   readonly onShowAvoxaPicture: (picture: AvoxaLivePicture | null) => void;
+  readonly avoxaRestoreProgress: AvoxaRestoreProgress | null;
   readonly wefaxIoc: WefaxIoc;
   readonly wefaxColor: boolean;
   readonly onChangeWefaxMode: (ioc: WefaxIoc, color: boolean) => void;
@@ -151,6 +153,7 @@ export function DecoderWorkspace({
   avoxaStatus,
   subscribeAvoxaPicture,
   onShowAvoxaPicture,
+  avoxaRestoreProgress,
   wefaxIoc,
   wefaxColor,
   onChangeWefaxMode,
@@ -200,7 +203,6 @@ export function DecoderWorkspace({
   const [inlineSlant, setInlineSlant] = useState(0);
   const [inlinePhase, setInlinePhase] = useState(0);
   const [inlineVerticalShift, setInlineVerticalShift] = useState(0);
-  const [showAvoxaCoverage, setShowAvoxaCoverage] = useState(false);
   const [wefaxAutoScroll, setWefaxAutoScroll] = useState(true);
   const [wefaxTapAlignActive, setWefaxTapAlignActive] = useState(false);
 
@@ -468,25 +470,21 @@ export function DecoderWorkspace({
           return;
         }
         setOfflineProgress(0.01);
-        const { frames, newerFormat } = await engine.decodeAvoxaFileFast(
+        const { frames, unsupported } = await engine.decodeAvoxaFileFast(
           samples,
           sampleRate,
           setOfflineProgress,
         );
         setOfflineProgress(null);
         if (frames.length === 0) {
-          onToast(newerFormat ? t.avoxa.toastUnsupported : t.avoxa.toastNoSignal);
+          onToast(unsupported ? t.avoxa.toastUnsupported : t.avoxa.toastNoSignal);
           return;
         }
         for (const frame of frames) {
           onOpenGalleryItem(buildAvoxaGalleryItem(frame, Date.now()), { respectAutoSwitch: true });
         }
         const last = frames[frames.length - 1];
-        onShowAvoxaPicture({
-          frameId: last.frameId,
-          image: last.image,
-          coverage: { columns: 1, rows: 1, blocks: new Uint8Array([1]) },
-        });
+        onShowAvoxaPicture({ frameId: last.frameId, image: last.image });
         if (frames.length > 1) {
           onToast(formatMessage(t.avoxa.toastSeveralPictures, { count: frames.length }));
         }
@@ -908,11 +906,10 @@ export function DecoderWorkspace({
     isAvoxa ? (
       <AvoxaLiveCanvas
         status={avoxaStatus}
-        showCoverage={showAvoxaCoverage}
         isTxMonitor={audioState.isTxMonitorActive}
         maxHeightCss={maxCanvasHeight}
         offlineProgress={offlineProgress}
-        isRestoring={gallery[0]?.avoxaRestoring ?? false}
+        restoreProgress={getAvoxaRestoreProgress(gallery[0], avoxaRestoreProgress)}
         subscribePicture={subscribeAvoxaPicture}
       />
     ) : isWefax ? (
@@ -1103,8 +1100,6 @@ export function DecoderWorkspace({
     isAvoxa ? (
       <AvoxaReceiveControls
         status={avoxaStatus}
-        showCoverage={showAvoxaCoverage}
-        onChangeShowCoverage={setShowAvoxaCoverage}
         autoSave={autoSave}
         onChangeAutoSave={onChangeAutoSave}
         autoRestore={avoxaAutoRestore}

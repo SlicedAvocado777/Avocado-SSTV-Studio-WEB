@@ -112,6 +112,7 @@ export function App() {
                 avoxaStatus={session.avoxaStatus}
                 subscribeAvoxaPicture={session.subscribeAvoxaPicture}
                 onShowAvoxaPicture={session.publishAvoxaPicture}
+                avoxaRestoreProgress={session.avoxaRestoreProgress}
                 wefaxIoc={session.wefaxIoc}
                 wefaxColor={session.wefaxColor}
                 onChangeWefaxMode={session.setWefaxMode}
@@ -162,6 +163,7 @@ export function App() {
                 gallery={session.gallery}
                 engine={session.engine}
                 audioState={session.audioState}
+                avoxaRestoreProgress={session.avoxaRestoreProgress}
                 onSelectItem={session.selectAdjustItem}
                 onImportImage={session.importExternalImage}
                 onUpdateItem={session.updateCapturedItemImage}

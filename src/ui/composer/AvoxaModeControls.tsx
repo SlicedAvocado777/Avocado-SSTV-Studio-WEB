@@ -35,15 +35,6 @@ export function AvoxaModeControls({
 }: AvoxaModeControlsProps) {
   const { t } = useI18n();
   const shownAspect = aspect === 'auto' ? autoAspect : aspect;
-  const groups = [
-    { label: t.avoxa.groupAnalog, modes: AVOXA_MODES.filter((m) => m.analogCutoff) },
-    {
-      label: t.avoxa.groupStandard,
-      modes: AVOXA_MODES.filter((m) => m.color && m.profile === 'std' && !m.analogCutoff),
-    },
-    { label: t.avoxa.groupDx, modes: AVOXA_MODES.filter((m) => m.profile === 'dx') },
-    { label: t.avoxa.groupBw, modes: AVOXA_MODES.filter((m) => !m.color) },
-  ];
   return (
     <>
       <select
@@ -52,18 +43,14 @@ export function AvoxaModeControls({
         onChange={(e) => onChangeMode(e.target.value as AvoxaModeId)}
         className={SELECT_CLASS}
       >
-        {groups.map((group) => (
-          <optgroup key={group.label} label={group.label}>
-            {group.modes.map((m) => {
-              const { width, height } = getAvoxaDimensions(m.tier, shownAspect);
-              return (
-                <option key={m.id} value={m.id}>
-                  {m.shortName} · {Math.round(m.durationMs / 1000)} s ({width}×{height})
-                </option>
-              );
-            })}
-          </optgroup>
-        ))}
+        {AVOXA_MODES.map((m) => {
+          const { width, height } = getAvoxaDimensions(m.tier, shownAspect);
+          return (
+            <option key={m.id} value={m.id}>
+              {m.name} ({width}×{height})
+            </option>
+          );
+        })}
       </select>
       <select
         aria-label={t.avoxa.aspectAria}

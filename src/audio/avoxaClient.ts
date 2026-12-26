@@ -1,4 +1,3 @@
-import { getAvoxaModeById } from '../dsp';
 import type { AvoxaDecoderStatus, AvoxaRedrawAdjustments, BaseLayerState, ImageBuffer } from '../dsp';
 import { AvoxaRestoreQueue } from './avoxaRestoreQueue';
 import AvoxaRestoreWorkerCtor from './avoxaRestoreWorker?worker';
@@ -22,6 +21,8 @@ export interface AvoxaWorkerHandlers {
   readonly onPicture: (picture: AvoxaLivePicture) => void;
   readonly onUnsupported: () => void;
   readonly onFrameComplete: (frame: AvoxaReceivedFrame) => void;
+  /** Finished share (`0..1`) of the restoration that is running. */
+  readonly onRestoreProgress: (frameId: string, progress: number) => void;
   /** The restored version of a received picture; `null` if the restoration was cancelled or failed. */
   readonly onRestored: (frameId: string, image: ImageBuffer | null) => void;
   readonly onError: (message: string) => void;
@@ -39,7 +40,7 @@ export class AvoxaWorkerClient {
   private nextRequestId = 1;
   private readonly pending = new Map<number, PendingRequest>();
   private readonly restorations = new AvoxaRestoreQueue(() => new AvoxaRestoreWorkerCtor());
-  /** Restore pictures of the all-analog modes right after their reception. */
+  /** Restore pictures right after their reception. */
   autoRestore = true;
 
   constructor(private readonly handlers: AvoxaWorkerHandlers) {}
@@ -52,14 +53,14 @@ export class AvoxaWorkerClient {
     samples: Float32Array,
     sampleRate: number,
     options?: { isSoftwareLoopback?: boolean; onProgress?: (progress: number) => void },
-  ): Promise<{ readonly frames: AvoxaReceivedFrame[]; readonly newerFormat: boolean }> {
+  ): Promise<{ readonly frames: AvoxaReceivedFrame[]; readonly unsupported: boolean }> {
     const isSoftwareLoopback = options?.isSoftwareLoopback ?? false;
     return this.request<AvoxaOfflineResult>(
       (requestId) => ({ type: 'decodeOffline', requestId, samples, sampleRate, isSoftwareLoopback }),
       options?.onProgress,
-    ).then(({ frames, newerFormat }) => ({
+    ).then(({ frames, unsupported }) => ({
       frames: frames.map((frame) => this.startAutoRestore(frame)),
-      newerFormat,
+      unsupported,
     }));
   }
 
@@ -67,10 +68,10 @@ export class AvoxaWorkerClient {
     return this.request((requestId) => ({ type: 'redraw', requestId, frameId, adjustments }));
   }
 
-  /** Slow redraw without ripples and grain (all-analog modes only); `null` if it was cancelled. */
+  /** Slow redraw without ripples and grain; `null` if it was cancelled. */
   restore(frameId: string, adjustments: AvoxaRedrawAdjustments): Promise<ImageBuffer | null> {
     this.cancelRestore(frameId);
-    return this.restorations.restore(frameId, () => this.getBase(frameId), { adjustments, interactive: true });
+    return this.queueRestore(frameId, { adjustments, interactive: true });
   }
 
   /** Stops the restoration of a frame, and the interactive one of any other frame. */
@@ -114,12 +115,19 @@ export class AvoxaWorkerClient {
     return this.request((requestId) => ({ type: 'getBase', requestId, frameId }));
   }
 
+  private queueRestore(
+    frameId: string,
+    options?: { readonly adjustments: AvoxaRedrawAdjustments; readonly interactive: boolean },
+  ): Promise<ImageBuffer | null> {
+    const onProgress = (progress: number): void => this.handlers.onRestoreProgress(frameId, progress);
+    return this.restorations.restore(frameId, () => this.getBase(frameId), { ...options, onProgress });
+  }
+
   private startAutoRestore(frame: SerializedAvoxaFrameSummary): AvoxaReceivedFrame {
-    const restoring = this.autoRestore && getAvoxaModeById(frame.modeId).analogCutoff !== undefined;
+    const restoring = this.autoRestore;
     if (restoring) {
       const { frameId } = frame;
-      this.restorations
-        .restore(frameId, () => this.getBase(frameId))
+      this.queueRestore(frameId)
         .catch(() => null) // the picture as received stays valid
         .then((image) => this.handlers.onRestored(frameId, image));
     }

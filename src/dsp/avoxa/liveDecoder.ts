@@ -30,7 +30,7 @@ const SEARCH_INTERVAL = Math.round(0.8 * AVOXA_BASEBAND_RATE);
 const MIN_PREAMBLE_METRIC = 5;
 /** Wait after the nominal end: 1500 ppm clock error over 144 s, plus filter tails and echoes. */
 const END_GUARD_SAMPLES = Math.round(0.27 * AVOXA_BASEBAND_RATE);
-/** A Late-Join has this long to deliver a valid base layer before it counts as a false alarm. */
+/** A Late-Join has this long to deliver valid picture statistics before it counts as a false alarm. */
 const CONFIRM_SAMPLES = 5 * AVOXA_BASEBAND_RATE;
 /** Fewest received frames worth keeping when a transmission is cut off. */
 const MIN_KEPT_FRAMES = 10;
@@ -41,7 +41,7 @@ export interface AvoxaLiveDecoderCallbacks {
   /** A sharper version of the current picture. */
   onUpdate?: (frame: AvoxaDecodedFrame, status: AvoxaDecoderStatus) => void;
   onFrameComplete?: (frame: AvoxaDecodedFrame) => void;
-  /** A preamble announced a format this version does not know: the app needs an update. */
+  /** A preamble announced a format this version does not know. */
   onUnsupported?: () => void;
 }
 
@@ -63,7 +63,7 @@ interface Reception {
   readonly lockedAt: number;
   /**
    * A preamble proves itself by its chirps. A Late-Join rests on one 8-bit CRC, so it stays unannounced
-   * until the separately protected base-layer statistics decode as well.
+   * until the separately protected picture statistics decode as well.
    */
   announced: boolean;
   nextUpdate: number;
@@ -78,10 +78,7 @@ export const AVOXA_IDLE_STATUS: AvoxaDecoderStatus = {
   currentFrame: 0,
   totalFrames: 0,
   remainingMs: 0,
-  validL1Tiles: 0,
-  totalL1Tiles: 0,
-  l0Progress: 0,
-  l2Progress: 0,
+  pictureProgress: 0,
   estimatedSnrDb: 0,
   frequencyOffsetHz: 0,
   clockDriftPpm: 0,
@@ -265,7 +262,7 @@ export class AvoxaLiveDecoder {
     const mode = lock && getAvoxaModeByHeader(lock.header);
     if (!lock) return;
     if (!mode) {
-      // A Late-Join header rests on 8 CRC bits, too little to claim a newer format
+      // A Late-Join header rests on 8 CRC bits, too little to claim an unknown format
       if (!lock.lateJoin && from + lock.anchorSample > this.unsupportedUntil) {
         this.unsupportedUntil = this.end;
         this.callbacks.onUnsupported?.();
@@ -303,7 +300,6 @@ export class AvoxaLiveDecoder {
       mode,
       aspectCode,
       totalFrames: mode.totalFrames,
-      totalL1Tiles: mode.l1Frames,
       frequencyOffsetHz: lock.cfoHz,
       lateJoin: lock.lateJoin,
     };
@@ -324,20 +320,11 @@ export class AvoxaLiveDecoder {
       this.announce(rx);
       if (!this.liveUpdates) return;
     }
-    const { mode } = rx;
     this.status = {
       ...this.status,
       ...this.airTime(rx),
-      stage: !frame.baseReady
-        ? 'preamble'
-        : frame.receivedL2Frames > 0
-          ? 'l2-texture'
-          : frame.validL1Tiles > 0
-            ? 'l1-edges'
-            : 'l0-base',
-      validL1Tiles: frame.validL1Tiles,
-      l0Progress: frame.receivedL0Frames / mode.l0Frames,
-      l2Progress: mode.l2Frames > 0 ? frame.receivedL2Frames / mode.l2Frames : 1,
+      stage: frame.baseReady ? 'receiving' : 'preamble',
+      pictureProgress: frame.receivedPictureFrames / rx.mode.pictureFrames,
       estimatedSnrDb: frame.estimatedSnrDb,
       frequencyOffsetHz: frame.frequencyOffsetHz,
       clockDriftPpm: frame.clockDriftPpm,
@@ -357,14 +344,11 @@ export class AvoxaLiveDecoder {
       return;
     }
     if (!rx.announced) this.announce(rx);
-    const { mode } = rx;
     this.status = {
       ...this.status,
       stage: 'complete',
       remainingMs: 0,
-      validL1Tiles: frame.validL1Tiles,
-      l0Progress: frame.receivedL0Frames / mode.l0Frames,
-      l2Progress: mode.l2Frames > 0 ? frame.receivedL2Frames / mode.l2Frames : 1,
+      pictureProgress: frame.receivedPictureFrames / rx.mode.pictureFrames,
       estimatedSnrDb: frame.estimatedSnrDb,
       frequencyOffsetHz: frame.frequencyOffsetHz,
       clockDriftPpm: frame.clockDriftPpm,

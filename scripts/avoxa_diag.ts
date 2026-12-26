@@ -2,46 +2,33 @@
  * Avoxa read-only diagnostic harness (does NOT modify src/dsp/avoxa/*).
  *
  * Produces PNG comparison sheets + console metrics:
- *   fig1_layers.png   — M24 layer anatomy (L0 / L0+L1 / L0+L1+L2 + L1 CRC map) under Scenario A & B
- *   fig2_dx.png       — PD120 vs M24 vs M36 DX, Robot36 vs XS6 vs XS12 DX under Scenario A & B
- *   fig3_photo.png    — real photo fixtures (pd120.rgb / robot_36.rgb) under Clean / A / B
- *   fig4_whatif.png   — retained-state counterfactuals (no core change) to validate candidate fixes
- *   5 (console only)  — multi-seed regression table: a single fading seed is NOT representative, so judge PHY / DX changes here
+ *   fig1_qsl.png    — PD120 vs UQ47 / UQ47S, Robot36 vs UQ9 / UQ13 on a synthetic QSL card
+ *   fig2_photo.png  — the same on real photo fixtures (pd120.rgb / robot_36.rgb)
+ *   3 (console only) — multi-seed regression table: a single fading seed is NOT representative, so judge PHY changes here
+ * Avoxa pictures are the final, restored versions.
  *
  * Run:
  *   npx esbuild scripts/avoxa_diag.ts --bundle --platform=node --format=esm \
  *     --outfile=.diag/avoxa/diag.mjs --log-level=warning && node .diag/avoxa/diag.mjs
- * Options: --out <dir> (default .diag/avoxa)   --only 1,2,3,4,5   --seeds <n> (fig 5, default 6)   --modes <id,id> (fig 5)
+ * Options: --out <dir> (default .diag/avoxa)   --only 1,2,3   --seeds <n> (3, default 6)   --modes <id,id> (3)
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import {
   AVOXA_DATA_SYMBOLS,
-  AVOXA_SOFT_DIMS_PER_FRAME,
   decodeAvoxaOffline,
   decodeSstvOffline,
-  demapSoftAnalogSymbols,
-  estimateBasePlane,
   encodeAvoxa,
   encodeSstv,
-  forwardWavelet2D,
-  getAvoxaFrameSchedule,
   getAvoxaModeById,
-  getAvoxaModeByHeader,
-  getMacroTreeGrid,
+  getAvoxaStreamMeta,
   getModeById,
-  imageToOklabPlanes,
   passbandAudioToBaseband,
   receiveAvoxaBaseband,
-  reconstructAvoxaImage,
+  restoreAvoxaImage,
 } from '../src/dsp';
-import type {
-  AvoxaDecodedFrame,
-  AvoxaModeId,
-  AvoxaWaveletRetainedState,
-  ImageBuffer,
-} from '../src/dsp';
+import type { AvoxaDecodedFrame, AvoxaModeId, ImageBuffer } from '../src/dsp';
 import { computeImagePsnr, computeImageSsim, simulateImpairedChannel } from '../src/dsp/avoxa/channelSim';
 import type { ChannelImpairmentConfig } from '../src/dsp/avoxa/channelSim';
 
@@ -52,7 +39,7 @@ const argVal = (k: string): string | undefined => {
   return i >= 0 ? argv[i + 1] : undefined;
 };
 const OUT_DIR = path.resolve(argVal('--out') ?? '.diag/avoxa');
-const ONLY = new Set((argVal('--only') ?? '1,2,3,4,5').split(',').map((s) => Number(s.trim())));
+const ONLY = new Set((argVal('--only') ?? '1,2,3').split(',').map((s) => Number(s.trim())));
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
 // ============================================================================
@@ -391,390 +378,115 @@ function boxPsnr(ref: ImageBuffer, test: ImageBuffer, box: Box): number {
 }
 const f1 = (v: number) => (Number.isFinite(v) ? v.toFixed(1) : '--');
 
-// ============================================================================
-// Avoxa helpers on retained state (read-only reconstruction variants)
-// ============================================================================
-function variantL0Only(st: AvoxaWaveletRetainedState): AvoxaWaveletRetainedState {
-  return {
-    ...st,
-    l1WaveletL: new Float32Array(st.l1WaveletL.length),
-    l1WaveletA: st.l1WaveletA ? new Float32Array(st.l1WaveletA.length) : null,
-    l1WaveletB: st.l1WaveletB ? new Float32Array(st.l1WaveletB.length) : null,
-    validMacroTrees: new Uint8Array(st.validMacroTrees.length),
-  };
-}
-function variantL0L1(st: AvoxaWaveletRetainedState): AvoxaWaveletRetainedState {
-  return { ...st, l2ReceivedMask: new Uint8Array(st.l2ReceivedMask.length) };
-}
-/** Red-tints macro-trees whose L1 tile failed CRC. */
-function tileMapOverlay(img: ImageBuffer, st: AvoxaWaveletRetainedState, levels: number): ImageBuffer {
-  const mp = 1 << (levels + 1);
-  const gw = img.width / mp;
-  const out = new Uint8ClampedArray(img.data);
-  for (let y = 0; y < img.height; y++)
-    for (let x = 0; x < img.width; x++) {
-      const mt = Math.floor(y / mp) * gw + Math.floor(x / mp);
-      const i = (y * img.width + x) * 4;
-      const g = 0.3 * out[i] + 0.59 * out[i + 1] + 0.11 * out[i + 2];
-      const edge = x % mp === 0 || y % mp === 0;
-      if (st.validMacroTrees[mt]) {
-        out[i] = g * 0.55; out[i + 1] = Math.min(255, g * 0.55 + 70); out[i + 2] = g * 0.55;
-      } else {
-        out[i] = edge ? 255 : Math.min(255, g * 0.4 + 150); out[i + 1] = g * 0.25; out[i + 2] = g * 0.25;
-      }
-    }
-  return { width: img.width, height: img.height, data: out };
-}
-function callsignTileLoss(st: AvoxaWaveletRetainedState, w: number, h: number, levels: number): string {
-  const mp = 1 << (levels + 1);
-  const gw = w / mp;
-  const b = callsignBox(w, h);
-  let tot = 0, lost = 0;
-  for (let gy = Math.floor(b.y0 / mp); gy <= Math.floor((b.y1 - 1) / mp); gy++)
-    for (let gx = Math.floor(b.x0 / mp); gx <= Math.floor((b.x1 - 1) / mp); gx++) {
-      tot++;
-      if (!st.validMacroTrees[gy * gw + gx]) lost++;
-    }
-  return `${lost}/${tot}`;
-}
-
-// ============================================================================
-// Per-frame Post-Eq SNR: estimator vs ground truth (reference = clean loopback demod)
-// ============================================================================
-interface FrameStat { f: number; role: string; est: number; trueSym: number; trueAnalog: number }
-interface RxDiag {
-  frames: FrameStat[];
-  estMeanDb: number; // what decoder reports (arithmetic mean of dB)
-  estEffDb: number; // harmonic (noise-power) mean of estimator values
-  trueEffDb: number; // harmonic mean of true symbol SNR
-  trueAnalogEffDb: { l0: number; l2: number };
-  estByFrame: Map<number, number>;
-}
-function rxRaw(audio: Float32Array) {
-  const bb = passbandAudioToBaseband(audio, SR);
-  return receiveAvoxaBaseband(bb.re, bb.im, (hdr) => {
-    const m = getAvoxaModeByHeader(hdr);
-    if (!m) return null;
-    const s = getAvoxaFrameSchedule(m);
-    return { totalFrames: m.totalFrames, isBeaconFrame: (f: number) => s[f]?.role === 'beacon' };
+/** Mean SNR of the received symbols against the clean transmission. */
+function trueSnrDb(tx: Float32Array, rx: Float32Array): number {
+  const [ref, got] = [tx, rx].map((audio) => {
+    const bb = passbandAudioToBaseband(audio, SR);
+    return receiveAvoxaBaseband(bb.re, bb.im, getAvoxaStreamMeta);
   });
-}
-const effDb = (v: number[]) => (v.length ? -10 * Math.log10(v.reduce((a, d) => a + Math.pow(10, -d / 10), 0) / v.length) : NaN);
-function rxDiagnose(modeId: AvoxaModeId, txAudio: Float32Array, rxAudio: Float32Array): RxDiag | null {
-  const ref = rxRaw(txAudio);
-  const rx = rxRaw(rxAudio);
-  if (!ref || !rx) return null;
-  const sched = getAvoxaFrameSchedule(getAvoxaModeById(modeId));
-  const refMap = new Map(ref.frames.map((b) => [b.frameIndex, b]));
-  const frames: FrameStat[] = [];
-  const estByFrame = new Map<number, number>();
-  for (const b of rx.frames) {
-    estByFrame.set(b.frameIndex, b.frameSnrDb);
-    const r = refMap.get(b.frameIndex);
-    if (!r) continue;
-    let e = 0, p = 0;
-    for (let s = 0; s < AVOXA_DATA_SYMBOLS; s++) {
-      e += (b.dataRe[s] - r.dataRe[s]) ** 2 + (b.dataIm[s] - r.dataIm[s]) ** 2;
-      p += r.dataRe[s] ** 2 + r.dataIm[s] ** 2;
-    }
-    const role = sched[b.frameIndex]?.role ?? '?';
-    let trueAnalog = NaN;
-    if (role === 'l0' || role === 'l2') {
-      const dr = demapSoftAnalogSymbols(b.dataRe, b.dataIm, 0, AVOXA_DATA_SYMBOLS, b.symbolSnr).values;
-      const dref = demapSoftAnalogSymbols(r.dataRe, r.dataIm, 0, AVOXA_DATA_SYMBOLS, r.symbolSnr).values;
-      let ea = 0;
-      for (let i = 0; i < AVOXA_SOFT_DIMS_PER_FRAME; i++) ea += (dr[i] - dref[i]) ** 2;
-      // Hadamard-scrambled chunk has unit variance per real dim -> MMSE output SNR = 1 / errorPerDim
-      trueAnalog = 10 * Math.log10(AVOXA_SOFT_DIMS_PER_FRAME / Math.max(1e-9, ea));
-    }
-    void p;
-    frames.push({ f: b.frameIndex, role, est: b.frameSnrDb, trueSym: 10 * Math.log10(AVOXA_DATA_SYMBOLS / Math.max(1e-9, e)), trueAnalog });
-  }
-  return {
-    frames,
-    estMeanDb: rx.estimatedSnrDb,
-    estEffDb: effDb(frames.map((x) => x.est)),
-    trueEffDb: effDb(frames.map((x) => x.trueSym)),
-    trueAnalogEffDb: {
-      l0: effDb(frames.filter((x) => x.role === 'l0').map((x) => x.trueAnalog)),
-      l2: effDb(frames.filter((x) => x.role === 'l2').map((x) => x.trueAnalog)),
-    },
-    estByFrame,
-  };
-}
-
-/** Measured error of the estimated L0 `LL` thumbnails vs TX truth, in image plane units (0..255 scale). */
-function l0ErrorReport(st: AvoxaWaveletRetainedState, ref: ImageBuffer): string {
-  const { width: w, height: h, levels } = st;
-  const pl = imageToOklabPlanes(ref, st.color);
-  const planes = pl.planeA && pl.planeB ? [pl.planeL, pl.planeA, pl.planeB] : [pl.planeL];
-  const parts = planes.map((plane, p) => {
-    const stride = p === 0 ? w : w >> 1;
-    forwardWavelet2D(plane, stride, p === 0 ? h : h >> 1, levels);
-    const { width: tw, height: th } = st.base.spec.planes[p];
-    const est = estimateBasePlane(st.base, p);
-    const errs: number[] = [];
-    for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) errs.push(Math.abs(est[y * tw + x] - plane[y * stride + x]) / st.base.spec.llGain);
-    errs.sort((a, b) => a - b);
-    const rms = Math.sqrt(errs.reduce((a, e) => a + e * e, 0) / errs.length);
-    return `${'Lab'[p]} rms=${rms.toFixed(2)} p99=${errs[Math.floor(errs.length * 0.99)].toFixed(1)}`;
+  const sent = new Map(ref?.frames.map((b) => [b.frameIndex, b]));
+  const snrs = (got?.frames ?? []).flatMap((b) => {
+    const r = sent.get(b.frameIndex);
+    if (!r) return [];
+    let e = 0;
+    for (let s = 0; s < AVOXA_DATA_SYMBOLS; s++) e += (b.dataRe[s] - r.dataRe[s]) ** 2 + (b.dataIm[s] - r.dataIm[s]) ** 2;
+    return [10 * Math.log10(AVOXA_DATA_SYMBOLS / Math.max(1e-9, e))];
   });
-  const missing = st.base.precision.reduce((n, v, i) => n + (v === 0 && st.base.variance[i] > 0 ? 1 : 0), 0);
-  return `L0 error: ${parts.join(' | ')} | coefficients never received: ${missing}/${st.base.precision.length}`;
+  return avg(snrs);
 }
+const avg = (v: number[]) => v.reduce((a, b) => a + b, 0) / Math.max(1, v.length);
 
 // ============================================================================
-// Run cache
+// Runs
 // ============================================================================
 type Sys = 'pd120' | 'robot36' | AvoxaModeId;
-interface RunResult {
-  sys: Sys;
-  scen: ScenKey;
-  img: ImageBuffer | null;
-  ref: ImageBuffer;
-  airS: number;
-  avoxa: AvoxaDecodedFrame | null;
-  diag: RxDiag | null;
-  ms: number;
-}
-const txCache = new Map<string, { samples: Float32Array; durationMs: number }>();
-const runCache = new Map<string, RunResult>();
-function run(sys: Sys, scen: ScenKey, ref: ImageBuffer, refTag: string, wantDiag = false): RunResult {
-  const key = `${sys}|${scen}|${refTag}`;
-  const hit = runCache.get(key);
-  if (hit && (!wantDiag || hit.diag)) return hit;
-  const t0 = performance.now();
-  const txKey = `${sys}|${refTag}`;
-  let tx = txCache.get(txKey);
-  if (!tx) {
-    tx = sys === 'pd120' || sys === 'robot36'
-      ? encodeSstv(ref, getModeById(sys)!, { sampleRate: SR })
-      : encodeAvoxa(ref, { sampleRate: SR, mode: sys, aspectCode: 0 });
-    txCache.set(txKey, tx);
-  }
+const isSstv = (sys: Sys): sys is 'pd120' | 'robot36' => sys === 'pd120' || sys === 'robot36';
+const nameOf = (sys: Sys): string => (isSstv(sys) ? sys : getAvoxaModeById(sys).name).toUpperCase();
+
+function run(sys: Sys, scen: ScenKey, ref: ImageBuffer): Cell {
+  const tx = isSstv(sys)
+    ? encodeSstv(ref, getModeById(sys)!, { sampleRate: SR })
+    : encodeAvoxa(ref, { sampleRate: SR, mode: sys, aspectCode: 0 });
   const audio = simulateImpairedChannel(tx.samples, SR, SCEN[scen].cfg);
-  let img: ImageBuffer | null = null;
+  let img: ImageBuffer | null;
   let avoxa: AvoxaDecodedFrame | null = null;
-  let diag: RxDiag | null = null;
-  if (sys === 'pd120' || sys === 'robot36') {
+  if (isSstv(sys)) {
     img = decodeSstvOffline(audio, SR)?.image ?? null;
   } else {
     avoxa = decodeAvoxaOffline(audio, SR);
-    img = avoxa?.image ?? null;
-    if (wantDiag) diag = rxDiagnose(sys, tx.samples, audio);
+    img = avoxa && restoreAvoxaImage(avoxa.retainedState);
   }
-  const r: RunResult = { sys, scen, img, ref, airS: tx.durationMs / 1000, avoxa, diag, ms: performance.now() - t0 };
-  runCache.set(key, r);
-  return r;
-}
-const NAMES: Record<string, string> = {
-  pd120: 'PD120', robot36: 'ROBOT 36', avoxa_m24: 'AVOXA M24', avoxa_m36_dx: 'AVOXA M36 DX', avoxa_xs6: 'AVOXA XS6', avoxa_xs12_dx: 'AVOXA XS12 DX',
-};
-function summarize(r: RunResult): string[] {
-  const name = `${NAMES[r.sys]} (${r.airS.toFixed(1)}S)`;
-  if (!r.img) return [name, 'NO DECODE'];
-  const same = r.img.width === r.ref.width && r.img.height === r.ref.height;
-  const psnr = same ? computeImagePsnr(r.ref, r.img) : NaN;
-  const ssim = same ? computeImageSsim(r.ref, r.img) : NaN;
-  const lines = [name, `PSNR ${f1(psnr)} SSIM ${same ? ssim.toFixed(3) : '--'} SKYDC ${f1(flatChromaErr(r.ref, r.img))}`];
-  if (r.avoxa) {
-    const a = r.avoxa;
-    lines.push(`L1 CRC ${a.validL1Tiles}/${a.totalL1Tiles} (${((100 * a.validL1Tiles) / a.totalL1Tiles).toFixed(0)}%) SNR ${a.estimatedSnrDb.toFixed(1)}DB`);
+  const name = `${nameOf(sys)} (${(tx.durationMs / 1000).toFixed(1)}S) ${SCEN[scen].label}`;
+  const lines = [name];
+  if (!img || img.width !== ref.width || img.height !== ref.height) {
+    lines.push('NO DECODE');
   } else {
-    lines.push(' ');
-  }
-  return lines;
-}
-function logRun(tag: string, r: RunResult): void {
-  const s = summarize(r);
-  const box = callsignBox(r.ref.width, r.ref.height);
-  const tb = r.img && r.img.width === r.ref.width && r.img.height === r.ref.height ? boxPsnr(r.ref, r.img, box) : NaN;
-  let extra = '';
-  if (r.avoxa) {
-    const st = r.avoxa.retainedState;
-    extra = ` | callsignMT lost ${callsignTileLoss(st, st.width, st.height, st.levels)} | rx ${r.avoxa.receivedFrames}/${r.avoxa.totalFrames} frames`;
-  }
-  console.log(`  [${tag}] ${s.join(' | ')} | textBoxPSNR ${f1(tb)}${extra} (${(r.ms / 1000).toFixed(1)}s)`);
-  if (r.diag) {
-    const d = r.diag;
-    const by = (role: string) => {
-      const xs = d.frames.filter((x) => x.role === role);
-      return `${role}: est ${effDb(xs.map((x) => x.est)).toFixed(1)} / true ${effDb(xs.map((x) => x.trueSym)).toFixed(1)}`;
-    };
-    const ests = d.frames.map((x) => x.est);
-    console.log(
-      `      Post-Eq SNR: decoder-reported(mean dB)=${d.estMeanDb.toFixed(2)}  est-effective(power mean)=${d.estEffDb.toFixed(2)}  TRUE-effective=${d.trueEffDb.toFixed(2)}  range est [${Math.min(...ests).toFixed(1)}, ${Math.max(...ests).toFixed(1)}]`,
+    const text = boxPsnr(ref, img, callsignBox(ref.width, ref.height));
+    lines.push(
+      `PSNR ${f1(computeImagePsnr(ref, img))} SSIM ${computeImageSsim(ref, img).toFixed(3)} SKYDC ${f1(flatChromaErr(ref, img))} TXT ${f1(text)}`,
+      avoxa ? `FRAMES ${avoxa.receivedFrames}/${avoxa.totalFrames} SNR ${avoxa.estimatedSnrDb.toFixed(1)}DB` : ' ',
     );
-    console.log(`      per-role eff dB: ${['l0', 'beacon', 'l1', 'l2'].map(by).join(' | ')}`);
-    console.log(`      soft-analog domain TRUE eff SNR: L0 ${d.trueAnalogEffDb.l0.toFixed(2)} dB, L2 ${d.trueAnalogEffDb.l2.toFixed(2)} dB`);
-    const worst = [...d.frames].sort((a, b) => a.trueSym - b.trueSym).slice(0, 6);
-    console.log(`      worst frames (f:role est/true): ${worst.map((x) => `${x.f}:${x.role} ${x.est.toFixed(1)}/${x.trueSym.toFixed(1)}`).join(', ')}`);
-    const l1f = d.frames.filter((x) => x.role === 'l1');
-    const pct = (thr: number) => ((100 * l1f.filter((x) => x.trueSym >= thr).length) / Math.max(1, l1f.length)).toFixed(0);
-    console.log(`      L1 frames individually above true SNR 3/5/7 dB: ${pct(3)}% / ${pct(5)}% / ${pct(7)}% of ${l1f.length}`);
-    const bias = d.frames.map((x) => x.est - x.trueSym);
-    console.log(`      estimator bias est-true: mean ${(bias.reduce((a, b) => a + b, 0) / bias.length).toFixed(2)} dB, max over-estimate ${Math.max(...bias).toFixed(1)} dB`);
   }
-  if (r.avoxa) console.log(`      ${l0ErrorReport(r.avoxa.retainedState, r.ref)}`);
+  console.log(`  ${lines.join(' | ')}`);
+  return { img, lines };
 }
 
 // ============================================================================
 // Figures
 // ============================================================================
-const q640 = qslScene(640, 480);
-const q640pd = qslScene(640, 496);
-const q320 = qslScene(320, 240);
+const NOTES = ['SKYDC = RMS OKLAB A/B ERROR X100 IN FLAT REGIONS (COLOUR BLOTCHES).  TXT = LUMA PSNR IN THE CALLSIGN BOX.'];
 
-function fig1(): void {
-  console.log('\n=== FIG 1: M24 layer anatomy (Scenario A / B) ===');
+function compare(file: string, title: string, refs: { pd: ImageBuffer; large: ImageBuffer; small: ImageBuffer }): void {
+  console.log(`\n=== ${title} ===`);
   const rows: GridRow[] = [];
-  for (const sc of ['A', 'B'] as const) {
-    const r = run('avoxa_m24', sc, q640, 'qsl', true);
-    logRun(`M24 ${sc}`, r);
-    if (!r.avoxa) { rows.push({ label: SCEN[sc].label, cells: [{ img: null, lines: ['FAIL'] }] }); continue; }
-    const st = r.avoxa.retainedState;
-    const imgs = [reconstructAvoxaImage(variantL0Only(st)), reconstructAvoxaImage(variantL0L1(st)), r.avoxa.image];
-    const names = ['L0 ONLY', 'L0 + L1', 'L0 + L1 + L2 (FINAL)'];
-    const cells: Cell[] = imgs.map((im, i) => {
-      const m = [computeImagePsnr(q640, im), flatChromaErr(q640, im), boxPsnr(q640, im, callsignBox(640, 480))];
-      console.log(`    ${sc} ${names[i].padEnd(22)} PSNR=${m[0].toFixed(2)}  skyChromaErr=${m[1].toFixed(2)}  textBoxPSNR=${m[2].toFixed(2)}`);
-      return { img: im, lines: [names[i], `PSNR ${f1(m[0])} SKYDC ${f1(m[1])} TXT ${f1(m[2])}`] };
+  for (const sc of ['clean', 'A', 'B'] as const) {
+    rows.push({
+      label: `${SCEN[sc].label}  -  640 CLASS`,
+      cells: [run('pd120', sc, refs.pd), run('avoxa_uq47', sc, refs.large), run('avoxa_uq47s', sc, refs.large)],
     });
-    cells.push({
-      img: tileMapOverlay(r.avoxa.image, st, st.levels),
-      lines: ['L1 CRC MAP (RED = FAILED)', `TILES ${r.avoxa.validL1Tiles}/${r.avoxa.totalL1Tiles} SNR ${r.avoxa.estimatedSnrDb.toFixed(1)}DB CALL ${callsignTileLoss(st, 640, 480, st.levels)}`],
+    rows.push({
+      label: `${SCEN[sc].label}  -  320 CLASS (2X UPSCALE)`,
+      cells: [run('robot36', sc, refs.small), run('avoxa_uq9', sc, refs.small), run('avoxa_uq13', sc, refs.small)],
     });
-    rows.push({ label: `${SCEN[sc].label}  -  AVOXA M24`, cells });
   }
-  renderGrid(path.join(OUT_DIR, 'fig1_layers.png'), 'FIG 1  AVOXA M24 LAYER ANATOMY', rows, 640, 480, [
-    'SKYDC = RMS OKLAB A/B ERROR X100 IN FLAT REGIONS (PURPLE/GREEN BLOTCH SCORE).  TXT = LUMA PSNR IN CALLSIGN BOX.',
-  ]);
+  renderGrid(path.join(OUT_DIR, file), title, rows, 640, 496, NOTES);
 }
 
-function fig2(): void {
-  console.log('\n=== FIG 2: DX profiles vs legacy SSTV (Scenario A / B) ===');
-  const rows: GridRow[] = [];
-  for (const sc of ['A', 'B'] as const) {
-    const g640 = [run('pd120', sc, q640pd, 'qsl'), run('avoxa_m24', sc, q640, 'qsl', true), run('avoxa_m36_dx', sc, q640, 'qsl', true)];
-    const g320 = [run('robot36', sc, q320, 'qsl'), run('avoxa_xs6', sc, q320, 'qsl', true), run('avoxa_xs12_dx', sc, q320, 'qsl', true)];
-    for (const r of [...g640, ...g320]) if (!(r.sys === 'avoxa_m24')) logRun(`${NAMES[r.sys]} ${sc}`, r);
-    const mk = (r: RunResult): Cell => ({
-      img: r.img && r.avoxa ? r.img : r.img,
-      lines: summarize(r),
-    });
-    rows.push({ label: `${SCEN[sc].label}  -  640 CLASS`, cells: g640.map(mk) });
-    rows.push({ label: `${SCEN[sc].label}  -  320 CLASS (2X UPSCALE)`, cells: g320.map(mk) });
-  }
-  renderGrid(path.join(OUT_DIR, 'fig2_dx.png'), 'FIG 2  STD VS DX PROFILES VS LEGACY SSTV', rows, 640, 496);
-  // Companion: L1 CRC maps for the Avoxa entries
-  const mapRows: GridRow[] = [];
-  for (const sc of ['A', 'B'] as const) {
-    const cells: Cell[] = [];
-    for (const [sys, ref] of [['avoxa_m24', q640], ['avoxa_m36_dx', q640], ['avoxa_xs6', q320], ['avoxa_xs12_dx', q320]] as const) {
-      const r = run(sys, sc, ref, 'qsl');
-      const st = r.avoxa?.retainedState;
-      cells.push(st && r.img
-        ? { img: tileMapOverlay(r.img, st, st.levels), lines: [NAMES[sys], `TILES ${r.avoxa!.validL1Tiles}/${r.avoxa!.totalL1Tiles} CALL ${callsignTileLoss(st, st.width, st.height, st.levels)}`] }
-        : { img: null, lines: [NAMES[sys]] });
-    }
-    mapRows.push({ label: `${SCEN[sc].label}  -  L1 CRC MAPS`, cells });
-  }
-  renderGrid(path.join(OUT_DIR, 'fig2b_tilemaps.png'), 'FIG 2B  L1 TILE CRC MAPS (RED = FAILED, MT GRID)', mapRows, 480, 360);
-}
-
-function fig3(): void {
-  console.log('\n=== FIG 3: real photo fixtures (Clean / A / B) ===');
-  const pd = loadRgb('pd120.rgb', 640, 496);
-  const pd480 = cropRows(pd, 8, 480);
-  const r36 = loadRgb('robot_36.rgb', 320, 240);
-  const rows: GridRow[] = [];
-  const systems: Array<[Sys, ImageBuffer, string]> = [
-    ['pd120', pd, 'photo640pd'], ['avoxa_m24', pd480, 'photo640'], ['avoxa_m36_dx', pd480, 'photo640'],
-    ['robot36', r36, 'photo320'], ['avoxa_xs6', r36, 'photo320'], ['avoxa_xs12_dx', r36, 'photo320'],
-  ];
-  for (const [sys, ref, tag] of systems) {
-    const cells: Cell[] = [{ img: ref, lines: ['ORIGINAL', `${ref.width}X${ref.height}`] }];
-    for (const sc of ['clean', 'A', 'B'] as const) {
-      const r = run(sys, sc, ref, tag, sc !== 'clean' && sys === 'avoxa_m24');
-      logRun(`photo ${NAMES[sys]} ${sc}`, r);
-      const s = summarize(r);
-      cells.push({ img: r.img, lines: [`${SCEN[sc].label}`, ...s.slice(1)] });
-    }
-    rows.push({ label: `${NAMES[sys]} (${run(sys, 'clean', ref, tag).airS.toFixed(1)}S)`, cells });
-  }
-  renderGrid(path.join(OUT_DIR, 'fig3_photo.png'), 'FIG 3  REAL PHOTO FIXTURES (PD120.RGB / ROBOT_36.RGB)', rows, 640, 496);
-}
-
-/** Counterfactuals applied to the retained wavelet state only (no TX change, no src change). */
-function fig4(): void {
-  console.log('\n=== FIG 4: layers and redraw adjustments ===');
-  const rows: GridRow[] = [];
-  const cases: Array<[AvoxaModeId, ScenKey, ImageBuffer]> = [
-    ['avoxa_m24', 'A', q640], ['avoxa_m24', 'B', q640], ['avoxa_xs6', 'A', q320],
-  ];
-  for (const [sys, sc, ref] of cases) {
-    const r = run(sys, sc, ref, 'qsl', true);
-    if (!r.avoxa || !r.diag) continue;
-    const st = r.avoxa.retainedState;
-    const variants: Array<[string, ImageBuffer]> = [
-      ['DEFAULT', r.avoxa.image],
-      ['L0 ONLY', reconstructAvoxaImage(variantL0Only(st))],
-      ['L2 OFF (GAIN 0)', reconstructAvoxaImage(st, { residualGain: 0 })],
-      ['DENOISE 0.5', reconstructAvoxaImage(st, { denoiseStrength: 0.5 })],
-      ['DENOISE 1.0', reconstructAvoxaImage(st, { denoiseStrength: 1 })],
-    ];
-    const box = callsignBox(ref.width, ref.height);
-    const cells: Cell[] = variants.map(([name, im]) => {
-      const p = computeImagePsnr(ref, im), c = flatChromaErr(ref, im), t = boxPsnr(ref, im, box);
-      console.log(`    ${NAMES[sys]} ${sc} ${name.padEnd(44)} PSNR=${p.toFixed(2)} SSIM=${computeImageSsim(ref, im).toFixed(3)} skyChromaErr=${c.toFixed(2)} textBoxPSNR=${t.toFixed(2)}`);
-      return { img: im, lines: [name, `PSNR ${f1(p)} SKYDC ${f1(c)} TXT ${f1(t)}`] };
-    });
-    rows.push({ label: `${NAMES[sys]}  ${SCEN[sc].label}`, cells });
-  }
-  renderGrid(path.join(OUT_DIR, 'fig4_whatif.png'), 'FIG 4  LAYERS AND REDRAW ADJUSTMENTS ON RETAINED STATE', rows, 640, 480, [
-    'SAME RECEIVED AUDIO, RECONSTRUCTED WITH DIFFERENT LAYERS / USER ADJUSTMENTS.',
-  ]);
-}
-
-/** Multi-seed averages. `LOW` = clean channel at -30 dB input level (microphone gain independence check). */
-function fig5(): void {
+function regression(): void {
   const nSeeds = Number(argVal('--seeds') ?? 6);
-  const modes = (argVal('--modes') ?? 'avoxa_xs6,avoxa_xs12_dx,avoxa_m24,avoxa_m36_dx').split(',') as AvoxaModeId[];
-  console.log(`\n=== FIG 5: multi-seed regression (${nSeeds} seeds for A, ${Math.min(4, nSeeds)} for B) ===`);
-  const avg = (v: number[]) => v.reduce((a, b) => a + b, 0) / Math.max(1, v.length);
+  const modes = (argVal('--modes') ?? 'avoxa_uq9,avoxa_uq13,avoxa_uq47,avoxa_uq47s').split(',') as AvoxaModeId[];
+  console.log(`\n=== 3: MULTI-SEED REGRESSION (${nSeeds} seeds for A, ${Math.min(4, nSeeds)} for B) ===`);
   for (const id of modes) {
-    const m = getAvoxaModeById(id);
-    const ref = m.tier === '320p' ? q320 : q640;
+    const ref = getAvoxaModeById(id).tier === '320p' ? qslScene(320, 240) : qslScene(640, 480);
     const box = callsignBox(ref.width, ref.height);
     const tx = encodeAvoxa(ref, { sampleRate: SR, mode: id, aspectCode: 0 });
+    // `LOW` = clean channel at -30 dB input level (microphone gain independence check)
     const cases: Array<[string, ScenKey, number, number]> = [['A', 'A', nSeeds, 1], ['B', 'B', Math.min(4, nSeeds), 1], ['CLEAN', 'clean', 1, 1], ['LOW', 'clean', 1, 0.03]];
     for (const [label, sc, n, gain] of cases) {
-      const acc: Record<string, number[]> = { snr: [], crc: [], psnr: [], ssim: [], sky: [], txt: [] };
-      let ok = 0;
+      const acc = { snr: [] as number[], psnr: [] as number[], ssim: [] as number[], sky: [] as number[], txt: [] as number[] };
       for (let i = 0; i < n; i++) {
         const seed = i === 0 ? SCEN[sc].cfg.seed : 1000 + i * 37;
         const audio = simulateImpairedChannel(tx.samples, SR, { ...SCEN[sc].cfg, seed });
         if (gain !== 1) for (let k = 0; k < audio.length; k++) audio[k] *= gain;
         const d = decodeAvoxaOffline(audio, SR);
-        if (!d || d.mode.id !== id) { acc.crc.push(0); continue; }
-        ok++;
-        const diag = rxDiagnose(id, tx.samples, audio);
-        if (diag) acc.snr.push(avg(diag.frames.map((x) => x.trueSym)));
-        acc.crc.push((100 * d.validL1Tiles) / d.totalL1Tiles);
-        acc.psnr.push(computeImagePsnr(ref, d.image));
-        acc.ssim.push(computeImageSsim(ref, d.image));
-        acc.sky.push(flatChromaErr(ref, d.image));
-        acc.txt.push(boxPsnr(ref, d.image, box));
+        if (!d || d.mode.id !== id) continue;
+        const image = restoreAvoxaImage(d.retainedState);
+        acc.snr.push(trueSnrDb(tx.samples, audio));
+        acc.psnr.push(computeImagePsnr(ref, image));
+        acc.ssim.push(computeImageSsim(ref, image));
+        acc.sky.push(flatChromaErr(ref, image));
+        acc.txt.push(boxPsnr(ref, image, box));
       }
-      console.log(`  ${NAMES[id].padEnd(14)} ${label.padEnd(5)} ok ${ok}/${n} trueSNR ${f1(avg(acc.snr)).padStart(5)} CRC ${avg(acc.crc).toFixed(0).padStart(3)}% PSNR ${f1(avg(acc.psnr))} SSIM ${avg(acc.ssim).toFixed(3)} SKYDC ${avg(acc.sky).toFixed(2)} TXT ${f1(avg(acc.txt))}`);
+      console.log(`  ${nameOf(id).padEnd(12)} ${label.padEnd(5)} ok ${acc.psnr.length}/${n} trueSNR ${f1(avg(acc.snr)).padStart(5)} PSNR ${f1(avg(acc.psnr))} SSIM ${avg(acc.ssim).toFixed(3)} SKYDC ${avg(acc.sky).toFixed(2)} TXT ${f1(avg(acc.txt))}`);
     }
   }
 }
 
 const T0 = performance.now();
-if (ONLY.has(1)) fig1();
-if (ONLY.has(2)) fig2();
-if (ONLY.has(3)) fig3();
-if (ONLY.has(4)) fig4();
-if (ONLY.has(5)) fig5();
+if (ONLY.has(1)) compare('fig1_qsl.png', 'FIG 1  AVOXA VS SSTV, QSL CARD', { pd: qslScene(640, 496), large: qslScene(640, 480), small: qslScene(320, 240) });
+if (ONLY.has(2)) {
+  const pd = loadRgb('pd120.rgb', 640, 496);
+  compare('fig2_photo.png', 'FIG 2  AVOXA VS SSTV, PHOTOS', { pd, large: cropRows(pd, 8, 480), small: loadRgb('robot_36.rgb', 320, 240) });
+}
+if (ONLY.has(3)) regression();
 console.log(`\nDone in ${((performance.now() - T0) / 1000).toFixed(1)} s -> ${OUT_DIR}`);

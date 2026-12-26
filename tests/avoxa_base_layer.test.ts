@@ -14,7 +14,7 @@ import {
   decodeSideInfo,
   encodeSideInfoSymbols,
 } from '../src/dsp/avoxa/fec';
-import { AVOXA_DATA_SYMBOLS, AVOXA_MODES, getAvoxaDimensions } from '../src/dsp/avoxa/modes';
+import { AVOXA_DATA_SYMBOLS, getAvoxaDimensions, getAvoxaModeById } from '../src/dsp/avoxa/modes';
 
 let state = 1;
 const rand = (): number => {
@@ -24,13 +24,13 @@ const rand = (): number => {
 const gauss = (): number => Math.sqrt(-2 * Math.log(rand())) * Math.cos(2 * Math.PI * rand());
 
 /** Smooth sky + hard horizon, with a strong blue cast (large plane means). */
-function makeLlPlanes(spec: ReturnType<typeof getBaseLayerSpec>): Float32Array[] {
+function makePlanes(spec: ReturnType<typeof getBaseLayerSpec>): Float32Array[] {
   return spec.planes.map(({ width, height }, p) =>
     Float32Array.from({ length: width * height }, (_, i) => {
       const x = (i % width) / width;
       const y = Math.floor(i / width) / height;
       const base = p === 0 ? 40 * y - 20 + (y > 0.7 ? -60 : 0) : p === 1 ? 6 * x : -34 + 10 * y;
-      return base * spec.llGain;
+      return base;
     }),
   );
 }
@@ -61,33 +61,36 @@ function transmit(
     const est = estimateBasePlane(dec, p);
     let e = 0;
     for (let i = 0; i < plane.length; i++) e += (est[i] - plane[i]) ** 2;
-    return Math.sqrt(e / plane.length) / spec.llGain;
+    return Math.sqrt(e / plane.length);
   });
 }
 
-describe('Avoxa L0 base layer', () => {
-  it('fits the side info and reconstructs every thumbnail base at high SNR', () => {
-    for (const mode of AVOXA_MODES.filter((m) => !m.analogCutoff)) {
+describe('Avoxa picture layer', () => {
+  it('fits the side info and reconstructs the picture at high SNR', () => {
+    for (const mode of [getAvoxaModeById('avoxa_uq9'), getAvoxaModeById('avoxa_uq13'), getAvoxaModeById('avoxa_uq47s')]) {
       const { width, height } = getAvoxaDimensions(mode.tier, 3);
       const spec = getBaseLayerSpec(width, height, mode);
-      for (const rms of transmit(spec, makeLlPlanes(spec), mode.l0Frames, 30)) expect(rms).toBeLessThan(1);
+      const [luma, a, b] = transmit(spec, makePlanes(spec), mode.pictureFrames, 30);
+      expect(luma).toBeLessThan(4);
+      expect(Math.max(a, b)).toBeLessThan(0.6);
     }
   });
 
   it('keeps flat colour clean at low SNR and degrades gracefully when most frames are lost', () => {
-    const spec = getBaseLayerSpec(640, 480, { color: true, waveletLevels: 3 });
-    const planes = makeLlPlanes(spec);
-    const [luma, a, b] = transmit(spec, planes, 30, 4);
+    const mode = getAvoxaModeById('avoxa_uq47s');
+    const spec = getBaseLayerSpec(640, 480, mode);
+    const planes = makePlanes(spec);
+    const [luma, a, b] = transmit(spec, planes, mode.pictureFrames, 4);
     expect(luma).toBeLessThan(5);
     expect(Math.max(a, b)).toBeLessThan(1.2);
-    // 35% late join: the opening full pass is gone
-    const late = transmit(spec, planes, 30, 10, (f) => f < 17);
+    // 35% late join: the opening pass over the low frequencies is gone
+    const late = transmit(spec, planes, mode.pictureFrames, 10, (f) => f < 0.35 * mode.pictureFrames);
     expect(late[0]).toBeLessThan(6);
     expect(Math.max(late[1], late[2])).toBeLessThan(1.2);
   });
 
-  it('falls back to a neutral base without side info', () => {
-    const spec = getBaseLayerSpec(320, 240, { color: true, waveletLevels: 3 });
+  it('falls back to a neutral picture without side info', () => {
+    const spec = getBaseLayerSpec(320, 240, getAvoxaModeById('avoxa_uq9'));
     const est = estimateBasePlane(decodeBaseLayer(spec, null, new Array(8).fill(undefined)), 0);
     expect(est.every((v) => v === 0)).toBe(true);
   });

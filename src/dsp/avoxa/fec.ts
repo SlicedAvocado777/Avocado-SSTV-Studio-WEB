@@ -2,11 +2,9 @@
  * Pure TypeScript Forward Error Correction, Constellations, Interleaving, and
  * Soft-Analog Companding for Avoxa:
  * - CRC-8 (`0x07`) for 32-bit Preamble/Beacon micro-headers
- * - CRC-16-CCITT (`0x1021`) for independent L1 wavelet spatial tile frames
- * - Unified 64-state NASA K=7 (`0o171, 0o133`) Soft-Decision Viterbi engine over pi/4-QPSK:
- *   1. Micro-Header (`20 info + 8 CRC-8 -> Rate-1/5 Beacon / Rate-1/12 Super-Header`)
- *   2. DX Profile Rate-1/2 (`24 Bytes -> 440 coded bits -> 220 pi/4-QPSK symbols`)
- *   3. Std Profile Rate-3/4 IEEE `[11,10,01]` puncture (`38 Bytes -> 440 coded bits -> 220 pi/4-QPSK symbols`)
+ * - CRC-16-CCITT (`0x1021`) for the picture statistics in the beacons
+ * - 64-state NASA K=7 (`0o171, 0o133`) Rate-1/2 convolutional code with soft-decision Viterbi decoding over
+ *   pi/4-QPSK, repeated for the micro-headers (`20 info + 8 CRC-8 -> Rate-1/5 Beacon / Rate-1/12 Super-Header`)
  * - Bounded hyperbolic radial compander for low-PAPR Soft-Analog symbols
  */
 
@@ -30,27 +28,6 @@ export function computeCrc16Bits(bits: Uint8Array, bitCount: number): number {
     crc = ((crc << 1) & 0xffff) ^ (msb ^ bit ? 0x1021 : 0);
   }
   return crc & 0xffff;
-}
-
-export function bytesToBits(bytes: Uint8Array, outBits: Uint8Array, bitOffset = 0): void {
-  for (let i = 0; i < bytes.length; i++) {
-    const b = bytes[i];
-    for (let k = 7; k >= 0; k--) {
-      outBits[bitOffset++] = (b >>> k) & 1;
-    }
-  }
-}
-
-export function bitsToBytes(bits: Uint8Array, byteCount: number, bitOffset = 0): Uint8Array {
-  const out = new Uint8Array(byteCount);
-  for (let i = 0; i < byteCount; i++) {
-    let val = 0;
-    for (let k = 0; k < 8; k++) {
-      val = (val << 1) | (bits[bitOffset++] & 1);
-    }
-    out[i] = val;
-  }
-  return out;
 }
 
 // ---- K=7 (64-state) Convolutional Trellis Tables (G0 = 0o171 = 121, G1 = 0o133 = 91) ----
@@ -107,7 +84,7 @@ export function convEncodeRateHalf(infoBits: Uint8Array): Uint8Array {
 
 /**
  * Soft-decision 64-state zero-terminated Viterbi decoder.
- * Convention: `llr[k] > 0` favors bit `1`, `llr[k] < 0` favors bit `0`, `llr[k] == 0` is punctured.
+ * Convention: `llr[k] > 0` favors bit `1`, `llr[k] < 0` favors bit `0`, `llr[k] == 0` is unknown.
  * @param rateHalfLlrs Length `2 * (infoBitLen + 6)` soft LLRs
  * @param infoBitLen Exact count of original information bits (excluding 6 tail bits)
  */
@@ -284,7 +261,7 @@ export interface AvoxaMicroHeader {
   readonly modeWireIndex: number; // 4 bits (0..14)
   readonly aspectCode: number;    // 2 bits (0..3)
   readonly beaconSlot: number;    // 6 bits on air (beacon slot -> frameIndex = slot*10 + 9; 63 = preamble super-header)
-  readonly scaleCode: number;     // 8 bits (log-quantized L2 RMS; mode variant for wire index 14)
+  readonly scaleCode: number;     // 8 bits (mode variant, see `AvoxaModeSpec.wireVariant`)
 }
 
 export const AVOXA_MICRO_HEADER_SYMS = 34; // (28 info bits + 6 tail) * 2 = 68 coded bits = 34 pi/4-QPSK symbols per copy
@@ -322,7 +299,7 @@ export function encodeMicroHeaderSymbols(
 
 /**
  * Decodes an `numCopies * 34`-symbol pi/4-QPSK micro-header with maximal-ratio LLR combining.
- * Returns `null` if CRC-8 fails. The mode index may belong to a newer format.
+ * Returns `null` if CRC-8 fails. The mode index may be unknown.
  */
 export function decodeMicroHeaderSymbols(
   inRe: Float32Array,
@@ -359,102 +336,6 @@ export function decodeMicroHeaderSymbols(
   for (let k = 0; k < 8; k++) scaleCode = (scaleCode << 1) | bits[p++];
 
   return { modeWireIndex, aspectCode, beaconSlot, scaleCode };
-}
-
-/**
- * Encodes an L1 spatial tile byte packet (`24 Bytes` in DX Rate-1/2 mode, `38 Bytes` in Std Rate-3/4 mode)
- * + `6` or `4` metadata tag bits + `16-bit` CRC-16 into `220` pi/4-QPSK complex symbols (`PAPR ~2.6 dB`).
- */
-export function encodeL1DigitalFrame(
-  payloadBytes: Uint8Array,
-  tileTag: number,
-  isDx: boolean,
-  outRe: Float32Array,
-  outIm: Float32Array,
-  symOffset = 0,
-): void {
-  if (isDx) {
-    // 24 bytes (192 bits) + 6-bit tag + 16-bit CRC = 214 info bits (+6 tail = 220) -> 440 coded bits -> 220 pi/4-QPSK
-    if (payloadBytes.length !== 24) throw new Error(`DX L1 expects 24 bytes, got ${payloadBytes.length}`);
-    const info = new Uint8Array(214);
-    bytesToBits(payloadBytes, info, 0);
-    for (let k = 5; k >= 0; k--) info[192 + (5 - k)] = (tileTag >>> k) & 1;
-    const crc = computeCrc16Bits(info, 198);
-    for (let k = 15; k >= 0; k--) info[198 + (15 - k)] = (crc >>> k) & 1;
-
-    const coded440 = interleaveBits(convEncodeRateHalf(info));
-    modulatePi4Qpsk(coded440, outRe, outIm, symOffset);
-  } else {
-    // 38 bytes (304 bits) + 4-bit tag + 16-bit CRC = 324 info bits (+6 tail = 330 steps -> 660 raw -> 440 IEEE Rate-3/4) -> 220 pi/4-QPSK
-    if (payloadBytes.length !== 38) throw new Error(`Std L1 expects 38 bytes, got ${payloadBytes.length}`);
-    const info = new Uint8Array(324);
-    bytesToBits(payloadBytes, info, 0);
-    for (let k = 3; k >= 0; k--) info[304 + (3 - k)] = (tileTag >>> k) & 1;
-    const crc = computeCrc16Bits(info, 308);
-    for (let k = 15; k >= 0; k--) info[308 + (15 - k)] = (crc >>> k) & 1;
-
-    const raw660 = convEncodeRateHalf(info);
-    // IEEE 802.11a optimal K=7 Rate-3/4 puncture `[1,1 ; 1,0 ; 0,1]`: keep 4 of every 6 parity bits -> 110 * 4 = 440 bits
-    const punc440 = new Uint8Array(440);
-    let dst = 0;
-    for (let g = 0; g < 660; g += 6) {
-      punc440[dst++] = raw660[g];
-      punc440[dst++] = raw660[g + 1];
-      punc440[dst++] = raw660[g + 2];
-      punc440[dst++] = raw660[g + 5];
-    }
-    const interleaved = interleaveBits(punc440);
-    modulatePi4Qpsk(interleaved, outRe, outIm, symOffset);
-  }
-}
-
-export function decodeL1DigitalFrame(
-  inRe: Float32Array,
-  inIm: Float32Array,
-  isDx: boolean,
-  symOffset = 0,
-  symbolWeights?: Float32Array,
-): { readonly payload: Uint8Array; readonly tileTag: number } | null {
-  const rawLlrs = demodulatePi4QpskLlrs(inRe, inIm, symOffset, 220);
-  if (symbolWeights) {
-    for (let s = 0; s < 220; s++) {
-      const w = symbolWeights[s];
-      rawLlrs[s * 2] *= w;
-      rawLlrs[s * 2 + 1] *= w;
-    }
-  }
-  const llrs440 = deinterleaveLlrs(rawLlrs);
-  if (isDx) {
-    const bits = viterbiDecodeRateHalf(llrs440, 214);
-    const expectedCrc = computeCrc16Bits(bits, 198);
-    let rxCrc = 0;
-    for (let k = 198; k < 214; k++) rxCrc = (rxCrc << 1) | bits[k];
-    if (rxCrc !== expectedCrc) return null;
-
-    let tileTag = 0;
-    for (let k = 192; k < 198; k++) tileTag = (tileTag << 1) | bits[k];
-    return { payload: bitsToBytes(bits, 24, 0), tileTag };
-  } else {
-    const full660 = new Float32Array(660);
-    let src = 0;
-    for (let g = 0; g < 660; g += 6) {
-      full660[g] = llrs440[src++];
-      full660[g + 1] = llrs440[src++];
-      full660[g + 2] = llrs440[src++];
-      full660[g + 3] = 0; // punctured
-      full660[g + 4] = 0; // punctured
-      full660[g + 5] = llrs440[src++];
-    }
-    const bits = viterbiDecodeRateHalf(full660, 324);
-    const expectedCrc = computeCrc16Bits(bits, 308);
-    let rxCrc = 0;
-    for (let k = 308; k < 324; k++) rxCrc = (rxCrc << 1) | bits[k];
-    if (rxCrc !== expectedCrc) return null;
-
-    let tileTag = 0;
-    for (let k = 304; k < 308; k++) tileTag = (tileTag << 1) | bits[k];
-    return { payload: bitsToBytes(bits, 38, 0), tileTag };
-  }
 }
 
 // ---- Low-PAPR Soft-Analog Symbol Compander ----
