@@ -1,7 +1,7 @@
 {
   "name": "web-sstv-studio",
   "version": "1.0.0",
-  "description": "Offline-capable Pure TypeScript PWA for Slow-Scan Television (SSTV) encoding and real-time decoding across 28 modes.",
+  "description": "Offline-capable browser app for sending and receiving pictures as sound: SSTV, WEFAX and the experimental AVOXA format.",
   "license": "AGPL-3.0-or-later",
   "author": "SlicedAvocado",
   "homepage": "https://slicedavocado777.github.io/Avocado-SSTV-Studio-WEB/",
@@ -12,6 +12,7 @@
   "keywords": [
     "sstv",
     "slow-scan-television",
+    "wefax",
     "amateur-radio",
     "ham-radio",
     "dsp",

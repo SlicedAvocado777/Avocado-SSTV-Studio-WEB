@@ -15,9 +15,14 @@ npm-debug.log*
 # Editor & OS files
 .DS_Store
 Thumbs.db
+.directory
+*.kate-swp
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Local Claude Code settings
+.claude/
 
 # Local environment overrides
 .env.local
@@ -28,3 +33,12 @@ coverage/
 
 # Local diagnostic outputs (scripts/avoxa_diag.ts)
 .diag/
+
+# Test images for new encoding formats
+testimages/
+
+# Project related temp files (e.g. generated simulated images)
+rel-temp/
+
+# Original logo artwork (the app uses the files in public/)
+/logo/

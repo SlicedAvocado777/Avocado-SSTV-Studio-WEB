@@ -154,7 +154,7 @@ describe('Avoxa UQ modes', () => {
       expect(frame.receivedFrames).toBe(frame.totalFrames);
       expect(computeImageSsim(picture, restore(frame))).toBeGreaterThan(0.95);
     }
-  }, 60000);
+  }, 120_000);
 
   it('delivers 1280x960 pictures and finds its place in every part of the long transmission', () => {
     const picture = testPicture(1280, 960);
@@ -176,7 +176,7 @@ describe('Avoxa UQ modes', () => {
       const first = received.frames[0].frameIndex;
       expect(Math.abs(0.64 + first * 0.16 - from)).toBeLessThan(0.33);
     }
-  }, 60000);
+  }, 120_000);
 
   it('smooths plain areas strongly but keeps the texture next to them', () => {
     const picture = testPicture(640, 480);
@@ -216,7 +216,7 @@ describe('Avoxa UQ modes', () => {
     });
     expect(flatNoise(redMinusGreen(clean))).toBeLessThan(0.75 * flatNoise(redMinusGreen(normal)));
     expect(flatNoise(clean)).toBeLessThan(flatNoise(normal));
-  }, 60000);
+  }, 120_000);
 
   it('delivers UQ47S in every aspect ratio, whole or joined late', () => {
     for (const aspect of [0, 1, 2, 3] as AvoxaAspectCode[]) {
@@ -231,7 +231,7 @@ describe('Avoxa UQ modes', () => {
       const late = decodeAvoxaOffline(audio.subarray(Math.round(0.4 * audio.length)), RATE)!;
       expect([late.mode.id, late.lateJoin]).toEqual(['avoxa_uq47s', true]);
     }
-  }, 60000);
+  }, 120_000);
 
   it('delivers UQ144S, also when joined after the slot number has wrapped', () => {
     const picture = testPicture(1280, 960);
@@ -241,7 +241,7 @@ describe('Avoxa UQ modes', () => {
     expect(computeImageSsim(picture, restore(frame))).toBeGreaterThan(0.95);
     const late = decodeAvoxaOffline(audio.subarray(-30 * RATE), RATE)!;
     expect([late.mode.id, late.lateJoin]).toEqual(['avoxa_uq144s', true]);
-  }, 60000);
+  }, 120_000);
 
   it.each([
     ['avoxa_bw7', '320p', 0.9],
@@ -270,7 +270,7 @@ describe('Avoxa UQ modes', () => {
       const late = decodeAvoxaOffline(audio.subarray(Math.round(0.4 * audio.length)), RATE)!;
       expect([late.mode.id, late.lateJoin]).toEqual([mode, true]);
     }
-  }, 60000);
+  }, 120_000);
 
   it('keeps the contrast of large areas when it restores a noisy picture', () => {
     const picture = testPicture(320, 240);

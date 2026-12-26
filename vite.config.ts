@@ -48,7 +48,7 @@ export default defineConfig({
         name: 'Avocado SSTV Studio',
         short_name: 'Avocado SSTV',
         description:
-          'Offline-capable pure client-side Slow-Scan Television (SSTV) encoder and real-time decoder PWA',
+          'Offline-capable browser app for sending and receiving pictures as sound: SSTV, WEFAX and the experimental AVOXA format',
         display: 'standalone',
         orientation: 'any',
         start_url: base,

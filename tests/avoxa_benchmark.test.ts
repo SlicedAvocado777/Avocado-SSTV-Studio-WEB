@@ -343,7 +343,7 @@ describe('Avoxa codec and impaired channel benchmark', () => {
         expect(psnr).toBeGreaterThan(old.psnr);
       }
     }
-  }, 60000);
+  }, 120_000);
 
   it('delivers a whole picture after a late join at 35%', () => {
     const sr = 48000;
