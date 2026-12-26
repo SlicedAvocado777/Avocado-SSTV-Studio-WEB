@@ -391,6 +391,8 @@ export interface Messages {
     readonly livePreviewModeHint: string;
     readonly livePreviewScanline: string;
     readonly livePreviewWaterfallUp: string;
+    readonly avoxaSmoothLabel: string;
+    readonly avoxaSmoothHint: string;
     readonly postDecodeSwitchLabel: string;
     readonly postDecodeSwitchHint: string;
     readonly postDecodeSwitchAlways: string;

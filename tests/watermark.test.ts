@@ -10,6 +10,7 @@ import {
   formatLocalFilenameTimestamp,
   formatWatermarkTimestamp,
   resolveSafeUpscaleFactor,
+  resetWatermarkOptions,
   sanitizeWatermarkSettings,
   wrapWatermarkLines,
 } from '../src/settings/watermark';
@@ -249,6 +250,9 @@ describe('Decoded Image Watermark & Settings', () => {
   it('stores SSTV and WEFAX export upscale separately, validates live preview modes, and clamps giant canvases safely', () => {
     expect(DEFAULT_WATERMARK_SETTINGS.livePreviewMode).toBe('scanline');
     expect(DEFAULT_WATERMARK_SETTINGS.postDecodeAutoSwitch).toBe('always');
+    expect(DEFAULT_WATERMARK_SETTINGS.avoxaSmoothTransition).toBe(false);
+    expect(sanitizeWatermarkSettings({ avoxaSmoothTransition: true }).avoxaSmoothTransition).toBe(true);
+    expect(sanitizeWatermarkSettings({ avoxaSmoothTransition: 'yes' }).avoxaSmoothTransition).toBe(false);
     expect(DEFAULT_WATERMARK_SETTINGS.sstvUpscale).toEqual({ enabled: false, factor: 2 });
     expect(DEFAULT_WATERMARK_SETTINGS.wefaxUpscale).toEqual({ enabled: false, factor: 2 });
 
@@ -299,5 +303,20 @@ describe('Decoded Image Watermark & Settings', () => {
       height: 3600,
       clamped: true,
     });
+  });
+
+  it('resets only the watermark options when asked from the watermark dialog', () => {
+    const general = {
+      enabled: true,
+      filenameOrder: 'mode-first',
+      livePreviewMode: 'waterfall-up',
+      avoxaSmoothTransition: true,
+      postDecodeAutoSwitch: 'never',
+      sstvUpscale: { enabled: true, factor: 3 },
+      wefaxUpscale: { enabled: true, factor: 4 },
+      avoxaUpscale: { enabled: true, factor: 2 },
+    } as const;
+    const changed = { ...DEFAULT_WATERMARK_SETTINGS, ...general, fontSize: 'xl', theme: 'light', customNote: 'QTH' } as const;
+    expect(resetWatermarkOptions(changed)).toEqual({ ...DEFAULT_WATERMARK_SETTINGS, ...general });
   });
 });

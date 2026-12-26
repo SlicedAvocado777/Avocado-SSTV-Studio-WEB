@@ -36,6 +36,7 @@ import {
 import type { AvoxaRestoreProgress, CapturedGalleryItem } from '../../hooks/useSstvSession';
 import { formatMessage, useI18n } from '../../i18n';
 import { AvoxaAdjustPanel, DEFAULT_AVOXA_ADJUSTMENTS } from './AvoxaAdjustPanel';
+import { WatermarkFontSizePicker } from '../WatermarkOptions';
 import type { AvoxaAdjustments } from './AvoxaAdjustPanel';
 import {
   PROTOCOL_UPSCALE_KEYS,
@@ -2076,38 +2077,46 @@ export function AdjustWorkspace({
               )}
             </div>
 
-            {/* Watermark Toggle & Global Settings Entry */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border border-[var(--border-hairline)] bg-[var(--bg-linen)] px-3.5 py-2">
-              <label className="touch-target flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-primary)]">
-                <input
-                  type="checkbox"
-                  checked={watermarkSettings.enabled}
-                  onChange={(e) => updateWatermarkSettings({ enabled: e.target.checked })}
-                  className="accent-[var(--accent-moss)]"
-                />
-                <span>{t.modal.addWatermark}</span>
-              </label>
-              <button
-                type="button"
-                disabled={!watermarkSettings.enabled}
-                onClick={() =>
-                  openSettingsModal({
-                    modeName: item.mode.name,
-                    timestamp: item.timestamp,
-                    previewWidth: item.image.width,
-                    previewHeight: baseExportImageH,
-                    protocol: item.protocol,
-                  })
-                }
-                className={`touch-target flex items-center gap-1.5 rounded-[2px] border px-3 text-xs transition-opacity ${
-                  watermarkSettings.enabled
-                    ? 'border-[var(--ink-primary)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]'
-                    : 'cursor-not-allowed border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-secondary)] opacity-40'
-                }`}
-              >
-                <Settings size={13} strokeWidth={1.5} />
-                <span>{t.modal.watermarkSettingsBtn}</span>
-              </button>
+            {/* Watermark Toggle, Options & Text Size */}
+            <div className="space-y-2 border border-[var(--border-hairline)] bg-[var(--bg-linen)] px-3.5 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="touch-target flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-primary)]">
+                  <input
+                    type="checkbox"
+                    checked={watermarkSettings.enabled}
+                    onChange={(e) => updateWatermarkSettings({ enabled: e.target.checked })}
+                    className="accent-[var(--accent-moss)]"
+                  />
+                  <span>{t.modal.addWatermark}</span>
+                </label>
+                <button
+                  type="button"
+                  disabled={!watermarkSettings.enabled}
+                  onClick={() =>
+                    openSettingsModal('watermark', {
+                      modeName: item.mode.name,
+                      timestamp: item.timestamp,
+                      previewWidth: item.image.width,
+                      previewHeight: baseExportImageH,
+                      protocol: item.protocol,
+                    })
+                  }
+                  className={`touch-target flex items-center gap-1.5 rounded-[2px] border px-3 text-xs transition-opacity ${
+                    watermarkSettings.enabled
+                      ? 'border-[var(--ink-primary)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]'
+                      : 'cursor-not-allowed border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-secondary)] opacity-40'
+                  }`}
+                >
+                  <Settings size={13} strokeWidth={1.5} />
+                  <span>{t.modal.watermarkSettingsBtn}</span>
+                </button>
+              </div>
+              {watermarkSettings.enabled && (
+                <div className="space-y-1.5 border-t border-[var(--border-hairline)] pb-1.5 pt-2">
+                  <span className="block text-xs text-[var(--ink-primary)]">{t.settings.fontSizeLabel}</span>
+                  <WatermarkFontSizePicker />
+                </div>
+              )}
             </div>
 
             {/* Export & Utility Actions */}

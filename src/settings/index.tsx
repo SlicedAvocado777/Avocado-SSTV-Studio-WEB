@@ -4,6 +4,7 @@ import {
   DEFAULT_WATERMARK_SETTINGS,
   WATERMARK_STORAGE_KEY,
   ensurePixelWatermarkFontLoaded,
+  resetWatermarkOptions,
   sanitizeWatermarkSettings,
 } from './watermark';
 import type { WatermarkMetadata, WatermarkSettings } from './watermark';
@@ -30,14 +31,19 @@ function writeStoredWatermarkSettings(settings: WatermarkSettings): void {
   }
 }
 
+/** What the settings dialog shows: everything, or only the watermark options. */
+export type SettingsView = 'all' | 'watermark';
+
 interface WatermarkSettingsContextValue {
   readonly settings: WatermarkSettings;
   readonly pixelFontReady: boolean;
   readonly updateSettings: (patch: Partial<WatermarkSettings>) => void;
-  readonly resetSettings: () => void;
-  readonly settingsModalOpen: boolean;
+  /** Restores the defaults of everything that `view` shows. */
+  readonly resetSettings: (view: SettingsView) => void;
+  /** `null` = closed. */
+  readonly settingsView: SettingsView | null;
   readonly previewMeta: WatermarkMetadata | null;
-  readonly openSettingsModal: (meta?: WatermarkMetadata | null) => void;
+  readonly openSettingsModal: (view: SettingsView, meta?: WatermarkMetadata | null) => void;
   readonly closeSettingsModal: () => void;
 }
 
@@ -46,14 +52,14 @@ const WatermarkSettingsContext = createContext<WatermarkSettingsContextValue | n
 export function WatermarkSettingsProvider({ children }: { readonly children: ReactNode }) {
   const [settings, setSettingsState] = useState<WatermarkSettings>(readStoredWatermarkSettings);
   const [pixelFontReady, setPixelFontReady] = useState(false);
-  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [settingsView, setSettingsView] = useState<SettingsView | null>(null);
   const [previewMeta, setPreviewMeta] = useState<WatermarkMetadata | null>(null);
 
   // Preload bundled Cubic 11 pixel font whenever pixel style is enabled or settings modal opens
   useEffect(() => {
     if (pixelFontReady) return;
     if (settings.fontStyle !== 'pixel') return;
-    if (!settings.enabled && !settingsModalOpen) return;
+    if (!settings.enabled && !settingsView) return;
     let cancelled = false;
     void ensurePixelWatermarkFontLoaded().then((loaded) => {
       if (!cancelled && loaded) {
@@ -63,7 +69,7 @@ export function WatermarkSettingsProvider({ children }: { readonly children: Rea
     return () => {
       cancelled = true;
     };
-  }, [pixelFontReady, settings.enabled, settings.fontStyle, settingsModalOpen]);
+  }, [pixelFontReady, settings.enabled, settings.fontStyle, settingsView]);
 
   const updateSettings = useCallback((patch: Partial<WatermarkSettings>) => {
     setSettingsState((prev) => {
@@ -73,19 +79,21 @@ export function WatermarkSettingsProvider({ children }: { readonly children: Rea
     });
   }, []);
 
-  const resetSettings = useCallback(() => {
-    const next = { ...DEFAULT_WATERMARK_SETTINGS };
-    setSettingsState(next);
-    writeStoredWatermarkSettings(next);
+  const resetSettings = useCallback((view: SettingsView) => {
+    setSettingsState((prev) => {
+      const next = view === 'watermark' ? resetWatermarkOptions(prev) : { ...DEFAULT_WATERMARK_SETTINGS };
+      writeStoredWatermarkSettings(next);
+      return next;
+    });
   }, []);
 
-  const openSettingsModal = useCallback((meta?: WatermarkMetadata | null) => {
+  const openSettingsModal = useCallback((view: SettingsView, meta?: WatermarkMetadata | null) => {
     setPreviewMeta(meta ?? null);
-    setSettingsModalOpen(true);
+    setSettingsView(view);
   }, []);
 
   const closeSettingsModal = useCallback(() => {
-    setSettingsModalOpen(false);
+    setSettingsView(null);
   }, []);
 
   const value = useMemo<WatermarkSettingsContextValue>(
@@ -94,7 +102,7 @@ export function WatermarkSettingsProvider({ children }: { readonly children: Rea
       pixelFontReady,
       updateSettings,
       resetSettings,
-      settingsModalOpen,
+      settingsView,
       previewMeta,
       openSettingsModal,
       closeSettingsModal,
@@ -104,7 +112,7 @@ export function WatermarkSettingsProvider({ children }: { readonly children: Rea
       pixelFontReady,
       updateSettings,
       resetSettings,
-      settingsModalOpen,
+      settingsView,
       previewMeta,
       openSettingsModal,
       closeSettingsModal,

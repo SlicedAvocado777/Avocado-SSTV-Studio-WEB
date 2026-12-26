@@ -400,6 +400,9 @@ export const ja: Messages = {
     livePreviewModeHint: 'SSTV / WEFAX の最新走査線の描画方向を選択します。',
     livePreviewScanline: '逐次スキャン',
     livePreviewWaterfallUp: '滝（上方向）',
+    avoxaSmoothLabel: 'AVOXA ライブ表示のなめらかな切り替え',
+    avoxaSmoothHint:
+      '受信中、より鮮明な画像へ即座に置き換えず、フェードで切り替えます。',
     postDecodeSwitchLabel: 'デコード完了後の画面遷移',
     postDecodeSwitchHint:
       'フレーム受信完了時に自動で「調整」タブへ切り替えるか設定します（切替中もマイク受信は継続します）。',

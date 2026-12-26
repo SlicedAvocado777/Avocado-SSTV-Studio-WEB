@@ -28,6 +28,8 @@ export interface WatermarkSettings {
   readonly enabled: boolean;
   readonly filenameOrder: ExportFilenameOrder;
   readonly livePreviewMode: LivePreviewMode;
+  /** Cross-fade between the pictures of the live AVOXA view. */
+  readonly avoxaSmoothTransition: boolean;
   readonly postDecodeAutoSwitch: PostDecodeAutoSwitch;
   readonly sstvUpscale: ProtocolUpscaleConfig;
   readonly wefaxUpscale: ProtocolUpscaleConfig;
@@ -97,6 +99,7 @@ export const DEFAULT_WATERMARK_SETTINGS: WatermarkSettings = {
   enabled: false,
   filenameOrder: 'date-first',
   livePreviewMode: 'scanline',
+  avoxaSmoothTransition: false,
   postDecodeAutoSwitch: 'always',
   sstvUpscale: { ...DEFAULT_PROTOCOL_UPSCALE },
   wefaxUpscale: { ...DEFAULT_PROTOCOL_UPSCALE },
@@ -155,6 +158,31 @@ function sanitizeProtocolUpscale(raw: unknown): ProtocolUpscaleConfig {
   };
 }
 
+/** Default look and content of the watermark. All other settings, and whether it is on, stay as they are. */
+export function resetWatermarkOptions(settings: WatermarkSettings): WatermarkSettings {
+  const {
+    enabled,
+    filenameOrder,
+    livePreviewMode,
+    avoxaSmoothTransition,
+    postDecodeAutoSwitch,
+    sstvUpscale,
+    wefaxUpscale,
+    avoxaUpscale,
+  } = settings;
+  return {
+    ...DEFAULT_WATERMARK_SETTINGS,
+    enabled,
+    filenameOrder,
+    livePreviewMode,
+    avoxaSmoothTransition,
+    postDecodeAutoSwitch,
+    sstvUpscale,
+    wefaxUpscale,
+    avoxaUpscale,
+  };
+}
+
 export function sanitizeWatermarkSettings(raw: unknown): WatermarkSettings {
   if (!raw || typeof raw !== 'object') {
     return { ...DEFAULT_WATERMARK_SETTINGS };
@@ -168,6 +196,10 @@ export function sanitizeWatermarkSettings(raw: unknown): WatermarkSettings {
     livePreviewMode: VALID_PREVIEW_MODES.has(obj.livePreviewMode as LivePreviewMode)
       ? (obj.livePreviewMode as LivePreviewMode)
       : DEFAULT_WATERMARK_SETTINGS.livePreviewMode,
+    avoxaSmoothTransition:
+      typeof obj.avoxaSmoothTransition === 'boolean'
+        ? obj.avoxaSmoothTransition
+        : DEFAULT_WATERMARK_SETTINGS.avoxaSmoothTransition,
     postDecodeAutoSwitch: VALID_POST_DECODE_AUTO_SWITCH.has(
       obj.postDecodeAutoSwitch as PostDecodeAutoSwitch,
     )

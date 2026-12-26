@@ -405,6 +405,9 @@ export const de: Messages = {
     livePreviewModeHint: 'Steuert die Richtung neuer Scanzeilen in der Live-Ansicht (SSTV & WEFAX).',
     livePreviewScanline: 'Zeilenweise',
     livePreviewWaterfallUp: 'Wasserfall (auf)',
+    avoxaSmoothLabel: 'Weiche Übergänge in der AVOXA-Live-Ansicht',
+    avoxaSmoothHint:
+      'Blendet beim Empfang jedes schärfere Bild sanft ein, statt es sofort zu ersetzen.',
     postDecodeSwitchLabel: 'Nach Abschluss der Dekodierung',
     postDecodeSwitchHint:
       'Legt fest, ob nach dem Empfang automatisch zum Tab „Anpassen“ gewechselt wird (das Mikrofon bleibt im Hintergrund aktiv).',

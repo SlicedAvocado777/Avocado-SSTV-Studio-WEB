@@ -1,0 +1,481 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlignCenter, AlignLeft, AlignRight } from 'lucide-react';
+import { useI18n } from '../i18n';
+import {
+  WATERMARK_SEPARATOR_PRESETS,
+  buildWatermarkText,
+  formatWatermarkTimestamp,
+  renderWatermarkFooterPreviewToCanvas,
+  useWatermarkSettings,
+} from '../settings';
+import type {
+  WatermarkAlignment,
+  WatermarkDateFormat,
+  WatermarkFontSize,
+  WatermarkFontStyle,
+  WatermarkLayoutMetrics,
+  WatermarkMetadata,
+  WatermarkPosition,
+  WatermarkTheme,
+  WatermarkTimezone,
+} from '../settings';
+
+const DATE_FORMAT_OPTIONS: readonly WatermarkDateFormat[] = [
+  'ymd-hms',
+  'ymd-hm',
+  'slash-hms',
+  'slash-hm',
+  'date-only',
+  'time-only',
+];
+
+/** Text size buttons, also shown on the Adjust page. */
+export function WatermarkFontSizePicker() {
+  const { t } = useI18n();
+  const { settings, updateSettings } = useWatermarkSettings();
+  const fontSizeOptions: ReadonlyArray<{ readonly id: WatermarkFontSize; readonly label: string }> =
+    [
+      { id: 'xs', label: t.settings.fontSizeXs },
+      { id: 'sm', label: t.settings.fontSizeSm },
+      { id: 'md', label: t.settings.fontSizeMd },
+      { id: 'lg', label: t.settings.fontSizeLg },
+      { id: 'xl', label: t.settings.fontSizeXl },
+    ];
+
+  return (
+    <div className="grid grid-cols-5 rounded-[2px] border border-[var(--border-hairline)] text-xs">
+      {fontSizeOptions.map((opt) => (
+        <button
+          key={opt.id}
+          type="button"
+          onClick={() => updateSettings({ fontSize: opt.id })}
+          className={`min-h-[38px] px-2 ${
+            settings.fontSize === opt.id
+              ? 'bg-[var(--ink-primary)] text-[var(--bg-paper)]'
+              : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+          }`}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+interface WatermarkOptionsProps {
+  /** Picture that the preview strip is made for. */
+  readonly meta: WatermarkMetadata & { readonly previewWidth: number };
+}
+
+/** All watermark options with a live preview strip. */
+export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
+  const { t } = useI18n();
+  const { settings, pixelFontReady, updateSettings } = useWatermarkSettings();
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [previewMetrics, setPreviewMetrics] = useState<WatermarkLayoutMetrics | null>(null);
+
+  // Render preview text even when master toggle is currently off so user sees what turning it on produces
+  const previewCaption = useMemo(
+    () => buildWatermarkText({ ...settings, enabled: true }, meta),
+    [settings, meta],
+  );
+
+  useEffect(() => {
+    const canvas = previewCanvasRef.current;
+    if (!canvas || !previewCaption) {
+      setPreviewMetrics(null);
+      return;
+    }
+    const metrics = renderWatermarkFooterPreviewToCanvas(
+      canvas,
+      meta.previewWidth,
+      settings,
+      meta,
+    );
+    setPreviewMetrics(metrics);
+  }, [previewCaption, settings, meta, pixelFontReady]);
+
+  const fontStyleOptions: ReadonlyArray<{ readonly id: WatermarkFontStyle; readonly label: string }> =
+    [
+      { id: 'pixel', label: t.settings.fontStylePixel },
+      { id: 'smooth', label: t.settings.fontStyleSmooth },
+    ];
+
+  const alignOptions: ReadonlyArray<{
+    readonly id: WatermarkAlignment;
+    readonly label: string;
+    readonly icon: typeof AlignLeft;
+  }> = [
+    { id: 'left', label: t.settings.alignLeft, icon: AlignLeft },
+    { id: 'center', label: t.settings.alignCenter, icon: AlignCenter },
+    { id: 'right', label: t.settings.alignRight, icon: AlignRight },
+  ];
+
+  const themeOptions: ReadonlyArray<{ readonly id: WatermarkTheme; readonly label: string }> = [
+    { id: 'dark', label: t.settings.themeDark },
+    { id: 'light', label: t.settings.themeLight },
+  ];
+
+  const positionOptions: ReadonlyArray<{ readonly id: WatermarkPosition; readonly label: string }> = [
+    { id: 'top', label: t.settings.positionTop },
+    { id: 'bottom', label: t.settings.positionBottom },
+  ];
+
+  const tzOptions: ReadonlyArray<{ readonly id: WatermarkTimezone; readonly label: string }> = [
+    { id: 'utc', label: t.settings.timezoneUtc },
+    { id: 'local', label: t.settings.timezoneLocal },
+  ];
+
+  return (
+    <>
+      {/* Master Toggle */}
+      <div className="mt-4 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-3.5">
+        <label className="flex cursor-pointer items-start gap-3">
+          <input
+            type="checkbox"
+            checked={settings.enabled}
+            onChange={(e) => updateSettings({ enabled: e.target.checked })}
+            className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent-moss)]"
+          />
+          <span className="min-w-0">
+            <span className="block text-xs font-medium tracking-wider text-[var(--ink-primary)]">
+              {t.settings.watermarkEnabledLabel}
+            </span>
+            <span className="mt-0.5 block text-[11px] leading-relaxed text-[var(--ink-secondary)]">
+              {t.settings.watermarkEnabledHint}
+            </span>
+          </span>
+        </label>
+      </div>
+
+      {/* Live WYSIWYG Canvas Footer Strip Preview */}
+      <div className="mt-4 space-y-1.5">
+        <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--ink-secondary)]">
+          <span className="uppercase tracking-[0.12em]">{t.settings.previewLabel}</span>
+          {previewMetrics && (
+            <span className="font-mono tabular-nums">
+              {meta.previewWidth}px ·{' '}
+              {settings.fontStyle === 'pixel'
+                ? `${previewMetrics.fontPx}px (${previewMetrics.pixelScale}×)`
+                : `${previewMetrics.fontPx}px`}
+            </span>
+          )}
+        </div>
+        <div className="overflow-hidden border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)]">
+          {settings.position === 'bottom' && (
+            <div className="h-3 bg-[var(--ink-deep-canvas)]" aria-hidden="true" />
+          )}
+          {previewCaption ? (
+            <canvas
+              ref={previewCanvasRef}
+              aria-label={t.settings.previewLabel}
+              className={`block w-full h-auto transition-opacity ${
+                settings.enabled ? 'opacity-100' : 'opacity-45'
+              }`}
+              style={
+                settings.fontStyle === 'pixel'
+                  ? { imageRendering: 'pixelated' }
+                  : undefined
+              }
+            />
+          ) : (
+            <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-linen)] px-3 py-2 text-xs text-[var(--ink-secondary)]">
+              {t.settings.previewEmptyHint}
+            </div>
+          )}
+          {settings.position === 'top' && (
+            <div className="h-3 bg-[var(--ink-deep-canvas)]" aria-hidden="true" />
+          )}
+        </div>
+      </div>
+
+      {/* Fields Section */}
+      <div
+        className={`mt-5 space-y-3 border-t border-[var(--border-hairline)] pt-4 transition-opacity ${
+          settings.enabled ? 'opacity-100' : 'opacity-55'
+        }`}
+      >
+        <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--ink-secondary)]">
+          {t.settings.fieldsHeading}
+        </p>
+
+        {/* Software Name */}
+        <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-center">
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-primary)]">
+            <input
+              type="checkbox"
+              checked={settings.showSoftwareName}
+              onChange={(e) => updateSettings({ showSoftwareName: e.target.checked })}
+              className="accent-[var(--accent-moss)]"
+            />
+            {t.settings.softwareNameLabel}
+          </label>
+          <input
+            type="text"
+            value={settings.softwareName}
+            disabled={!settings.showSoftwareName}
+            placeholder={t.settings.softwareNamePlaceholder}
+            onChange={(e) => updateSettings({ softwareName: e.target.value })}
+            className="min-h-[38px] w-full rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-secondary)] disabled:opacity-45"
+          />
+        </div>
+
+        {/* Decoded Mode */}
+        <div className="flex items-center justify-between gap-2 py-0.5">
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-primary)]">
+            <input
+              type="checkbox"
+              checked={settings.showMode}
+              onChange={(e) => updateSettings({ showMode: e.target.checked })}
+              className="accent-[var(--accent-moss)]"
+            />
+            {t.settings.decodedModeLabel}
+          </label>
+          <span className="truncate font-mono text-[11px] text-[var(--ink-secondary)]">
+            {meta.modeName}
+          </span>
+        </div>
+
+        {/* Capture Date & Time */}
+        <div className="space-y-2 border-t border-[var(--border-hairline)] pt-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-primary)]">
+              <input
+                type="checkbox"
+                checked={settings.showTimestamp}
+                onChange={(e) => updateSettings({ showTimestamp: e.target.checked })}
+                className="accent-[var(--accent-moss)]"
+              />
+              {t.settings.timestampLabel}
+            </label>
+
+            <div className="flex rounded-[2px] border border-[var(--border-hairline)] text-[11px]">
+              {tzOptions.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={!settings.showTimestamp}
+                  onClick={() => updateSettings({ timezone: opt.id })}
+                  className={`min-h-[32px] px-2.5 disabled:opacity-45 ${
+                    settings.timezone === opt.id
+                      ? 'bg-[var(--ink-primary)] text-[var(--bg-paper)]'
+                      : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <select
+            aria-label={t.settings.dateFormatAria}
+            disabled={!settings.showTimestamp}
+            value={settings.dateFormat}
+            onChange={(e) =>
+              updateSettings({ dateFormat: e.target.value as WatermarkDateFormat })
+            }
+            className="min-h-[38px] w-full rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 font-mono text-xs text-[var(--ink-primary)] disabled:opacity-45"
+          >
+            {DATE_FORMAT_OPTIONS.map((fmt) => (
+              <option key={fmt} value={fmt}>
+                {formatWatermarkTimestamp(meta.timestamp, settings.timezone, fmt)}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Author / Callsign */}
+        <div className="grid gap-2 border-t border-[var(--border-hairline)] pt-2.5 sm:grid-cols-[160px_1fr] sm:items-center">
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-primary)]">
+            <input
+              type="checkbox"
+              checked={settings.showCallsign}
+              onChange={(e) => updateSettings({ showCallsign: e.target.checked })}
+              className="accent-[var(--accent-moss)]"
+            />
+            {t.settings.callsignLabel}
+          </label>
+          <input
+            type="text"
+            value={settings.callsign}
+            disabled={!settings.showCallsign}
+            placeholder={t.settings.callsignPlaceholder}
+            onChange={(e) => updateSettings({ callsign: e.target.value })}
+            className="min-h-[38px] w-full rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-secondary)] disabled:opacity-45"
+          />
+        </div>
+
+        {/* Custom Note */}
+        <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-center">
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-primary)]">
+            <input
+              type="checkbox"
+              checked={settings.showCustomNote}
+              onChange={(e) => updateSettings({ showCustomNote: e.target.checked })}
+              className="accent-[var(--accent-moss)]"
+            />
+            {t.settings.customNoteLabel}
+          </label>
+          <input
+            type="text"
+            value={settings.customNote}
+            disabled={!settings.showCustomNote}
+            placeholder={t.settings.customNotePlaceholder}
+            onChange={(e) => updateSettings({ customNote: e.target.value })}
+            className="min-h-[38px] w-full rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-secondary)] disabled:opacity-45"
+          />
+        </div>
+      </div>
+
+      {/* Style & Layout Section */}
+      <div
+        className={`mt-5 space-y-3.5 border-t border-[var(--border-hairline)] pt-4 transition-opacity ${
+          settings.enabled ? 'opacity-100' : 'opacity-55'
+        }`}
+      >
+        <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--ink-secondary)]">
+          {t.settings.styleHeading}
+        </p>
+
+        {/* Position (Top vs Bottom) */}
+        <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-center">
+          <span className="text-xs text-[var(--ink-primary)]">{t.settings.positionLabel}</span>
+          <div className="grid grid-cols-2 rounded-[2px] border border-[var(--border-hairline)] text-xs">
+            {positionOptions.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => updateSettings({ position: opt.id })}
+                className={`min-h-[38px] px-2.5 ${
+                  settings.position === opt.id
+                    ? 'bg-[var(--ink-primary)] text-[var(--bg-paper)]'
+                    : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Font Style (Pixel Cubic 11 vs Smooth Mono) */}
+        <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-center">
+          <span className="text-xs text-[var(--ink-primary)]">{t.settings.fontStyleLabel}</span>
+          <div className="grid grid-cols-2 rounded-[2px] border border-[var(--border-hairline)] text-xs">
+            {fontStyleOptions.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => updateSettings({ fontStyle: opt.id })}
+                className={`min-h-[38px] px-2.5 ${
+                  settings.fontStyle === opt.id
+                    ? 'bg-[var(--ink-primary)] text-[var(--bg-paper)]'
+                    : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Separator */}
+        <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-center">
+          <span className="text-xs text-[var(--ink-primary)]">{t.settings.separatorLabel}</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex rounded-[2px] border border-[var(--border-hairline)] font-mono text-xs">
+              {WATERMARK_SEPARATOR_PRESETS.map((sep) => (
+                <button
+                  key={sep}
+                  type="button"
+                  onClick={() => updateSettings({ separator: sep })}
+                  className={`min-h-[36px] min-w-[36px] px-2 ${
+                    settings.separator === sep
+                      ? 'bg-[var(--ink-primary)] text-[var(--bg-paper)]'
+                      : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  {sep.trim()}
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              aria-label={t.settings.separatorLabel}
+              value={settings.separator}
+              placeholder={t.settings.separatorCustomPlaceholder}
+              onChange={(e) => updateSettings({ separator: e.target.value })}
+              className="min-h-[36px] w-24 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2 font-mono text-xs text-[var(--ink-primary)]"
+            />
+          </div>
+        </div>
+
+        {/* Font Size */}
+        <div className="space-y-1.5">
+          <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-center">
+            <span className="text-xs text-[var(--ink-primary)]">{t.settings.fontSizeLabel}</span>
+            <WatermarkFontSizePicker />
+          </div>
+          <p className="text-[11px] text-[var(--ink-secondary)] sm:pl-[168px]">
+            {t.settings.fontSizeWrapNote}
+          </p>
+        </div>
+
+        {/* Alignment */}
+        <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-center">
+          <span className="text-xs text-[var(--ink-primary)]">{t.settings.alignmentLabel}</span>
+          <div className="grid grid-cols-3 rounded-[2px] border border-[var(--border-hairline)] text-xs">
+            {alignOptions.map((opt) => {
+              const Icon = opt.icon;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => updateSettings({ alignment: opt.id })}
+                  className={`flex min-h-[38px] items-center justify-center gap-1.5 px-2 ${
+                    settings.alignment === opt.id
+                      ? 'bg-[var(--ink-primary)] text-[var(--bg-paper)]'
+                      : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  <Icon size={13} strokeWidth={1.5} />
+                  <span>{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Color Scheme */}
+        <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-center">
+          <span className="text-xs text-[var(--ink-primary)]">{t.settings.themeLabel}</span>
+          <div className="grid grid-cols-2 rounded-[2px] border border-[var(--border-hairline)] text-xs">
+            {themeOptions.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => updateSettings({ theme: opt.id })}
+                className={`flex min-h-[38px] items-center justify-center gap-2 px-2.5 ${
+                  settings.theme === opt.id
+                    ? 'bg-[var(--ink-primary)] text-[var(--bg-paper)]'
+                    : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-block h-3 w-3 rounded-[1px] border ${
+                    opt.id === 'dark'
+                      ? 'border-[#444] bg-[#121212]'
+                      : 'border-[#bbb] bg-[#FAF9F6]'
+                  }`}
+                />
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

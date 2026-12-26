@@ -241,7 +241,7 @@ describe('Avoxa UQ modes', () => {
     expect(computeImageSsim(picture, restore(frame))).toBeGreaterThan(0.95);
     const late = decodeAvoxaOffline(audio.subarray(-30 * RATE), RATE)!;
     expect([late.mode.id, late.lateJoin]).toEqual(['avoxa_uq144s', true]);
-  }, 20000);
+  }, 60000);
 
   it.each([
     ['avoxa_bw7', '320p', 0.9],

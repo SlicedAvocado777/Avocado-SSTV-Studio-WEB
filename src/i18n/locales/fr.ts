@@ -405,6 +405,9 @@ export const fr: Messages = {
     livePreviewModeHint: 'Contrôle le défilement des nouvelles lignes reçues (SSTV et WEFAX).',
     livePreviewScanline: 'Ligne par ligne',
     livePreviewWaterfallUp: 'Cascade (haut)',
+    avoxaSmoothLabel: 'Transitions douces dans la vue AVOXA en direct',
+    avoxaSmoothHint:
+      'Pendant la réception, chaque image plus nette apparaît en fondu au lieu de remplacer aussitôt la précédente.',
     postDecodeSwitchLabel: 'À la fin du décodage',
     postDecodeSwitchHint:
       'Choisissez si l’application bascule automatiquement vers l’onglet Ajuster après réception (le micro reste actif en arrière-plan).',

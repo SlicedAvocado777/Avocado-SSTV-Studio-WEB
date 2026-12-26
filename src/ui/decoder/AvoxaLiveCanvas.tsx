@@ -13,6 +13,8 @@ interface AvoxaLiveCanvasProps {
   readonly offlineProgress: number | null;
   /** Finished share (`0..1`) of the final version of the picture shown; `null` = nothing to wait for. */
   readonly restoreProgress: number | null;
+  /** Cross-fade from each picture to the next instead of replacing it at once. */
+  readonly smoothTransition: boolean;
   /** Calls back with every sharper picture, `null` when a new transmission starts. */
   readonly subscribePicture: (
     listener: (picture: AvoxaLivePicture | null) => void,
@@ -33,18 +35,21 @@ function paint(canvas: HTMLCanvasElement | null, image: ImageBuffer): void {
   ctx.putImageData(new ImageData(new Uint8ClampedArray(image.data), image.width, image.height), 0, 0);
 }
 
-/** Live AVOXA picture: every update replaces the whole image with a sharper one in a short cross-fade. */
+/** Live AVOXA picture: every update replaces the whole image with a sharper one. */
 export function AvoxaLiveCanvas({
   status,
   isTxMonitor,
   maxHeightCss,
   offlineProgress,
   restoreProgress,
+  smoothTransition,
   subscribePicture,
 }: AvoxaLiveCanvasProps) {
   const { t } = useI18n();
   const baseRef = useRef<HTMLCanvasElement | null>(null);
   const topRef = useRef<HTMLCanvasElement | null>(null);
+  const smoothTransitionRef = useRef(smoothTransition);
+  smoothTransitionRef.current = smoothTransition;
   const [size, setSize] = useState({ width: 4, height: 3 });
 
   useEffect(() => {
@@ -66,6 +71,12 @@ export function AvoxaLiveCanvas({
 
         const { image } = picture;
         setSize({ width: image.width, height: image.height });
+        if (!smoothTransitionRef.current) {
+          top.style.transition = 'none';
+          top.style.opacity = '1';
+          paint(top, image);
+          return;
+        }
         // The picture shown so far moves to the back, the new one fades in above it
         if (base.width !== image.width || base.height !== image.height) {
           base.width = image.width;
@@ -134,7 +145,7 @@ export function AvoxaLiveCanvas({
       {restoreProgress !== null && !receiving ? (
         <AvoxaProgressBar key="restore" label={t.avoxa.restoring} value={restoreProgress} />
       ) : (
-        <AvoxaProgressBar key="receive" label={t.avoxa.stepPicture} value={status.pictureProgress} />
+        <AvoxaProgressBar key="receive" label={t.avoxa.stepPicture} value={status.pictureProgress} animated />
       )}
     </div>
   );

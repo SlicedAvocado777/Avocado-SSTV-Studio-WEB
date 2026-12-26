@@ -910,6 +910,7 @@ export function DecoderWorkspace({
         maxHeightCss={maxCanvasHeight}
         offlineProgress={offlineProgress}
         restoreProgress={getAvoxaRestoreProgress(gallery[0], avoxaRestoreProgress)}
+        smoothTransition={watermarkSettings.avoxaSmoothTransition}
         subscribePicture={subscribeAvoxaPicture}
       />
     ) : isWefax ? (

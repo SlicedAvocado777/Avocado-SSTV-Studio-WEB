@@ -402,6 +402,9 @@ export const ko: Messages = {
     livePreviewModeHint: '수신 화면에서 새 스캔 라인이 표시되는 방식을 설정합니다 (SSTV 및 WEFAX).',
     livePreviewScanline: '순차 스캔',
     livePreviewWaterfallUp: '워터폴 (위로)',
+    avoxaSmoothLabel: 'AVOXA 실시간 화면 부드러운 전환',
+    avoxaSmoothHint:
+      '수신 중 더 선명한 화면을 즉시 바꾸지 않고 서서히 전환합니다.',
     postDecodeSwitchLabel: '디코딩 완료 후 자동 이동',
     postDecodeSwitchHint:
       '프레임 디코딩이 끝나면 조정 탭으로 자동 전환할지 선택합니다 (전환 후에도 마이크 수신은 유지됩니다).',

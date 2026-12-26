@@ -181,7 +181,7 @@ export function HeaderBar({
             onClick={() => {
               setLangMenuOpen(false);
               setThemeMenuOpen(false);
-              openSettingsModal(null);
+              openSettingsModal('all');
             }}
             className="hidden min-h-[38px] min-w-[38px] items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2 text-[var(--ink-primary)] transition-opacity duration-300 hover:bg-[var(--bg-linen)] md:flex"
           >
@@ -349,7 +349,7 @@ export function HeaderBar({
               onClick={() => {
                 setLangMenuOpen(false);
                 setThemeMenuOpen(false);
-                openSettingsModal(null);
+                openSettingsModal('all');
               }}
               className="touch-target flex items-center justify-center text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)]"
             >

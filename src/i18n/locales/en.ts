@@ -406,6 +406,9 @@ export const en: Messages = {
       'Controls how incoming scanlines render on the live receiver canvas (SSTV & WEFAX).',
     livePreviewScanline: 'Scanline',
     livePreviewWaterfallUp: 'Waterfall (Up)',
+    avoxaSmoothLabel: 'Smooth transitions in the live AVOXA view',
+    avoxaSmoothHint:
+      'Fades in every sharper picture during reception instead of replacing it at once.',
     postDecodeSwitchLabel: 'After Decode Completes',
     postDecodeSwitchHint:
       'Choose whether to jump to the Adjust tab automatically when a frame finishes decoding (RX mic keeps listening in the background).',

@@ -395,6 +395,9 @@ export const zhTW: Messages = {
     livePreviewModeHint: '控制 SSTV 與 WEFAX 接收畫面中最新掃描線的推進方式。',
     livePreviewScanline: '逐行掃描',
     livePreviewWaterfallUp: '瀑布（向上）',
+    avoxaSmoothLabel: 'AVOXA 即時畫面平滑過渡',
+    avoxaSmoothHint:
+      '接收時，每次更新為更清晰的畫面都以淡入方式切換，而不是立即替換。',
     postDecodeSwitchLabel: '解碼完成後自動跳轉',
     postDecodeSwitchHint:
       '決定影像解碼完成時是否自動切至「調整」分頁（切換時解碼麥克風會保持背景監聽）。',
