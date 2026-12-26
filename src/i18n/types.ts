@@ -1,6 +1,6 @@
 import type { ModeFamily, ResampleMethod } from '../dsp';
 
-export type Locale = 'en' | 'zh-TW' | 'zh-CN' | 'ja' | 'de' | 'es' | 'ko' | 'fr';
+export type Locale = 'en' | 'zh-TW' | 'zh-CN' | 'ja' | 'de' | 'es' | 'ko' | 'fr' | 'ru';
 
 export const DEFAULT_LOCALE: Locale = 'en';
 
@@ -18,6 +18,7 @@ export const LOCALE_OPTIONS: readonly LocaleOption[] = [
   { code: 'es', nativeName: 'Español' },
   { code: 'ko', nativeName: '한국어' },
   { code: 'fr', nativeName: 'Français' },
+  { code: 'ru', nativeName: 'Русский' },
 ] as const;
 
 export interface Messages {

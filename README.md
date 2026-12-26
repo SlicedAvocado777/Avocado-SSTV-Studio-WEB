@@ -51,7 +51,7 @@ Built with a zero-dependency TypeScript DSP core, `AudioWorklet` microphone capt
 - **Adaptive Workspace & Visuals**:
   - Decode (default), Encode, and Adjust pages on desktop and mobile; switching between Decode and Encode automatically releases the microphone or stops playback.
   - **Spectrum & Waterfall**: Live 800–2600 Hz spectrum line (300–2700 Hz for AVOXA) with Dave Green Cubehelix waterfall spectrogram, VU meter, sample rate, and 1200/1500/1900/2300 Hz reference markers.
-  - **8 UI Languages & Dark Mode**: English (default), 繁體中文, 简体中文, 日本語, Deutsch, Español, 한국어, and Français; system-aware Light/Dark theme with manual override.
+  - **9 UI Languages & Dark Mode**: English (default), 繁體中文, 简体中文, 日本語, Deutsch, Español, 한국어, Français, and Русский; system-aware Light/Dark theme with manual override.
 
 ---
 

@@ -10,6 +10,7 @@ import { de } from './locales/de';
 import { es } from './locales/es';
 import { ko } from './locales/ko';
 import { fr } from './locales/fr';
+import { ru } from './locales/ru';
 
 export { DEFAULT_LOCALE, LOCALE_OPTIONS };
 export type { Locale, LocaleOption, Messages };
@@ -23,6 +24,7 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
   es,
   ko,
   fr,
+  ru,
 };
 
 const STORAGE_KEY = 'sstv-studio-locale';

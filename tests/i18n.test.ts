@@ -23,10 +23,10 @@ function extractPlaceholders(str: string): string[] {
 }
 
 describe('i18n Multi-Language Catalog', () => {
-  it('defaults to English and exposes all 8 requested locales', () => {
+  it('defaults to English and exposes all 9 requested locales', () => {
     expect(DEFAULT_LOCALE).toBe('en');
     const codes = LOCALE_OPTIONS.map((o) => o.code);
-    expect(codes).toEqual(['en', 'zh-TW', 'zh-CN', 'ja', 'de', 'es', 'ko', 'fr']);
+    expect(codes).toEqual(['en', 'zh-TW', 'zh-CN', 'ja', 'de', 'es', 'ko', 'fr', 'ru']);
   });
 
   it('has complete, non-empty translations with matching placeholders across all locales', () => {

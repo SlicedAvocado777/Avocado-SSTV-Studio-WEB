@@ -56,6 +56,12 @@
   --backdrop-scrim-soft: rgba(12, 11, 10, 0.58);
 }
 
+/* The CJK fonts above draw Cyrillic letters as wide as a Chinese character */
+:root:lang(ru) {
+  --font-serif: "Noto Serif", "PT Serif", Cambria, Georgia, serif;
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
+}
+
 @layer base {
   html {
     /* Pages with and without a scrollbar keep their content in the same place */
