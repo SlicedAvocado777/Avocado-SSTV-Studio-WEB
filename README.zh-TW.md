@@ -2,6 +2,8 @@
 
 [English](./README.md) | **繁體中文**
 
+使用須知：本專案是一個超級外行靠著內行指點vibe出來的神奇小項目，本來也是出於娛樂目的聯合兩個世界前三大super smart智慧體做出來的，不過後面功能越加越多，投入的時間也越來越多，Token也越燒越多就想說乾脆丟上來部署著玩，所以如果你用了有什麼意見可以提出來，別害羞
+
 **線上體驗（PWA）**：https://slicedavocado777.github.io/Avocado-SSTV-Studio-WEB/
 
 在瀏覽器中用聲音收發圖片的 App，支援 **SSTV**、**WEFAX**（短波天氣傳真），以及本專案自製的實驗性圖傳格式 **AVOXA**。
