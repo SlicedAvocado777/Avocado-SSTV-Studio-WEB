@@ -27,9 +27,15 @@ AVOXA is a picture format of our own for the same voice channel that SSTV uses. 
 | PD50: 320×256, 51 s | UQ47S: 640×480, 47 s |
 | PD160: 512×400, 162 s | UQ144S: 1280×960, 144 s |
 
-![PD50 and PD160 compared with AVOXA UQ47S and UQ144S](./docs/avoxa/comparison.webp)
+The same test card, received from a clean WAV file and in a simulation with noise at 20 dB and 10 dB SNR:
 
-*The same test card in a simulation with light noise (20 dB SNR).*
+**PD50 and UQ47S**
+
+![PD50 and AVOXA UQ47S: clean, 20 dB and 10 dB](./docs/avoxa/uq47s-pd50.webp)
+
+**PD160 and UQ144S**
+
+![PD160 and AVOXA UQ144S: clean, 20 dB and 10 dB](./docs/avoxa/uq144s-pd160.webp)
 
 **Pros**
 - More detail in the same time, so small text is easier to read
@@ -38,7 +44,7 @@ AVOXA is a picture format of our own for the same voice channel that SSTV uses. 
 
 **Cons**
 - Both sides need this app
-- Contours are slightly soft, plain areas can look a little blotchy, and small colored text loses some of its color
+- Contours are slightly soft, plain areas show a little noise, and small colored text loses some of its color
 - Not yet tested on the HF bands
 
 | Resolution at 4:3 | Color | Color, more fine detail | Black & white |
@@ -156,7 +162,7 @@ tests/         # Unit, loopback, noise and sync tests, golden WAV files from oth
 
 ### Prerequisites
 
-- Node.js 20+ and npm
+- Node.js 22.12+ and npm
 
 ### Install & Run Locally
 
