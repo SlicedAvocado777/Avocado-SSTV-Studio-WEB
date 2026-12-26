@@ -367,6 +367,7 @@ export interface Messages {
     readonly remaining: string;
     readonly lateJoinHint: string;
     readonly telemetryMode: string;
+    readonly telemetryPackets: string;
     readonly telemetrySnr: string;
     readonly adjustTitle: string;
     readonly adjustNote: string;

@@ -27,8 +27,18 @@ export function AvoxaTelemetryStrip({ status }: { readonly status: AvoxaDecoderS
     },
     { label: t.decoder.telemetryRxState, value: stateText, dot: true },
     {
-      label: t.avoxa.stepPicture,
-      value: status.mode ? `${Math.round(status.pictureProgress * 100)}%` : '--',
+      label: t.avoxa.telemetryPackets,
+      value: status.mode ? (
+        <>
+          {status.usableFrames} /{' '}
+          <span className={status.lostFrames > 0 ? 'text-[var(--accent-terracotta-text)]' : undefined}>
+            {status.lostFrames}
+          </span>{' '}
+          / {status.totalFrames}
+        </>
+      ) : (
+        '--'
+      ),
     },
     {
       label: t.avoxa.telemetrySnr,

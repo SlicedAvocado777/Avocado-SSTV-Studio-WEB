@@ -97,6 +97,10 @@ export interface AvoxaDecoderStatus {
   readonly currentFrame: number;
   readonly totalFrames: number;
   readonly remainingMs: number;
+  /** Frames received well enough to use, out of those sent so far. */
+  readonly usableFrames: number;
+  /** Frames sent so far that were missed (also before a Late-Join) or drowned in noise. */
+  readonly lostFrames: number;
   /** Share `0..1` of the picture frames received so far. */
   readonly pictureProgress: number;
   readonly estimatedSnrDb: number;
@@ -116,7 +120,12 @@ export interface AvoxaDecodedFrame {
   readonly image: ImageBuffer;
   readonly width: number;
   readonly height: number;
+  /** All demodulated frames, however noisy. */
   readonly receivedFrames: number;
+  /** Frames received well enough to use. */
+  readonly usableFrames: number;
+  /** Frames up to the last one received that were missed or drowned in noise. */
+  readonly lostFrames: number;
   readonly receivedPictureFrames: number;
   /** `false` until a beacon delivered the picture statistics: the picture is still meaningless. */
   readonly baseReady: boolean;

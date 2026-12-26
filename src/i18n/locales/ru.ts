@@ -383,6 +383,7 @@ export const ru: Messages = {
     remaining: 'осталось {seconds} с',
     lateJoinHint: 'Приём начат посреди передачи: изображение может остаться чуть мягче.',
     telemetryMode: 'Режим',
+    telemetryPackets: 'Пакеты: принято / потеряно / всего',
     telemetrySnr: 'SNR / сдвиг / такт',
     adjustTitle: 'Улучшение и шум AVOXA',
     adjustNote:

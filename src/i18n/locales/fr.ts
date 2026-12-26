@@ -379,6 +379,7 @@ export const fr: Messages = {
     remaining: 'reste {seconds} s',
     lateJoinHint: 'Réception en cours d’émission : l’image peut rester un peu plus douce.',
     telemetryMode: 'Mode',
+    telemetryPackets: 'Paquets OK / perdus / total',
     telemetrySnr: 'SNR / Décalage / Horloge',
     adjustTitle: 'Affinage et bruit AVOXA',
     adjustNote:

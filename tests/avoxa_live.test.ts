@@ -121,6 +121,31 @@ describe('Avoxa live decoder', () => {
     expect(Math.abs(frames[0].estimatedSnrDb - offline.estimatedSnrDb)).toBeLessThan(0.5);
   });
 
+  it('counts packets that arrived, dropped out or were sent before joining', () => {
+    const counts = ({ usableFrames, lostFrames }: AvoxaDecodedFrame | AvoxaDecoderStatus) => [usableFrames, lostFrames];
+    const clean = listen(join(noise(1), send('avoxa_uq9'), noise(1)));
+    expect(counts(clean.frames[0])).toEqual([55, 0]);
+    expect(counts(clean.decoder.getStatus())).toEqual([55, 0]);
+
+    // One second without a signal: 6.25 packets of 160 ms, up to 8 of them touched
+    const gap = send('avoxa_uq13');
+    gap.set(noise(1, 16000, 2), 16000 * 6);
+    const { updates, frames } = listen(join(noise(1), gap, noise(1)));
+    expect(counts(updates[0].status)[1]).toBe(0);
+    for (const { status } of updates) {
+      expect(status.usableFrames + status.lostFrames).toBeLessThanOrEqual(status.totalFrames);
+    }
+    expect(frames[0].lostFrames).toBeGreaterThanOrEqual(5);
+    expect(frames[0].lostFrames).toBeLessThanOrEqual(9);
+    expect(frames[0].usableFrames + frames[0].lostFrames).toBe(79);
+
+    // Joined after 5 s: 0.64 s of preamble and at least 27 packets were missed
+    const late = listen(join(send('avoxa_uq13').subarray(16000 * 5), noise(1)));
+    expect(late.frames[0].lateJoin).toBe(true);
+    expect(late.frames[0].lostFrames).toBeGreaterThanOrEqual(27);
+    expect(late.frames[0].usableFrames + late.frames[0].lostFrames).toBe(79);
+  });
+
   it('works at the native rates of phones and sound cards', () => {
     for (const sampleRate of [44100, 48000]) {
       const { frames } = listen(join(noise(0.7, sampleRate), send('avoxa_uq9', sampleRate), noise(0.6, sampleRate)), sampleRate);

@@ -1110,6 +1110,9 @@ function equalizeBlock256(
 
 // ---- Complete Frame-by-Frame Receiver Session ----
 
+/** Blocks below this SNR carry more noise than picture and count as lost. */
+export const AVOXA_MIN_USABLE_SNR_DB = 3;
+
 export interface DemodulatedFrameBlock {
   readonly frameIndex: number;
   readonly dataRe: Float32Array; // length 220
@@ -2260,7 +2263,7 @@ export function receiveLockedAvoxa(
   }
   let used = timing;
   // Devices still settling: only tried when many blocks came out unusable, and it must clearly win
-  const unusable = received.frames.filter((f) => f.frameSnrDb < 3).length;
+  const unusable = received.frames.filter((f) => f.frameSnrDb < AVOXA_MIN_USABLE_SNR_DB).length;
   if (unusable > 0.1 * received.frames.length) {
     const raw = matchedAt(lock.cfoHz);
     const lockedBlock = lateJoin ? header.beaconSlot * AVOXA_BEACON_PERIOD + 9 - startFrameIdx : 0;

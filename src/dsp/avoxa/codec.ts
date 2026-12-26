@@ -40,6 +40,7 @@ import {
   toAvoxaHeaderSlot,
 } from './modes';
 import {
+  AVOXA_MIN_USABLE_SNR_DB,
   AVOXA_UW_IM,
   AVOXA_UW_RE,
   basebandToPassbandAudio,
@@ -185,9 +186,13 @@ export function decodeReceivedAvoxa(rx: AvoxaModemRxResult | null): AvoxaDecoded
   const pictureBlocks = new Array<DemodulatedFrameBlock | undefined>(mode.pictureFrames).fill(undefined);
   const sideInfoLlrs = new Float32Array(AVOXA_SIDE_INFO_SYMS * 2);
   let receivedPictureFrames = 0;
+  let usableFrames = 0;
+  let sentFrames = 0;
   for (const blk of rx.frames) {
     const f = blk.frameIndex;
     if (f < 0 || f >= mode.totalFrames) continue;
+    sentFrames = Math.max(sentFrames, f + 1);
+    if (blk.frameSnrDb >= AVOXA_MIN_USABLE_SNR_DB) usableFrames++;
     if (isAvoxaBeaconFrame(f)) {
       accumulateSideInfo(sideInfoLlrs, blk.dataRe, blk.dataIm, BEACON_SIDE_INFO_AT, blk.symbolSnr);
     } else {
@@ -207,6 +212,8 @@ export function decodeReceivedAvoxa(rx: AvoxaModemRxResult | null): AvoxaDecoded
     width,
     height,
     receivedFrames: rx.frames.length,
+    usableFrames,
+    lostFrames: sentFrames - usableFrames,
     receivedPictureFrames,
     baseReady: sideBits !== null && receivedPictureFrames > 0,
     totalFrames: mode.totalFrames,

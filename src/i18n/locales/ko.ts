@@ -377,6 +377,7 @@ export const ko: Messages = {
     remaining: '{seconds}초 남음',
     lateJoinHint: '도중 수신: 이미지가 조금 부드럽게 보일 수 있습니다.',
     telemetryMode: '모드',
+    telemetryPackets: '패킷 수신 / 손실 / 전체',
     telemetrySnr: 'SNR / 주파수 편차 / 클록',
     adjustTitle: 'AVOXA 다듬기 및 노이즈',
     adjustNote: 'AVOXA는 기울기와 위치를 자동 보정하므로 기하 조정이 필요 없습니다.',

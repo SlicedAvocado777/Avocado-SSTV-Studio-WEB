@@ -379,6 +379,7 @@ export const en: Messages = {
     remaining: '{seconds} s left',
     lateJoinHint: 'Joined mid-transmission: the picture may stay slightly softer.',
     telemetryMode: 'Mode',
+    telemetryPackets: 'Packets OK / Lost / Total',
     telemetrySnr: 'SNR / Offset / Clock',
     adjustTitle: 'AVOXA Refinement & Noise',
     adjustNote:

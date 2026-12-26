@@ -370,6 +370,7 @@ export const zhCN: Messages = {
     remaining: '剩余 {seconds} 秒',
     lateJoinHint: '中途加入接收：画面可能稍微柔和一些。',
     telemetryMode: '模式',
+    telemetryPackets: '数据包 收到 / 丢失 / 总数',
     telemetrySnr: 'SNR / 频偏 / 时钟',
     adjustTitle: 'AVOXA 精修与降噪',
     adjustNote: 'AVOXA 会自动校正倾斜与位置，不需要几何调整。',

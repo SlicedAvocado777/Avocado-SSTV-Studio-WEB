@@ -375,6 +375,7 @@ export const ja: Messages = {
     remaining: '残り {seconds} 秒',
     lateJoinHint: '途中から受信：画像が少しぼやけることがあります。',
     telemetryMode: 'モード',
+    telemetryPackets: 'パケット 受信 / 欠落 / 全体',
     telemetrySnr: 'SNR / 周波数偏差 / クロック',
     adjustTitle: 'AVOXA 仕上げとノイズ低減',
     adjustNote: 'AVOXA は傾きと位置を自動補正するため、幾何調整は不要です。',
