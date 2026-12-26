@@ -38,8 +38,8 @@ export default defineConfig({
         'icons/apple-touch-icon-180.png',
       ],
       workbox: {
-        // Ensure HTML, JS (including Web Worker & AudioWorklet bundles), CSS, icons, offline pixel font & manifest are precached
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest,woff2}'],
+        // Ensure HTML, JS (including Web Worker & AudioWorklet bundles), CSS, icons, offline pixel fonts, their licenses & manifest are precached
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest,woff2,txt}'],
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,

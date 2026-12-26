@@ -9,7 +9,9 @@ export type WatermarkDateFormat =
   | 'slash-hm'
   | 'date-only'
   | 'time-only';
-export type WatermarkFontStyle = 'pixel' | 'smooth';
+/** `'pixel'` is Cubic 11; the name is kept for stored settings. */
+export type WatermarkPixelFont = 'pixel' | 'galmuri9' | 'vga';
+export type WatermarkFontStyle = WatermarkPixelFont | 'smooth';
 /** Size of the smooth font. */
 export type WatermarkFontSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 /** Size of the pixel font: output pixels per font pixel. */
@@ -76,10 +78,51 @@ export const WATERMARK_STORAGE_KEY = 'sstv-studio-watermark-settings';
 
 export const WATERMARK_SEPARATOR_PRESETS: readonly string[] = [' | ', ' · ', ' - ', ' / '];
 
-// Cubic 11 is derived from M+ gothic 12r: 11x11 glyph inside an exact 12px em grid.
-// Rasterizing at 12px (and integer multiples 12*k) yields 0.000 subpixel antialiasing loss.
-export const PIXEL_FONT_NATIVE_PX = 12;
-export const PIXEL_FONT_FAMILY = '"Cubic 11", monospace';
+interface PixelFontSpec {
+  readonly label: string;
+  /** Em size at which every font pixel covers exactly one output pixel. */
+  readonly nativePx: number;
+  /** Characters missing from the first family come from Cubic 11, resized in CSS to its own 12px grid. */
+  readonly family: string;
+  readonly padY: number;
+  readonly lineHeight: number;
+  /** Distance from the top of a line to the baseline. */
+  readonly baseline: number;
+  /** Pixel set inside `0`, from its left edge and up from the baseline, in fonts that draw `0` like `O`. */
+  readonly zeroDot?: readonly [x: number, up: number];
+}
+
+export const PIXEL_FONTS: Readonly<Record<WatermarkPixelFont, PixelFontSpec>> = {
+  pixel: {
+    label: 'Cubic 11',
+    nativePx: 12,
+    family: '"Cubic 11", monospace',
+    padY: 3,
+    lineHeight: 15,
+    baseline: 10,
+  },
+  galmuri9: {
+    label: 'Galmuri9',
+    nativePx: 10,
+    family: '"Galmuri9", "Cubic 11 at 10px", monospace',
+    padY: 3,
+    lineHeight: 12,
+    baseline: 10,
+    zeroDot: [2, 5],
+  },
+  vga: {
+    label: 'VGA 8×16',
+    nativePx: 16,
+    family: '"WebPlus IBM VGA 8x16", "Cubic 11 at 16px", monospace',
+    padY: 2,
+    lineHeight: 16,
+    baseline: 12,
+  },
+};
+
+export function isPixelFont(style: WatermarkFontStyle): style is WatermarkPixelFont {
+  return style !== 'smooth';
+}
 
 export const WATERMARK_PIXEL_SCALES: readonly WatermarkPixelScale[] = [1, 2, 3, 4, 5];
 
@@ -134,7 +177,7 @@ const VALID_DATE_FORMATS = new Set<WatermarkDateFormat>([
   'date-only',
   'time-only',
 ]);
-const VALID_FONT_STYLES = new Set<WatermarkFontStyle>(['pixel', 'smooth']);
+const VALID_FONT_STYLES = new Set<WatermarkFontStyle>(['pixel', 'galmuri9', 'vga', 'smooth']);
 const VALID_FONT_SIZES = new Set<WatermarkFontSize>(['xs', 'sm', 'md', 'lg', 'xl']);
 const VALID_PIXEL_SCALES = new Set<WatermarkPixelScale>(WATERMARK_PIXEL_SCALES);
 const VALID_ALIGNMENTS = new Set<WatermarkAlignment>(['left', 'center', 'right']);
@@ -273,25 +316,30 @@ export function sanitizeWatermarkSettings(raw: unknown): WatermarkSettings {
   };
 }
 
-let pixelFontLoadPromise: Promise<boolean> | null = null;
+const pixelFontLoads = new Map<WatermarkPixelFont, Promise<boolean>>();
 
-/**
- * Ensures the locally bundled Cubic 11 WOFF2 font is loaded before Canvas rasterization.
- */
-export function ensurePixelWatermarkFontLoaded(): Promise<boolean> {
+/** Loads the bundled files of a pixel font before it is drawn. Nothing to do for the smooth font. */
+export function ensureWatermarkFontLoaded(fontStyle: WatermarkFontStyle): Promise<boolean> {
+  if (!isPixelFont(fontStyle)) return Promise.resolve(true);
   if (typeof document === 'undefined' || !document.fonts?.load) {
     return Promise.resolve(false);
   }
-  if (document.fonts.check(`400 ${PIXEL_FONT_NATIVE_PX}px "Cubic 11"`)) {
-    return Promise.resolve(true);
+  let load = pixelFontLoads.get(fontStyle);
+  if (!load) {
+    load = document.fonts
+      .load(
+        buildWatermarkFontCss(PIXEL_FONTS[fontStyle].nativePx, fontStyle),
+        'Avocado SSTV 0123456789 繁體簡体日本',
+      )
+      .then((faces) => faces.length > 0)
+      .catch(() => false)
+      .then((loaded) => {
+        if (!loaded) pixelFontLoads.delete(fontStyle);
+        return loaded;
+      });
+    pixelFontLoads.set(fontStyle, load);
   }
-  if (!pixelFontLoadPromise) {
-    pixelFontLoadPromise = document.fonts
-      .load(`400 ${PIXEL_FONT_NATIVE_PX}px "Cubic 11"`, 'Avocado SSTV 0123456789 繁體簡体日本')
-      .then((faces) => faces.length > 0 || document.fonts.check(`400 ${PIXEL_FONT_NATIVE_PX}px "Cubic 11"`))
-      .catch(() => false);
-  }
-  return pixelFontLoadPromise;
+  return load;
 }
 
 function pad2(n: number): string {
@@ -431,7 +479,7 @@ export function computeWatermarkFontPx(
   { fontStyle, fontSize, pixelScale }: Pick<WatermarkSettings, 'fontStyle' | 'fontSize' | 'pixelScale'>,
   sourceWidth: number,
 ): number {
-  if (fontStyle === 'pixel') return pixelScale * PIXEL_FONT_NATIVE_PX;
+  if (isPixelFont(fontStyle)) return pixelScale * PIXEL_FONTS[fontStyle].nativePx;
   const spec = SMOOTH_FONT_SIZE_SPEC[fontSize];
   return Math.max(spec.minPx, Math.round(sourceWidth * spec.ratio));
 }
@@ -440,8 +488,8 @@ export function buildWatermarkFontCss(
   fontPx: number,
   fontStyle: WatermarkFontStyle = 'smooth',
 ): string {
-  if (fontStyle === 'pixel') {
-    return `400 ${fontPx}px ${PIXEL_FONT_FAMILY}`;
+  if (isPixelFont(fontStyle)) {
+    return `400 ${fontPx}px ${PIXEL_FONTS[fontStyle].family}`;
   }
   return `500 ${fontPx}px "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, "Noto Sans TC", "PingFang TC", "Hiragino Sans", "Malgun Gothic", sans-serif`;
 }
@@ -552,8 +600,6 @@ const EMPTY_LAYOUT: WatermarkLayoutMetrics = {
 };
 
 const PIXEL_BASE_PAD_X = 4;
-const PIXEL_BASE_PAD_Y = 3;
-const PIXEL_BASE_LINE_HEIGHT = 15;
 const PIXEL_BASE_BORDER_HEIGHT = 1;
 
 /** Lays the text out in a bar as wide as the exported picture (`barWidth`). */
@@ -565,21 +611,22 @@ export function computeWatermarkLayout(
   measureText: (sample: string) => number,
 ): WatermarkLayoutMetrics {
   const fontPx = computeWatermarkFontPx(settings, sourceWidth);
-  if (settings.fontStyle === 'pixel') {
+  if (isPixelFont(settings.fontStyle)) {
     const { pixelScale } = settings;
-    const baseWidth = Math.max(PIXEL_FONT_NATIVE_PX, Math.floor(barWidth / pixelScale));
-    const maxBaseTextWidth = Math.max(PIXEL_FONT_NATIVE_PX, baseWidth - PIXEL_BASE_PAD_X * 2);
+    const font = PIXEL_FONTS[settings.fontStyle];
+    const baseWidth = Math.max(font.nativePx, Math.floor(barWidth / pixelScale));
+    const maxBaseTextWidth = Math.max(font.nativePx, baseWidth - PIXEL_BASE_PAD_X * 2);
     const lines = wrapWatermarkLines(text, maxBaseTextWidth, measureText);
     const baseBarHeight =
       lines.length > 0
-        ? PIXEL_BASE_BORDER_HEIGHT + PIXEL_BASE_PAD_Y * 2 + lines.length * PIXEL_BASE_LINE_HEIGHT
+        ? PIXEL_BASE_BORDER_HEIGHT + font.padY * 2 + lines.length * font.lineHeight
         : 0;
     return {
       fontPx,
       pixelScale,
       padX: PIXEL_BASE_PAD_X * pixelScale,
-      padY: PIXEL_BASE_PAD_Y * pixelScale,
-      lineHeight: PIXEL_BASE_LINE_HEIGHT * pixelScale,
+      padY: font.padY * pixelScale,
+      lineHeight: font.lineHeight * pixelScale,
       barHeight: baseBarHeight * pixelScale,
       lines,
     };
@@ -645,7 +692,7 @@ function measurePixelTextWidth(ctx: CanvasRenderingContext2D, text: string): num
 
 /**
  * Draws the footer bar at `yOffset` onto `ctx` (width `drawW`), supporting both:
- * - `'pixel'`: 12px native Cubic 11 glyph-by-glyph integer-snapped rasterization + 1-bit binary threshold + nearest-neighbor integer upscale
+ * - pixel fonts: glyph-by-glyph integer-snapped rasterization + 1-bit binary threshold + nearest-neighbor integer upscale
  * - `'smooth'`: standard anti-aliased monospace/sans text
  */
 function paintFooterBar(
@@ -659,9 +706,10 @@ function paintFooterBar(
 
   const palette = getFooterPalette(settings.theme);
 
-  if (settings.fontStyle === 'pixel') {
+  if (isPixelFont(settings.fontStyle)) {
+    const font = PIXEL_FONTS[settings.fontStyle];
     const scale = layout.pixelScale;
-    const baseW = Math.max(PIXEL_FONT_NATIVE_PX, Math.floor(drawW / scale));
+    const baseW = Math.max(font.nativePx, Math.floor(drawW / scale));
     const baseH = Math.max(1, Math.round(layout.barHeight / scale));
 
     if (!sharedPixelTextCanvas) {
@@ -674,11 +722,11 @@ function paintFooterBar(
     const offCtx = sharedPixelTextCanvas.getContext('2d', { willReadFrequently: true });
     if (!offCtx) return;
 
-    // 1. Render text glyph-by-glyph at Cubic 11's native 12px em grid on exact integer (x, y).
+    // 1. Render text glyph-by-glyph at the font's native em size on exact integer (x, y).
     // Stepping each character with Math.round(advance) prevents iOS Safari / CoreText subpixel
     // advance accumulation from drifting by 0.5px mid-line and clipping 1px vertical stems.
     offCtx.clearRect(0, 0, baseW, baseH);
-    offCtx.font = buildWatermarkFontCss(PIXEL_FONT_NATIVE_PX, 'pixel');
+    offCtx.font = buildWatermarkFontCss(font.nativePx, settings.fontStyle);
     offCtx.fillStyle = '#ffffff';
     offCtx.textAlign = 'left';
     offCtx.textBaseline = 'alphabetic';
@@ -700,9 +748,12 @@ function paintFooterBar(
       } else {
         cursorX = PIXEL_BASE_PAD_X;
       }
-      const yBase = textTopOffset + PIXEL_BASE_PAD_Y + i * PIXEL_BASE_LINE_HEIGHT + 10;
+      const yBase = textTopOffset + font.padY + i * font.lineHeight + font.baseline;
       for (const ch of Array.from(line)) {
         offCtx.fillText(ch, cursorX, yBase);
+        if (ch === '0' && font.zeroDot) {
+          offCtx.fillRect(cursorX + font.zeroDot[0], yBase - font.zeroDot[1], 1, 1);
+        }
         cursorX += Math.max(1, Math.round(offCtx.measureText(ch).width));
       }
     }
@@ -814,8 +865,10 @@ function measureLayoutForCanvas(
   settings: WatermarkSettings,
 ): WatermarkLayoutMetrics {
   if (caption.length === 0) return EMPTY_LAYOUT;
-  const isPixel = settings.fontStyle === 'pixel';
-  const measurePx = isPixel ? PIXEL_FONT_NATIVE_PX : computeWatermarkFontPx(settings, sourceWidth);
+  const isPixel = isPixelFont(settings.fontStyle);
+  const measurePx = isPixelFont(settings.fontStyle)
+    ? PIXEL_FONTS[settings.fontStyle].nativePx
+    : computeWatermarkFontPx(settings, sourceWidth);
   ctx.font = buildWatermarkFontCss(measurePx, settings.fontStyle);
   if (isPixel && 'fontKerning' in ctx) {
     (ctx as CanvasRenderingContext2D & { fontKerning?: string }).fontKerning = 'none';

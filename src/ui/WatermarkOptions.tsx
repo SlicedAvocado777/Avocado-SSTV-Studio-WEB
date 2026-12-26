@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlignCenter, AlignLeft, AlignRight } from 'lucide-react';
-import { useI18n } from '../i18n';
+import { formatMessage, useI18n } from '../i18n';
 import {
+  PIXEL_FONTS,
   WATERMARK_PIXEL_SCALES,
   WATERMARK_SEPARATOR_PRESETS,
   buildWatermarkText,
   formatWatermarkTimestamp,
+  isPixelFont,
   renderWatermarkFooterPreviewToCanvas,
   useWatermarkSettings,
 } from '../settings';
@@ -31,6 +33,30 @@ const DATE_FORMAT_OPTIONS: readonly WatermarkDateFormat[] = [
   'time-only',
 ];
 
+const PIXEL_FONT_CREDITS = [
+  {
+    name: 'Cubic 11',
+    author: 'ACh, Cubic 11 Project Authors',
+    source: 'https://github.com/ACh-K/Cubic-11',
+    license: 'SIL OFL 1.1',
+    licenseFile: new URL('../assets/fonts/LICENSE-Cubic-11.txt', import.meta.url).href,
+  },
+  {
+    name: 'Galmuri9',
+    author: 'Lee Minseo (quiple)',
+    source: 'https://github.com/quiple/galmuri',
+    license: 'SIL OFL 1.1',
+    licenseFile: new URL('../assets/fonts/LICENSE-Galmuri9.txt', import.meta.url).href,
+  },
+  {
+    name: 'WebPlus IBM VGA 8x16',
+    author: 'VileR',
+    source: 'https://int10h.org/oldschool-pc-fonts/',
+    license: 'CC BY-SA 4.0',
+    licenseFile: new URL('../assets/fonts/LICENSE-WebPlus-IBM-VGA-8x16.txt', import.meta.url).href,
+  },
+] as const;
+
 /** Text size buttons of the chosen font, also shown on the Adjust page. */
 export function WatermarkFontSizePicker() {
   const { t } = useI18n();
@@ -43,7 +69,7 @@ export function WatermarkFontSizePicker() {
     { id: 'xl', label: t.settings.fontSizeXl },
   ];
   const options =
-    settings.fontStyle === 'pixel'
+    isPixelFont(settings.fontStyle)
       ? WATERMARK_PIXEL_SCALES.map((scale) => ({
           label: `${scale}×`,
           chosen: settings.pixelScale === scale,
@@ -83,7 +109,7 @@ interface WatermarkOptionsProps {
 /** All watermark options with a live preview strip. */
 export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
   const { t } = useI18n();
-  const { settings, pixelFontReady, updateSettings } = useWatermarkSettings();
+  const { settings, watermarkFontReady, updateSettings } = useWatermarkSettings();
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [previewMetrics, setPreviewMetrics] = useState<WatermarkLayoutMetrics | null>(null);
 
@@ -107,13 +133,16 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
     );
     // Wide pictures are shown smaller than they are; dropping whole pixels then would garble the letters
     const enlarged = canvas.clientWidth * window.devicePixelRatio >= canvas.width;
-    canvas.style.imageRendering = settings.fontStyle === 'pixel' && enlarged ? 'pixelated' : 'auto';
+    canvas.style.imageRendering = isPixelFont(settings.fontStyle) && enlarged ? 'pixelated' : 'auto';
     setPreviewMetrics(metrics);
-  }, [previewCaption, settings, meta, pixelFontReady]);
+  }, [previewCaption, settings, meta, watermarkFontReady]);
 
   const fontStyleOptions: ReadonlyArray<{ readonly id: WatermarkFontStyle; readonly label: string }> =
     [
-      { id: 'pixel', label: t.settings.fontStylePixel },
+      ...(['pixel', 'galmuri9', 'vga'] as const).map((id) => ({
+        id,
+        label: formatMessage(t.settings.fontStylePixel, { font: PIXEL_FONTS[id].label }),
+      })),
       { id: 'smooth', label: t.settings.fontStyleSmooth },
     ];
 
@@ -171,7 +200,7 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
           {previewMetrics && (
             <span className="font-mono tabular-nums">
               {meta.previewSize.barWidth}px ·{' '}
-              {settings.fontStyle === 'pixel'
+              {isPixelFont(settings.fontStyle)
                 ? `${previewMetrics.fontPx}px (${previewMetrics.pixelScale}×)`
                 : `${previewMetrics.fontPx}px`}
             </span>
@@ -370,7 +399,7 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
           </div>
         </div>
 
-        {/* Font Style (Pixel Cubic 11 vs Smooth Mono) */}
+        {/* Font Style */}
         <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-center">
           <span className="text-xs text-[var(--ink-primary)]">{t.settings.fontStyleLabel}</span>
           <div className="grid grid-cols-2 rounded-[2px] border border-[var(--border-hairline)] text-xs">
@@ -487,6 +516,26 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
           </div>
         </div>
       </div>
+
+      {/* Credits and licenses of the bundled fonts */}
+      <details className="mt-5 border-t border-[var(--border-hairline)] pt-3 text-[11px] text-[var(--ink-secondary)]">
+        <summary className="cursor-pointer py-1 hover:text-[var(--ink-primary)]">
+          {t.settings.fontLicenses}
+        </summary>
+        <ul className="mt-1.5 space-y-1.5 leading-relaxed">
+          {PIXEL_FONT_CREDITS.map((font) => (
+            <li key={font.name}>
+              <a href={font.source} target="_blank" rel="noreferrer" className="underline hover:text-[var(--ink-primary)]">
+                {font.name}
+              </a>{' '}
+              © {font.author} ·{' '}
+              <a href={font.licenseFile} target="_blank" rel="noreferrer" className="underline hover:text-[var(--ink-primary)]">
+                {font.license}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </details>
     </>
   );
 }

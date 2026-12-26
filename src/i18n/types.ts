@@ -424,6 +424,7 @@ export interface Messages {
     readonly fontStyleLabel: string;
     readonly fontStylePixel: string;
     readonly fontStyleSmooth: string;
+    readonly fontLicenses: string;
     readonly separatorLabel: string;
     readonly separatorCustomPlaceholder: string;
     readonly fontSizeLabel: string;

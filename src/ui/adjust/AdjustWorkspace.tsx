@@ -42,7 +42,7 @@ import {
   PROTOCOL_UPSCALE_KEYS,
   EXPORT_UPSCALE_FACTORS,
   buildExportFilename,
-  ensurePixelWatermarkFontLoaded,
+  ensureWatermarkFontLoaded,
   renderExportDataUrl,
   renderImageWithWatermarkToCanvas,
   resolveSafeUpscaleFactor,
@@ -198,7 +198,7 @@ export function AdjustWorkspace({
   const { t } = useI18n();
   const {
     settings: watermarkSettings,
-    pixelFontReady,
+    watermarkFontReady,
     updateSettings: updateWatermarkSettings,
     openSettingsModal,
   } = useWatermarkSettings();
@@ -548,7 +548,7 @@ export function AdjustWorkspace({
   useEffect(() => {
     if (!item) return;
     renderPreviewRef.current(latestPaintedImageRef.current ?? item.image);
-  }, [watermarkSettings, pixelFontReady, forceAspect43, item?.mode.name, item?.timestamp, item?.frameId]);
+  }, [watermarkSettings, watermarkFontReady, forceAspect43, item?.mode.name, item?.timestamp, item?.frameId]);
 
   const handleFileImport = async (file: File | null | undefined) => {
     if (!file) return;
@@ -1106,9 +1106,7 @@ export function AdjustWorkspace({
   };
 
   const handleDownload = async (format: 'png' | 'jpg') => {
-    if (watermarkSettings.enabled && watermarkSettings.fontStyle === 'pixel') {
-      await ensurePixelWatermarkFontLoaded();
-    }
+    if (watermarkSettings.enabled) await ensureWatermarkFontLoaded(watermarkSettings.fontStyle);
     const fullImage = await ensureLatestFullImage();
     const res = triggerImageDownload(
       { ...item, image: fullImage },
@@ -1125,9 +1123,7 @@ export function AdjustWorkspace({
 
   const handleWebShare = async () => {
     try {
-      if (watermarkSettings.enabled && watermarkSettings.fontStyle === 'pixel') {
-        await ensurePixelWatermarkFontLoaded();
-      }
+      if (watermarkSettings.enabled) await ensureWatermarkFontLoaded(watermarkSettings.fontStyle);
       const fullImage = await ensureLatestFullImage();
       const exported = renderExportDataUrl(fullImage, {
         format: 'image/png',
@@ -1168,9 +1164,7 @@ export function AdjustWorkspace({
 
   const handleCopyImage = async () => {
     try {
-      if (watermarkSettings.enabled && watermarkSettings.fontStyle === 'pixel') {
-        await ensurePixelWatermarkFontLoaded();
-      }
+      if (watermarkSettings.enabled) await ensureWatermarkFontLoaded(watermarkSettings.fontStyle);
       const fullImage = await ensureLatestFullImage();
       const exported = renderExportDataUrl(fullImage, {
         format: 'image/png',

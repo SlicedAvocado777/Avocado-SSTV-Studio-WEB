@@ -195,3 +195,17 @@ Copyright (C) 2026 SlicedAvocado
 本程式為自由軟體：您可以依據自由軟體基金會（Free Software Foundation）所發布之 **GNU Affero 通用公共授權條款（GNU Affero General Public License）** 第 3 版（或您選擇的任何更新版本）之條款重新散布及／或修改本程式。
 
 完整授權條款請見 [LICENSE](./LICENSE)。
+
+### 第三方字型
+
+`src/assets/fonts/` 內的浮水印點陣字型為獨立著作，**不屬於** AGPL 授權範圍，各自保留原本的授權：
+
+| 字型 | 著作權 | 授權 |
+|---|---|---|
+| [Cubic 11](https://github.com/ACh-K/Cubic-11) | © 2022–2025 ACh, © 2022 Cubic 11 Project Authors | [SIL OFL 1.1](./src/assets/fonts/LICENSE-Cubic-11.txt) |
+| [Galmuri9](https://github.com/quiple/galmuri) | © 2019–2025 Lee Minseo (quiple) | [SIL OFL 1.1](./src/assets/fonts/LICENSE-Galmuri9.txt) |
+| [WebPlus IBM VGA 8x16](https://int10h.org/oldschool-pc-fonts/) | © 2020 VileR (The Ultimate Oldschool PC Font Pack v2.2) | [CC BY-SA 4.0](./src/assets/fonts/LICENSE-WebPlus-IBM-VGA-8x16.txt) |
+
+Cubic 11 與 Galmuri9 未經修改直接收錄；VGA 字型僅由 WOFF 轉換為 WOFF2，字形未變更。授權全文會隨每次建置一併發布，並可由程式內的 **設定 → 點陣字型授權** 開啟。
+
+IBM 為 International Business Machines Corporation 之商標，此處僅用於說明字形來源；本專案與 IBM 無任何關聯，亦未獲其背書。

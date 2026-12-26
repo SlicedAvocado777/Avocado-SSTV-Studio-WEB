@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_WATERMARK_SETTINGS,
+  PIXEL_FONTS,
   WATERMARK_PIXEL_SCALES,
   buildExportFilename,
   buildWatermarkText,
@@ -167,16 +169,32 @@ describe('Decoded Image Watermark & Settings', () => {
     expect(longLayout.barHeight).toBeGreaterThan(shortLayout.barHeight);
   });
 
-  it('draws the pixel font at the chosen magnification of its 12px grid, whatever the picture size', () => {
+  it('draws every pixel font at the chosen magnification of its own grid, whatever the picture size', () => {
     const measure = (s: string) => Array.from(s).length * 7;
     const text = 'AvoSSTV | Robot 36 Color | 2026-12-13 04:05:09 UTC | BV2XX | 繁體中文備註測試';
-    for (const pixelScale of WATERMARK_PIXEL_SCALES) {
-      const settings = { fontStyle: 'pixel', fontSize: 'xl', pixelScale } as const;
-      for (const width of [160, 320, 640, 1809]) {
-        const layout = computeWatermarkLayout(width, width, text, settings, measure);
-        expect([layout.pixelScale, layout.fontPx]).toEqual([pixelScale, 12 * pixelScale]);
-        expect(layout.barHeight).toBe((1 + 2 * 3 + layout.lines.length * 15) * pixelScale);
+    for (const [fontStyle, nativePx, padY, lineHeight] of [
+      ['pixel', 12, 3, 15],
+      ['galmuri9', 10, 3, 12],
+      ['vga', 16, 2, 16],
+    ] as const) {
+      expect(sanitizeWatermarkSettings({ fontStyle }).fontStyle).toBe(fontStyle);
+      for (const pixelScale of WATERMARK_PIXEL_SCALES) {
+        const settings = { fontStyle, fontSize: 'xl', pixelScale } as const;
+        for (const width of [160, 320, 640, 1809]) {
+          const layout = computeWatermarkLayout(width, width, text, settings, measure);
+          expect([layout.pixelScale, layout.fontPx]).toEqual([pixelScale, nativePx * pixelScale]);
+          expect(layout.barHeight).toBe((1 + 2 * padY + layout.lines.length * lineHeight) * pixelScale);
+        }
       }
+    }
+  });
+
+  it('resizes the Cubic 11 fallback of the other pixel fonts back to its own grid', () => {
+    const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+    for (const { nativePx } of [PIXEL_FONTS.galmuri9, PIXEL_FONTS.vga]) {
+      const face = css.split('@font-face').find((rule) => rule.includes(`"Cubic 11 at ${nativePx}px"`));
+      const percent = Number(face?.match(/size-adjust: (\d+)%/)?.[1]);
+      expect((nativePx * percent) / 100).toBe(PIXEL_FONTS.pixel.nativePx);
     }
   });
 

@@ -39,7 +39,7 @@ import { formatMessage, useI18n } from '../i18n';
 import {
   PROTOCOL_UPSCALE_KEYS,
   buildExportFilename,
-  ensurePixelWatermarkFontLoaded,
+  ensureWatermarkFontLoaded,
   renderExportDataUrl,
   useWatermarkSettings,
 } from '../settings';
@@ -551,8 +551,8 @@ export function useSstvSession() {
         );
       }
     };
-    if (wm.enabled && wm.fontStyle === 'pixel') {
-      void ensurePixelWatermarkFontLoaded().then(runAutoDownload);
+    if (wm.enabled) {
+      void ensureWatermarkFontLoaded(wm.fontStyle).then(runAutoDownload);
     } else {
       runAutoDownload();
     }

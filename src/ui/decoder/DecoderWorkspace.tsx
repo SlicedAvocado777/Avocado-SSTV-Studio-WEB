@@ -58,7 +58,7 @@ import {
 import type { AvoxaRestoreProgress, CapturedGalleryItem } from '../../hooks/useSstvSession';
 import { formatMessage, useI18n } from '../../i18n';
 import {
-  ensurePixelWatermarkFontLoaded,
+  ensureWatermarkFontLoaded,
   useWatermarkSettings,
 } from '../../settings';
 import { WorkspaceHeader } from '../WorkspaceHeader';
@@ -1692,8 +1692,8 @@ export function DecoderWorkspace({
                               onToast(t.modal.toastPngDownloaded);
                             }
                           };
-                          if (watermarkSettings.enabled && watermarkSettings.fontStyle === 'pixel') {
-                            void ensurePixelWatermarkFontLoaded().then(runDownload);
+                          if (watermarkSettings.enabled) {
+                            void ensureWatermarkFontLoaded(watermarkSettings.fontStyle).then(runDownload);
                           } else {
                             runDownload();
                           }

@@ -8,6 +8,41 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: "Galmuri9";
+  src: url("./assets/fonts/Galmuri9.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "WebPlus IBM VGA 8x16";
+  src: url("./assets/fonts/WebPlus_IBM_VGA_8x16.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Cubic 11 for characters the two fonts above lack: 12px glyphs inside text set at 10px and 16px */
+@font-face {
+  font-family: "Cubic 11 at 10px";
+  src: url("./assets/fonts/Cubic_11.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  size-adjust: 120%;
+}
+
+@font-face {
+  font-family: "Cubic 11 at 16px";
+  src: url("./assets/fonts/Cubic_11.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  size-adjust: 75%;
+}
+
 /*
  * Japanese Minimalism Design Tokens (Light & Sumi Dark)
  * Strictly NO pure #000000, NO pure #FFFFFF, NO gradients, NO glow, NO glassmorphism, NO shadow-lg.

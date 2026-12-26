@@ -195,3 +195,17 @@ Copyright (C) 2026 SlicedAvocado
 This program is free software: you can redistribute it and/or modify it under the terms of the **GNU Affero General Public License** as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
 
 See [LICENSE](./LICENSE) for the full license text.
+
+### Third-party fonts
+
+The pixel fonts for the watermark in `src/assets/fonts/` are separate works. They are **not** covered by the AGPL and keep their own licenses:
+
+| Font | Copyright | License |
+|---|---|---|
+| [Cubic 11](https://github.com/ACh-K/Cubic-11) | © 2022–2025 ACh, © 2022 Cubic 11 Project Authors | [SIL OFL 1.1](./src/assets/fonts/LICENSE-Cubic-11.txt) |
+| [Galmuri9](https://github.com/quiple/galmuri) | © 2019–2025 Lee Minseo (quiple) | [SIL OFL 1.1](./src/assets/fonts/LICENSE-Galmuri9.txt) |
+| [WebPlus IBM VGA 8x16](https://int10h.org/oldschool-pc-fonts/) | © 2020 VileR (The Ultimate Oldschool PC Font Pack v2.2) | [CC BY-SA 4.0](./src/assets/fonts/LICENSE-WebPlus-IBM-VGA-8x16.txt) |
+
+Cubic 11 and Galmuri9 are bundled unmodified. The VGA font was only converted from WOFF to WOFF2; its glyphs are unchanged. The license texts are included in every build and linked in the app under **Settings → Pixel font licenses**.
+
+IBM is a trademark of International Business Machines Corporation. The name only describes where the letter shapes come from; this project is not affiliated with or endorsed by IBM.

@@ -3,11 +3,11 @@ import type { ReactNode } from 'react';
 import {
   DEFAULT_WATERMARK_SETTINGS,
   WATERMARK_STORAGE_KEY,
-  ensurePixelWatermarkFontLoaded,
+  ensureWatermarkFontLoaded,
   resetWatermarkOptions,
   sanitizeWatermarkSettings,
 } from './watermark';
-import type { WatermarkMetadata, WatermarkSettings } from './watermark';
+import type { WatermarkFontStyle, WatermarkMetadata, WatermarkSettings } from './watermark';
 
 export * from './watermark';
 
@@ -36,7 +36,8 @@ export type SettingsView = 'all' | 'watermark';
 
 interface WatermarkSettingsContextValue {
   readonly settings: WatermarkSettings;
-  readonly pixelFontReady: boolean;
+  /** The font files of the chosen style are loaded. */
+  readonly watermarkFontReady: boolean;
   readonly updateSettings: (patch: Partial<WatermarkSettings>) => void;
   /** Restores the defaults of everything that `view` shows. */
   readonly resetSettings: (view: SettingsView) => void;
@@ -51,25 +52,27 @@ const WatermarkSettingsContext = createContext<WatermarkSettingsContextValue | n
 
 export function WatermarkSettingsProvider({ children }: { readonly children: ReactNode }) {
   const [settings, setSettingsState] = useState<WatermarkSettings>(readStoredWatermarkSettings);
-  const [pixelFontReady, setPixelFontReady] = useState(false);
+  const [loadedFontStyle, setLoadedFontStyle] = useState<WatermarkFontStyle | null>(null);
   const [settingsView, setSettingsView] = useState<SettingsView | null>(null);
   const [previewMeta, setPreviewMeta] = useState<WatermarkMetadata | null>(null);
 
-  // Preload bundled Cubic 11 pixel font whenever pixel style is enabled or settings modal opens
+  const { fontStyle } = settings;
+  const watermarkFontReady = loadedFontStyle === fontStyle;
+
+  // Preload the chosen font whenever the watermark is on or the settings dialog opens
   useEffect(() => {
-    if (pixelFontReady) return;
-    if (settings.fontStyle !== 'pixel') return;
+    if (watermarkFontReady) return;
     if (!settings.enabled && !settingsView) return;
     let cancelled = false;
-    void ensurePixelWatermarkFontLoaded().then((loaded) => {
+    void ensureWatermarkFontLoaded(fontStyle).then((loaded) => {
       if (!cancelled && loaded) {
-        setPixelFontReady(true);
+        setLoadedFontStyle(fontStyle);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [pixelFontReady, settings.enabled, settings.fontStyle, settingsView]);
+  }, [watermarkFontReady, settings.enabled, fontStyle, settingsView]);
 
   const updateSettings = useCallback((patch: Partial<WatermarkSettings>) => {
     setSettingsState((prev) => {
@@ -99,7 +102,7 @@ export function WatermarkSettingsProvider({ children }: { readonly children: Rea
   const value = useMemo<WatermarkSettingsContextValue>(
     () => ({
       settings,
-      pixelFontReady,
+      watermarkFontReady,
       updateSettings,
       resetSettings,
       settingsView,
@@ -109,7 +112,7 @@ export function WatermarkSettingsProvider({ children }: { readonly children: Rea
     }),
     [
       settings,
-      pixelFontReady,
+      watermarkFontReady,
       updateSettings,
       resetSettings,
       settingsView,
