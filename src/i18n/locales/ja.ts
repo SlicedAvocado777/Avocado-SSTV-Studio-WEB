@@ -410,7 +410,7 @@ export const ja: Messages = {
     postDecodeSwitchManualOnly: '自動保存時は維持',
     postDecodeSwitchNever: '切り替えない',
     exportUpscaleTitle: '書き出し整数拡大（最近傍）',
-    exportUpscaleHint: '元画像を Nearest で 2×/3×/4× 拡大した後に透かしを描画します（プレビューも最終レイアウトに同期）。SSTV・WEFAX・AVOXA で個別保存。',
+    exportUpscaleHint: '元画像を Nearest で 2×/3×/4× 拡大した後に透かしを描画します（プレビューも最終レイアウトに同期）。透かしの文字サイズは変わりません。SSTV・WEFAX・AVOXA で個別保存。',
     exportUpscaleSstv: 'SSTV 書き出し拡大',
     exportUpscaleWefax: 'WEFAX 書き出し拡大',
     exportUpscaleAvoxa: 'AVOXA 書き出し拡大',

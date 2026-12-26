@@ -10,7 +10,10 @@ export type WatermarkDateFormat =
   | 'date-only'
   | 'time-only';
 export type WatermarkFontStyle = 'pixel' | 'smooth';
+/** Size of the smooth font. */
 export type WatermarkFontSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+/** Size of the pixel font: output pixels per font pixel. */
+export type WatermarkPixelScale = 1 | 2 | 3 | 4 | 5;
 export type WatermarkAlignment = 'left' | 'center' | 'right';
 export type WatermarkTheme = 'dark' | 'light';
 export type WatermarkPosition = 'top' | 'bottom';
@@ -47,6 +50,7 @@ export interface WatermarkSettings {
   readonly separator: string;
   readonly fontStyle: WatermarkFontStyle;
   readonly fontSize: WatermarkFontSize;
+  readonly pixelScale: WatermarkPixelScale;
   readonly alignment: WatermarkAlignment;
   readonly position: WatermarkPosition;
   readonly theme: WatermarkTheme;
@@ -66,10 +70,6 @@ export interface WatermarkRenderResult {
   readonly imageOffsetY: number;
   readonly totalWidth: number;
   readonly totalHeight: number;
-  readonly barHeight: number;
-  readonly lines: readonly string[];
-  readonly fontPx: number;
-  readonly pixelScale: number;
 }
 
 export const WATERMARK_STORAGE_KEY = 'sstv-studio-watermark-settings';
@@ -80,6 +80,8 @@ export const WATERMARK_SEPARATOR_PRESETS: readonly string[] = [' | ', ' · ', ' 
 // Rasterizing at 12px (and integer multiples 12*k) yields 0.000 subpixel antialiasing loss.
 export const PIXEL_FONT_NATIVE_PX = 12;
 export const PIXEL_FONT_FAMILY = '"Cubic 11", monospace';
+
+export const WATERMARK_PIXEL_SCALES: readonly WatermarkPixelScale[] = [1, 2, 3, 4, 5];
 
 export const EXPORT_UPSCALE_FACTORS: readonly ExportUpscaleFactor[] = [2, 3, 4];
 
@@ -117,6 +119,7 @@ export const DEFAULT_WATERMARK_SETTINGS: WatermarkSettings = {
   separator: ' | ',
   fontStyle: 'pixel',
   fontSize: 'md',
+  pixelScale: 1,
   alignment: 'left',
   position: 'top',
   theme: 'dark',
@@ -133,6 +136,7 @@ const VALID_DATE_FORMATS = new Set<WatermarkDateFormat>([
 ]);
 const VALID_FONT_STYLES = new Set<WatermarkFontStyle>(['pixel', 'smooth']);
 const VALID_FONT_SIZES = new Set<WatermarkFontSize>(['xs', 'sm', 'md', 'lg', 'xl']);
+const VALID_PIXEL_SCALES = new Set<WatermarkPixelScale>(WATERMARK_PIXEL_SCALES);
 const VALID_ALIGNMENTS = new Set<WatermarkAlignment>(['left', 'center', 'right']);
 const VALID_POSITIONS = new Set<WatermarkPosition>(['top', 'bottom']);
 const VALID_THEMES = new Set<WatermarkTheme>(['dark', 'light']);
@@ -254,6 +258,9 @@ export function sanitizeWatermarkSettings(raw: unknown): WatermarkSettings {
     fontSize: VALID_FONT_SIZES.has(obj.fontSize as WatermarkFontSize)
       ? (obj.fontSize as WatermarkFontSize)
       : DEFAULT_WATERMARK_SETTINGS.fontSize,
+    pixelScale: VALID_PIXEL_SCALES.has(obj.pixelScale as WatermarkPixelScale)
+      ? (obj.pixelScale as WatermarkPixelScale)
+      : DEFAULT_WATERMARK_SETTINGS.pixelScale,
     alignment: VALID_ALIGNMENTS.has(obj.alignment as WatermarkAlignment)
       ? (obj.alignment as WatermarkAlignment)
       : DEFAULT_WATERMARK_SETTINGS.alignment,
@@ -416,45 +423,17 @@ const SMOOTH_FONT_SIZE_SPEC: Readonly<
   xl: { ratio: 0.058, minPx: 16 },
 };
 
-const PIXEL_FONT_SCALE_SPEC: Readonly<
-  Record<WatermarkFontSize, { readonly ratio: number; readonly minScale: number }>
-> = {
-  xs: { ratio: 0.024, minScale: 1 },
-  sm: { ratio: 0.031, minScale: 1 },
-  md: { ratio: 0.038, minScale: 1 },
-  lg: { ratio: 0.050, minScale: 2 },
-  xl: { ratio: 0.062, minScale: 3 },
-};
-
 /**
- * Computes an exact integer pixel magnification `k >= 1` for Cubic 11 (native 11px grid),
- * ensuring zero stroke distortion from 160 px SSTV up to 1809 px WEFAX.
- */
-export function computeWatermarkPixelScale(
-  imageWidth: number,
-  fontSize: WatermarkFontSize,
-): number {
-  const safeWidth = Math.max(1, imageWidth);
-  const spec = PIXEL_FONT_SCALE_SPEC[fontSize] ?? PIXEL_FONT_SCALE_SPEC.md;
-  const minScale = fontSize === 'xl' && safeWidth < 280 ? 2 : spec.minScale;
-  return Math.max(minScale, Math.round((safeWidth * spec.ratio) / PIXEL_FONT_NATIVE_PX));
-}
-
-/**
- * Computes watermark font size in target-canvas pixels.
- * In `'pixel'` mode, strictly snaps to integer multiples of Cubic 11's 11px native grid.
+ * Font size in output pixels. It does not depend on the export upscale: the pixel font has the chosen integer
+ * magnification, the smooth font follows the width of the picture before it is enlarged (`sourceWidth`).
  */
 export function computeWatermarkFontPx(
-  imageWidth: number,
-  fontSize: WatermarkFontSize,
-  fontStyle: WatermarkFontStyle = 'smooth',
+  { fontStyle, fontSize, pixelScale }: Pick<WatermarkSettings, 'fontStyle' | 'fontSize' | 'pixelScale'>,
+  sourceWidth: number,
 ): number {
-  if (fontStyle === 'pixel') {
-    return computeWatermarkPixelScale(imageWidth, fontSize) * PIXEL_FONT_NATIVE_PX;
-  }
-  const safeWidth = Math.max(1, imageWidth);
-  const spec = SMOOTH_FONT_SIZE_SPEC[fontSize] ?? SMOOTH_FONT_SIZE_SPEC.md;
-  return Math.max(spec.minPx, Math.round(safeWidth * spec.ratio));
+  if (fontStyle === 'pixel') return pixelScale * PIXEL_FONT_NATIVE_PX;
+  const spec = SMOOTH_FONT_SIZE_SPEC[fontSize];
+  return Math.max(spec.minPx, Math.round(sourceWidth * spec.ratio));
 }
 
 export function buildWatermarkFontCss(
@@ -562,22 +541,33 @@ export interface WatermarkLayoutMetrics {
   readonly lines: readonly string[];
 }
 
+const EMPTY_LAYOUT: WatermarkLayoutMetrics = {
+  fontPx: 0,
+  pixelScale: 1,
+  padX: 0,
+  padY: 0,
+  lineHeight: 0,
+  barHeight: 0,
+  lines: [],
+};
+
 const PIXEL_BASE_PAD_X = 4;
 const PIXEL_BASE_PAD_Y = 3;
 const PIXEL_BASE_LINE_HEIGHT = 15;
 const PIXEL_BASE_BORDER_HEIGHT = 1;
 
+/** Lays the text out in a bar as wide as the exported picture (`barWidth`). */
 export function computeWatermarkLayout(
-  imageWidth: number,
+  barWidth: number,
+  sourceWidth: number,
   text: string,
-  fontSize: WatermarkFontSize,
+  settings: Pick<WatermarkSettings, 'fontStyle' | 'fontSize' | 'pixelScale'>,
   measureText: (sample: string) => number,
-  fontStyle: WatermarkFontStyle = 'smooth',
 ): WatermarkLayoutMetrics {
-  if (fontStyle === 'pixel') {
-    const pixelScale = computeWatermarkPixelScale(imageWidth, fontSize);
-    const fontPx = pixelScale * PIXEL_FONT_NATIVE_PX;
-    const baseWidth = Math.max(PIXEL_FONT_NATIVE_PX, Math.floor(imageWidth / pixelScale));
+  const fontPx = computeWatermarkFontPx(settings, sourceWidth);
+  if (settings.fontStyle === 'pixel') {
+    const { pixelScale } = settings;
+    const baseWidth = Math.max(PIXEL_FONT_NATIVE_PX, Math.floor(barWidth / pixelScale));
     const maxBaseTextWidth = Math.max(PIXEL_FONT_NATIVE_PX, baseWidth - PIXEL_BASE_PAD_X * 2);
     const lines = wrapWatermarkLines(text, maxBaseTextWidth, measureText);
     const baseBarHeight =
@@ -595,11 +585,10 @@ export function computeWatermarkLayout(
     };
   }
 
-  const fontPx = computeWatermarkFontPx(imageWidth, fontSize, 'smooth');
   const padX = Math.max(6, Math.round(fontPx * 0.65));
   const padY = Math.max(5, Math.round(fontPx * 0.45));
   const lineHeight = Math.max(fontPx + 2, Math.round(fontPx * 1.32));
-  const maxTextWidth = Math.max(fontPx, imageWidth - padX * 2);
+  const maxTextWidth = Math.max(fontPx, barWidth - padX * 2);
   const lines = wrapWatermarkLines(text, maxTextWidth, measureText);
   const barHeight = lines.length > 0 ? padY * 2 + lines.length * lineHeight : 0;
 
@@ -819,41 +808,34 @@ function paintFooterBar(
 
 function measureLayoutForCanvas(
   ctx: CanvasRenderingContext2D,
-  drawW: number,
+  barWidth: number,
+  sourceWidth: number,
   caption: string,
   settings: WatermarkSettings,
 ): WatermarkLayoutMetrics {
-  if (caption.length === 0) {
-    return {
-      fontPx: computeWatermarkFontPx(drawW, settings.fontSize, settings.fontStyle),
-      pixelScale:
-        settings.fontStyle === 'pixel'
-          ? computeWatermarkPixelScale(drawW, settings.fontSize)
-          : 1,
-      padX: 0,
-      padY: 0,
-      lineHeight: 0,
-      barHeight: 0,
-      lines: [],
-    };
-  }
-  const measurePx =
-    settings.fontStyle === 'pixel'
-      ? PIXEL_FONT_NATIVE_PX
-      : computeWatermarkFontPx(drawW, settings.fontSize, 'smooth');
+  if (caption.length === 0) return EMPTY_LAYOUT;
+  const isPixel = settings.fontStyle === 'pixel';
+  const measurePx = isPixel ? PIXEL_FONT_NATIVE_PX : computeWatermarkFontPx(settings, sourceWidth);
   ctx.font = buildWatermarkFontCss(measurePx, settings.fontStyle);
-  if (settings.fontStyle === 'pixel' && 'fontKerning' in ctx) {
+  if (isPixel && 'fontKerning' in ctx) {
     (ctx as CanvasRenderingContext2D & { fontKerning?: string }).fontKerning = 'none';
   }
   return computeWatermarkLayout(
-    drawW,
+    barWidth,
+    sourceWidth,
     caption,
-    settings.fontSize,
-    settings.fontStyle === 'pixel'
+    settings,
+    isPixel
       ? (sample) => measurePixelTextWidth(ctx, sample)
       : (sample) => ctx.measureText(sample).width,
-    settings.fontStyle,
   );
+}
+
+export interface WatermarkPreviewSize {
+  /** Width of the exported picture. */
+  readonly barWidth: number;
+  /** Width of the picture before the export upscale. */
+  readonly sourceWidth: number;
 }
 
 /**
@@ -862,26 +844,16 @@ function measureLayoutForCanvas(
  */
 export function renderWatermarkFooterPreviewToCanvas(
   targetCanvas: HTMLCanvasElement,
-  previewWidth: number,
+  size: WatermarkPreviewSize,
   settings: WatermarkSettings,
   meta: WatermarkMetadata,
 ): WatermarkLayoutMetrics {
-  const drawW = Math.max(160, Math.round(previewWidth));
+  const drawW = Math.max(160, Math.round(size.barWidth));
   const caption = buildWatermarkText({ ...settings, enabled: true }, meta);
   const ctx = targetCanvas.getContext('2d');
-  if (!ctx) {
-    return {
-      fontPx: 11,
-      pixelScale: 1,
-      padX: 0,
-      padY: 0,
-      lineHeight: 0,
-      barHeight: 0,
-      lines: [],
-    };
-  }
+  if (!ctx) return EMPTY_LAYOUT;
 
-  const layout = measureLayoutForCanvas(ctx, drawW, caption, settings);
+  const layout = measureLayoutForCanvas(ctx, drawW, size.sourceWidth, caption, settings);
   const canvasH = Math.max(1, layout.barHeight);
   if (targetCanvas.width !== drawW || targetCanvas.height !== canvasH) {
     targetCanvas.width = drawW;
@@ -898,7 +870,7 @@ export function renderWatermarkFooterPreviewToCanvas(
  * directly onto `targetCanvas`.
  *
  * When `maxPreviewPixels` is provided (modal live preview):
- * - If the upscaled frame fits within `maxPreviewPixels` (all SSTV modes up to 4x), renders
+ * - If the upscaled frame fits within `maxPreviewPixels`, renders
  *   at the exact target upscaled dimensions for 100% pixel-identical WYSIWYG preview.
  * - If the upscaled frame exceeds `maxPreviewPixels` (huge WEFAX charts or half-res drag
  *   previews), keeps the preview canvas lightweight while laying out the watermark at the true
@@ -958,26 +930,14 @@ export function renderImageWithWatermarkToCanvas(
       imageOffsetY: 0,
       totalWidth: drawW,
       totalHeight: drawH,
-      barHeight: 0,
-      lines: [],
-      fontPx: PIXEL_FONT_NATIVE_PX,
-      pixelScale: 1,
     };
   }
 
   // Always lay out the watermark at the true export width so Preview line wraps match Export 1:1
   const layoutWidth = exportTargetW;
   const layout = wm
-    ? measureLayoutForCanvas(ctx, layoutWidth, caption, wm.settings)
-    : {
-        fontPx: PIXEL_FONT_NATIVE_PX,
-        pixelScale: 1,
-        padX: 0,
-        padY: 0,
-        lineHeight: 0,
-        barHeight: 0,
-        lines: [] as readonly string[],
-      };
+    ? measureLayoutForCanvas(ctx, layoutWidth, refBaseW, caption, wm.settings)
+    : EMPTY_LAYOUT;
 
   const hasBar = Boolean(wm && layout.barHeight > 0 && layout.lines.length > 0);
   const renderedBarHeight = hasBar
@@ -1081,10 +1041,6 @@ export function renderImageWithWatermarkToCanvas(
     imageOffsetY,
     totalWidth: totalW,
     totalHeight: totalH,
-    barHeight: renderedBarHeight,
-    lines: layout.lines,
-    fontPx: layout.fontPx,
-    pixelScale: layout.pixelScale,
   };
 }
 
@@ -1142,41 +1098,11 @@ export interface ExportCanvasResult extends SafeUpscaleResolution {
 }
 
 /**
- * Estimates final export pixel dimensions (upscaled image + native-resolution footer watermark bar
- * if enabled), taking mobile/desktop canvas limits into account.
- */
-export function estimateExportDimensions(
-  imageWidth: number,
-  imageHeight: number,
-  requestedFactor: number,
-  watermark?: {
-    readonly settings: WatermarkSettings;
-    readonly meta: WatermarkMetadata;
-  } | null,
-): SafeUpscaleResolution {
-  const safe = resolveSafeUpscaleFactor(imageWidth, imageHeight, requestedFactor);
-  if (!watermark || !watermark.settings.enabled || typeof document === 'undefined') {
-    return safe;
-  }
-  const caption = buildWatermarkText(watermark.settings, watermark.meta);
-  if (!caption) return safe;
-  const probe = sharedScratchImageCanvas ?? document.createElement('canvas');
-  sharedScratchImageCanvas = probe;
-  const ctx = probe.getContext('2d');
-  if (!ctx) return safe;
-  const layout = measureLayoutForCanvas(ctx, safe.width, caption, watermark.settings);
-  return {
-    ...safe,
-    height: safe.height + layout.barHeight,
-  };
-}
-
-/**
  * Unified export pipeline:
  * 1. Renders original decoded pixels (+ optional 4:3 SSTV aspect) and applies Nearest-Neighbor
  *    integer upscaling (`2x / 3x / 4x`) to the image pixels FIRST (with safe canvas limit guard).
- * 2. Renders the optional RX-SSTV footer watermark bar natively at the upscaled width so
- *    Cubic 11 / smooth typography scales cleanly and stays razor-sharp at the exported resolution.
+ * 2. Renders the optional RX-SSTV footer watermark bar at the upscaled width. Its text size is
+ *    independent of the upscale factor.
  */
 export function renderExportDataUrl(
   image: ImageBuffer,
@@ -1232,7 +1158,7 @@ export function renderExportDataUrl(
     }
   }
 
-  // Step 2: Compute native footer layout at the upscaled image width
+  // Step 2: Compute the footer layout at the upscaled image width
   const wm = options?.watermark ?? null;
   const caption = wm ? buildWatermarkText(wm.settings, wm.meta) : '';
 
@@ -1244,16 +1170,8 @@ export function renderExportDataUrl(
     if (!outCtx) return null;
 
     const layout = wm
-      ? measureLayoutForCanvas(outCtx, upW, caption, wm.settings)
-      : {
-          fontPx: PIXEL_FONT_NATIVE_PX,
-          pixelScale: 1,
-          padX: 0,
-          padY: 0,
-          lineHeight: 0,
-          barHeight: 0,
-          lines: [] as readonly string[],
-        };
+      ? measureLayoutForCanvas(outCtx, upW, baseDrawW, caption, wm.settings)
+      : EMPTY_LAYOUT;
 
     const hasBar = Boolean(wm && layout.barHeight > 0 && layout.lines.length > 0);
     const isTopBar = hasBar && wm!.settings.position === 'top';

@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_WATERMARK_SETTINGS,
-  PIXEL_FONT_NATIVE_PX,
+  WATERMARK_PIXEL_SCALES,
   buildExportFilename,
   buildWatermarkText,
   computeWatermarkFontPx,
   computeWatermarkLayout,
-  computeWatermarkPixelScale,
   formatLocalFilenameTimestamp,
   formatWatermarkTimestamp,
   resolveSafeUpscaleFactor,
@@ -46,6 +45,9 @@ describe('Decoded Image Watermark & Settings', () => {
     expect(sanitized.position).toBe('top');
     expect(sanitizeWatermarkSettings({ position: 'bottom' }).position).toBe('bottom');
     expect(sanitized.fontSize).toBe(DEFAULT_WATERMARK_SETTINGS.fontSize);
+    expect(DEFAULT_WATERMARK_SETTINGS.pixelScale).toBe(1);
+    expect(sanitizeWatermarkSettings({ pixelScale: 5 }).pixelScale).toBe(5);
+    for (const pixelScale of [0, 6, 1.5, '2']) expect(sanitizeWatermarkSettings({ pixelScale }).pixelScale).toBe(1);
     expect(sanitized.alignment).toBe(DEFAULT_WATERMARK_SETTINGS.alignment);
     expect(sanitized.theme).toBe(DEFAULT_WATERMARK_SETTINGS.theme);
   });
@@ -149,64 +151,50 @@ describe('Decoded Image Watermark & Settings', () => {
     }
 
     // Verify larger font size and longer text both expand footer bar height downward without shrinking fontPx
-    const fontSm = computeWatermarkFontPx(320, 'sm');
-    const fontLg = computeWatermarkFontPx(320, 'lg');
+    const smooth = { fontStyle: 'smooth', fontSize: 'md', pixelScale: 1 } as const;
+    const fontSm = computeWatermarkFontPx({ ...smooth, fontSize: 'sm' }, 320);
+    const fontLg = computeWatermarkFontPx({ ...smooth, fontSize: 'lg' }, 320);
     expect(fontLg).toBeGreaterThan(fontSm);
 
-    const shortLayout = computeWatermarkLayout(
-      320,
-      'Avocado SSTV',
-      'md',
-      (s) => Array.from(s).length * 7,
-    );
-    const longLayout = computeWatermarkLayout(
-      320,
+    const layoutOf = (text: string) =>
+      computeWatermarkLayout(320, 320, text, smooth, (s) => Array.from(s).length * 7);
+    const shortLayout = layoutOf('Avocado SSTV');
+    const longLayout = layoutOf(
       'Avocado SSTV | Robot 36 Color | 2026-12-13 04:05:09 UTC | BV2XX | Long receiver station note for wrapping',
-      'md',
-      (s) => Array.from(s).length * 7,
     );
     expect(longLayout.fontPx).toBe(shortLayout.fontPx); // NEVER shrinks font to fit single line
     expect(longLayout.lines.length).toBeGreaterThan(shortLayout.lines.length);
     expect(longLayout.barHeight).toBeGreaterThan(shortLayout.barHeight);
   });
 
-  it('snaps Cubic 11 pixel font to strict integer multiples of its native 12px em grid and expands height on wrap', () => {
-    expect(PIXEL_FONT_NATIVE_PX).toBe(12);
-    for (const width of [160, 320, 640, 905, 1809]) {
-      for (const size of ['xs', 'sm', 'md', 'lg', 'xl'] as const) {
-        const scale = computeWatermarkPixelScale(width, size);
-        const px = computeWatermarkFontPx(width, size, 'pixel');
-        expect(Number.isInteger(scale)).toBe(true);
-        expect(scale).toBeGreaterThanOrEqual(1);
-        expect(px).toBe(scale * PIXEL_FONT_NATIVE_PX);
+  it('draws the pixel font at the chosen magnification of its 12px grid, whatever the picture size', () => {
+    const measure = (s: string) => Array.from(s).length * 7;
+    const text = 'Avocado SSTV | Robot 36 Color | 2026-12-13 04:05:09 UTC | BV2XX | 繁體中文備註測試';
+    for (const pixelScale of WATERMARK_PIXEL_SCALES) {
+      const settings = { fontStyle: 'pixel', fontSize: 'xl', pixelScale } as const;
+      for (const width of [160, 320, 640, 1809]) {
+        const layout = computeWatermarkLayout(width, width, text, settings, measure);
+        expect([layout.pixelScale, layout.fontPx]).toEqual([pixelScale, 12 * pixelScale]);
+        expect(layout.barHeight).toBe((1 + 2 * 3 + layout.lines.length * 15) * pixelScale);
       }
     }
+  });
 
-    // 320px classic SSTV: md is native 12px (1x), lg is 24px (2x), xl is 36px (3x)
-    expect(computeWatermarkFontPx(320, 'md', 'pixel')).toBe(12);
-    expect(computeWatermarkFontPx(320, 'lg', 'pixel')).toBe(24);
-    expect(computeWatermarkFontPx(320, 'xl', 'pixel')).toBe(36);
-
-    // 1809px WEFAX: monotonically increasing integer multiples of 12px
-    const wefaxPxs = (['xs', 'sm', 'md', 'lg', 'xl'] as const).map((s) =>
-      computeWatermarkFontPx(1809, s, 'pixel'),
-    );
-    expect(wefaxPxs).toEqual([48, 60, 72, 96, 108]);
-
-    // Multi-line pixel layout preserves exact 12px scale and grows barHeight in integer multiples
-    const measure12px = (s: string) => Array.from(s).length * 7;
-    const singlePixel = computeWatermarkLayout(320, 'Avocado SSTV', 'md', measure12px, 'pixel');
-    const multiPixel = computeWatermarkLayout(
-      320,
-      'Avocado SSTV | Robot 36 Color | 2026-12-13 04:05:09 UTC | BV2XX | 繁體中文備註測試',
-      'md',
-      measure12px,
-      'pixel',
-    );
-    expect(multiPixel.pixelScale).toBe(singlePixel.pixelScale);
-    expect(multiPixel.fontPx).toBe(12);
-    expect(multiPixel.lines.length).toBeGreaterThanOrEqual(2);
-    expect(multiPixel.barHeight).toBeGreaterThan(singlePixel.barHeight);
+  it('keeps the text size of both fonts when the export is enlarged and only gains line length', () => {
+    const text = 'Avocado SSTV | Robot 36 Color | 2026-12-13 04:05:09 UTC | BV2XX | 14.230 MHz USB';
+    for (const settings of [
+      { fontStyle: 'pixel', fontSize: 'md', pixelScale: 1 },
+      { fontStyle: 'pixel', fontSize: 'md', pixelScale: 3 },
+      { fontStyle: 'smooth', fontSize: 'lg', pixelScale: 1 },
+    ] as const) {
+      const [plain, ...enlarged] = [1, 2, 3, 4].map((factor) =>
+        computeWatermarkLayout(320 * factor, 320, text, settings, (s) => Array.from(s).length * 7),
+      );
+      for (const { fontPx, lineHeight, padX, lines } of enlarged) {
+        expect([fontPx, lineHeight, padX]).toEqual([plain.fontPx, plain.lineHeight, plain.padX]);
+        expect(lines.length).toBeLessThan(plain.lines.length);
+      }
+    }
   });
 
   it('builds local-time export filenames defaulting to date-first and supporting mode-first', () => {
@@ -316,7 +304,7 @@ describe('Decoded Image Watermark & Settings', () => {
       wefaxUpscale: { enabled: true, factor: 4 },
       avoxaUpscale: { enabled: true, factor: 2 },
     } as const;
-    const changed = { ...DEFAULT_WATERMARK_SETTINGS, ...general, fontSize: 'xl', theme: 'light', customNote: 'QTH' } as const;
+    const changed = { ...DEFAULT_WATERMARK_SETTINGS, ...general, fontSize: 'xl', pixelScale: 4, theme: 'light', customNote: 'QTH' } as const;
     expect(resetWatermarkOptions(changed)).toEqual({ ...DEFAULT_WATERMARK_SETTINGS, ...general });
   });
 });

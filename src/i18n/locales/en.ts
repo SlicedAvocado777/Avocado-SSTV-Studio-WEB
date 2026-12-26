@@ -417,7 +417,7 @@ export const en: Messages = {
     postDecodeSwitchNever: 'Stay on Decode',
     exportUpscaleTitle: 'Export Integer Upscale (Nearest)',
     exportUpscaleHint:
-      'Multiplies exported image width & height by 2×/3×/4× via Nearest-Neighbor before drawing the watermark (preview matches final layout). Stored separately for SSTV, WEFAX and AVOXA.',
+      'Multiplies exported image width & height by 2×/3×/4× via Nearest-Neighbor before drawing the watermark (preview matches final layout). The watermark text keeps its size. Stored separately for SSTV, WEFAX and AVOXA.',
     exportUpscaleSstv: 'SSTV Export Upscale',
     exportUpscaleWefax: 'WEFAX Export Upscale',
     exportUpscaleAvoxa: 'AVOXA Export Upscale',

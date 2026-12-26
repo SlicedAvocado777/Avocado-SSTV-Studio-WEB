@@ -412,7 +412,7 @@ export const ko: Messages = {
     postDecodeSwitchManualOnly: '자동 저장 시 유지',
     postDecodeSwitchNever: '이동 안 함',
     exportUpscaleTitle: '내보내기 정수 확대 (Nearest)',
-    exportUpscaleHint: '원본을 Nearest로 2×/3×/4× 확대한 뒤 워터마크를 그립니다 (미리보기와 최종 레이아웃 일치). SSTV, WEFAX, AVOXA 별도 저장.',
+    exportUpscaleHint: '원본을 Nearest로 2×/3×/4× 확대한 뒤 워터마크를 그립니다 (미리보기와 최종 레이아웃 일치). 워터마크 글자 크기는 그대로 유지됩니다. SSTV, WEFAX, AVOXA 별도 저장.',
     exportUpscaleSstv: 'SSTV 내보내기 확대',
     exportUpscaleWefax: 'WEFAX 내보내기 확대',
     exportUpscaleAvoxa: 'AVOXA 내보내기 확대',

@@ -55,7 +55,7 @@ export function SettingsModal() {
     return {
       modeName: previewMeta?.modeName ?? 'Robot 36 Color',
       timestamp: previewMeta?.timestamp ?? fallbackTimestamp,
-      previewWidth: safe.width,
+      previewSize: { barWidth: safe.width, sourceWidth: baseW },
     };
   }, [previewMeta, fallbackTimestamp, settings]);
 

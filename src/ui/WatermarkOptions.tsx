@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlignCenter, AlignLeft, AlignRight } from 'lucide-react';
 import { useI18n } from '../i18n';
 import {
+  WATERMARK_PIXEL_SCALES,
   WATERMARK_SEPARATOR_PRESETS,
   buildWatermarkText,
   formatWatermarkTimestamp,
@@ -16,6 +17,7 @@ import type {
   WatermarkLayoutMetrics,
   WatermarkMetadata,
   WatermarkPosition,
+  WatermarkPreviewSize,
   WatermarkTheme,
   WatermarkTimezone,
 } from '../settings';
@@ -29,28 +31,39 @@ const DATE_FORMAT_OPTIONS: readonly WatermarkDateFormat[] = [
   'time-only',
 ];
 
-/** Text size buttons, also shown on the Adjust page. */
+/** Text size buttons of the chosen font, also shown on the Adjust page. */
 export function WatermarkFontSizePicker() {
   const { t } = useI18n();
   const { settings, updateSettings } = useWatermarkSettings();
-  const fontSizeOptions: ReadonlyArray<{ readonly id: WatermarkFontSize; readonly label: string }> =
-    [
-      { id: 'xs', label: t.settings.fontSizeXs },
-      { id: 'sm', label: t.settings.fontSizeSm },
-      { id: 'md', label: t.settings.fontSizeMd },
-      { id: 'lg', label: t.settings.fontSizeLg },
-      { id: 'xl', label: t.settings.fontSizeXl },
-    ];
+  const smoothSizes: ReadonlyArray<{ readonly id: WatermarkFontSize; readonly label: string }> = [
+    { id: 'xs', label: t.settings.fontSizeXs },
+    { id: 'sm', label: t.settings.fontSizeSm },
+    { id: 'md', label: t.settings.fontSizeMd },
+    { id: 'lg', label: t.settings.fontSizeLg },
+    { id: 'xl', label: t.settings.fontSizeXl },
+  ];
+  const options =
+    settings.fontStyle === 'pixel'
+      ? WATERMARK_PIXEL_SCALES.map((scale) => ({
+          label: `${scale}×`,
+          chosen: settings.pixelScale === scale,
+          choose: () => updateSettings({ pixelScale: scale }),
+        }))
+      : smoothSizes.map(({ id, label }) => ({
+          label,
+          chosen: settings.fontSize === id,
+          choose: () => updateSettings({ fontSize: id }),
+        }));
 
   return (
     <div className="grid grid-cols-5 rounded-[2px] border border-[var(--border-hairline)] text-xs">
-      {fontSizeOptions.map((opt) => (
+      {options.map((opt) => (
         <button
-          key={opt.id}
+          key={opt.label}
           type="button"
-          onClick={() => updateSettings({ fontSize: opt.id })}
+          onClick={opt.choose}
           className={`min-h-[38px] px-2 ${
-            settings.fontSize === opt.id
+            opt.chosen
               ? 'bg-[var(--ink-primary)] text-[var(--bg-paper)]'
               : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
           }`}
@@ -64,7 +77,7 @@ export function WatermarkFontSizePicker() {
 
 interface WatermarkOptionsProps {
   /** Picture that the preview strip is made for. */
-  readonly meta: WatermarkMetadata & { readonly previewWidth: number };
+  readonly meta: WatermarkMetadata & { readonly previewSize: WatermarkPreviewSize };
 }
 
 /** All watermark options with a live preview strip. */
@@ -88,10 +101,13 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
     }
     const metrics = renderWatermarkFooterPreviewToCanvas(
       canvas,
-      meta.previewWidth,
+      meta.previewSize,
       settings,
       meta,
     );
+    // Wide pictures are shown smaller than they are; dropping whole pixels then would garble the letters
+    const enlarged = canvas.clientWidth * window.devicePixelRatio >= canvas.width;
+    canvas.style.imageRendering = settings.fontStyle === 'pixel' && enlarged ? 'pixelated' : 'auto';
     setPreviewMetrics(metrics);
   }, [previewCaption, settings, meta, pixelFontReady]);
 
@@ -154,7 +170,7 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
           <span className="uppercase tracking-[0.12em]">{t.settings.previewLabel}</span>
           {previewMetrics && (
             <span className="font-mono tabular-nums">
-              {meta.previewWidth}px ·{' '}
+              {meta.previewSize.barWidth}px ·{' '}
               {settings.fontStyle === 'pixel'
                 ? `${previewMetrics.fontPx}px (${previewMetrics.pixelScale}×)`
                 : `${previewMetrics.fontPx}px`}
@@ -172,11 +188,6 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
               className={`block w-full h-auto transition-opacity ${
                 settings.enabled ? 'opacity-100' : 'opacity-45'
               }`}
-              style={
-                settings.fontStyle === 'pixel'
-                  ? { imageRendering: 'pixelated' }
-                  : undefined
-              }
             />
           ) : (
             <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-linen)] px-3 py-2 text-xs text-[var(--ink-secondary)]">

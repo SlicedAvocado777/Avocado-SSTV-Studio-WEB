@@ -415,7 +415,7 @@ export const es: Messages = {
     postDecodeSwitchManualOnly: 'Omitir con Auto-Save',
     postDecodeSwitchNever: 'Quedarse en RX',
     exportUpscaleTitle: 'Escalado entero al exportar (Nearest)',
-    exportUpscaleHint: 'Escala la imagen por 2×/3×/4× (Nearest) antes de dibujar la marca de agua (la vista previa coincide). Independiente para SSTV, WEFAX y AVOXA.',
+    exportUpscaleHint: 'Escala la imagen por 2×/3×/4× (Nearest) antes de dibujar la marca de agua (la vista previa coincide). El texto de la marca de agua conserva su tamaño. Independiente para SSTV, WEFAX y AVOXA.',
     exportUpscaleSstv: 'Escalado SSTV',
     exportUpscaleWefax: 'Escalado WEFAX',
     exportUpscaleAvoxa: 'Escalado AVOXA',

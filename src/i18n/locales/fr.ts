@@ -415,7 +415,7 @@ export const fr: Messages = {
     postDecodeSwitchManualOnly: 'Sauf Auto-Save',
     postDecodeSwitchNever: 'Rester sur RX',
     exportUpscaleTitle: 'Agrandissement entier à l’export (Nearest)',
-    exportUpscaleHint: 'Agrandit l’image en 2×/3×/4× (Nearest) avant le filigrane (l’aperçu correspond exactement). Séparé pour SSTV, WEFAX et AVOXA.',
+    exportUpscaleHint: 'Agrandit l’image en 2×/3×/4× (Nearest) avant le filigrane (l’aperçu correspond exactement). Le texte du filigrane garde sa taille. Séparé pour SSTV, WEFAX et AVOXA.',
     exportUpscaleSstv: 'Agrandissement SSTV',
     exportUpscaleWefax: 'Agrandissement WEFAX',
     exportUpscaleAvoxa: 'Agrandissement AVOXA',

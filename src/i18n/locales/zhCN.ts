@@ -405,7 +405,7 @@ export const zhCN: Messages = {
     postDecodeSwitchManualOnly: '自动下载时不跳',
     postDecodeSwitchNever: '关闭自动跳转',
     exportUpscaleTitle: '导出整数放大（Nearest 点阵放大）',
-    exportUpscaleHint: '以 Nearest 将导出原图宽高放大 2×／3×／4× 后再绘制水印（预览同步呈现最终排版）；SSTV、WEFAX 与 AVOXA 分开保存。',
+    exportUpscaleHint: '以 Nearest 将导出原图宽高放大 2×／3×／4× 后再绘制水印（预览同步呈现最终排版），水印文字大小不随之改变；SSTV、WEFAX 与 AVOXA 分开保存。',
     exportUpscaleSstv: 'SSTV 导出放大',
     exportUpscaleWefax: 'WEFAX 导出放大',
     exportUpscaleAvoxa: 'AVOXA 导出放大',

@@ -43,9 +43,9 @@ import {
   EXPORT_UPSCALE_FACTORS,
   buildExportFilename,
   ensurePixelWatermarkFontLoaded,
-  estimateExportDimensions,
   renderExportDataUrl,
   renderImageWithWatermarkToCanvas,
+  resolveSafeUpscaleFactor,
   useWatermarkSettings,
 } from '../../settings';
 import type {
@@ -168,7 +168,8 @@ function paintPreviewCanvas(
   return renderImageWithWatermarkToCanvas(canvas, img, {
     forceAspect43: options.forceAspect43,
     upscaleFactor: options.upscaleFactor,
-    maxPreviewPixels: 2_500_000,
+    // 1280x960 at 2x and 640x480 at 4x still fit: small watermark text is only legible at full resolution
+    maxPreviewPixels: 5_000_000,
     referenceImageWidth: options.referenceImageWidth,
     referenceImageHeight: options.referenceImageHeight,
     watermark: {
@@ -1098,7 +1099,7 @@ export function AdjustWorkspace({
       ? Math.max(1, Math.round((item.image.width * 3) / 4))
       : item.image.height;
   const effectiveUpscalePreview = activeUpscale.enabled
-    ? estimateExportDimensions(item.image.width, baseExportImageH, activeUpscale.factor)
+    ? resolveSafeUpscaleFactor(item.image.width, baseExportImageH, activeUpscale.factor)
     : null;
 
   const notifyExportUpscaleClamp = (

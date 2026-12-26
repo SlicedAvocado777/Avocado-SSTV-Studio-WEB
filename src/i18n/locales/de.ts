@@ -415,7 +415,7 @@ export const de: Messages = {
     postDecodeSwitchManualOnly: 'Nicht bei Auto-Save',
     postDecodeSwitchNever: 'Im Decoder bleiben',
     exportUpscaleTitle: 'Ganzzahlige Export-Skalierung (Nearest)',
-    exportUpscaleHint: 'Skaliert das Bild vor dem Wasserzeichen via Nearest auf 2×/3×/4× (Vorschau zeigt das exakte Layout). Getrennt für SSTV, WEFAX & AVOXA.',
+    exportUpscaleHint: 'Skaliert das Bild vor dem Wasserzeichen via Nearest auf 2×/3×/4× (Vorschau zeigt das exakte Layout). Die Textgröße des Wasserzeichens bleibt gleich. Getrennt für SSTV, WEFAX & AVOXA.',
     exportUpscaleSstv: 'SSTV Export-Skalierung',
     exportUpscaleWefax: 'WEFAX Export-Skalierung',
     exportUpscaleAvoxa: 'AVOXA Export-Skalierung',
