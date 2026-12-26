@@ -2,7 +2,7 @@
 
 **English** | [繁體中文](./README.zh-TW.md)
 
-Heads-up: this is a magical little project vibe-coded by a total outsider with some pointers from people who actually know their stuff. It started out purely for fun, made by teaming up with two of the world's top three super smart intelligences. Then the features kept piling up, more and more time went in and more and more tokens got burned, so I figured I might as well deploy it and play around with it. If you use it and have any feedback, go ahead and share it, don't be shy!
+Heads-up: this is a little project vibe-coded by a total outsider with some pointers from people who actually know their stuff. It started out purely for fun, made by two of the world's top three super smart intelligences. Then the features kept piling up, more and more time went in and more and more tokens got burned, so I figured I might as well deploy it and play around with it. If you use it and have any feedback, go ahead and share it, don't be shy!
 
 **Live demo (PWA)**: https://slicedavocado777.github.io/Avocado-SSTV-Studio-WEB/
 
