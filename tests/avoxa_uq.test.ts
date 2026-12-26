@@ -217,6 +217,21 @@ expect(flatNoise(restored)).toBeLessThan(0.85 * flatNoise(frame.image));
     expect(flatNoise(clean)).toBeLessThan(flatNoise(normal));
   }, 20000);
 
+  it('delivers UQ47S in every aspect ratio, whole or joined late', () => {
+    for (const aspect of [0, 1, 2, 3] as AvoxaAspectCode[]) {
+      const { width, height } = getAvoxaDimensions('640p', aspect);
+      const picture = testPicture(width, height);
+      const audio = send(picture, 'avoxa_uq47s', aspect);
+      const channel = { seed: 70 + aspect, snrDb3kHz: 22, clockDriftPpm: 120, frequencyOffsetHz: 15 };
+      const frame = decodeAvoxaOffline(simulateImpairedChannel(audio, RATE, channel), RATE)!;
+      expect([frame.mode.id, frame.width, frame.height]).toEqual(['avoxa_uq47s', width, height]);
+      expect(frame.receivedFrames).toBe(frame.totalFrames);
+      expect(computeImageSsim(picture, restore(frame))).toBeGreaterThan(0.95);
+      const late = decodeAvoxaOffline(audio.subarray(Math.round(0.4 * audio.length)), RATE)!;
+      expect([late.mode.id, late.lateJoin]).toEqual(['avoxa_uq47s', true]);
+    }
+  }, 20000);
+
   it('delivers UQ144S, also when joined after the slot number has wrapped', () => {
     const picture = testPicture(1280, 960);
     const audio = send(picture, 'avoxa_uq144s');

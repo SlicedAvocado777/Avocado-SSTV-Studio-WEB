@@ -78,6 +78,7 @@ describe('Avoxa frozen on-air format', () => {
     expect(hash(AVOXA_MODES.slice(14, 16))).toBe('1adcaa27ee945590');
     expect(hash(AVOXA_MODES.slice(16, 17))).toBe('d51e886cbebcabe9');
     expect(hash(AVOXA_MODES.slice(17, 18))).toBe('418e45903c6ecb39');
-    expect(hash(AVOXA_MODES.slice(18))).toBe('6d69b74e22eb1958');
+    expect(hash(AVOXA_MODES.slice(18, 19))).toBe('b06249f0b1590c74');
+    expect(hash(AVOXA_MODES.slice(19))).toBe('6d69b74e22eb1958');
   });
 });

@@ -33,7 +33,7 @@ Built with a zero-dependency TypeScript DSP core, `AudioWorklet` microphone capt
   - Automatic APT tone detection (`300 Hz` IOC 576, `675 Hz` IOC 288, `200 Hz` Color Start, `450 Hz` Stop), auto-polarity Phasing lock, and compact `Int16Array` raw frequency storage for long charts up to 2400 lines.
   - Interactive **Tap-to-Align Left Edge**, **Single-Tear Split Phase Rescue**, **RGB Line Order (`0 / +1 / +2`)** recovery, and image-based **One-Click Auto Slant** with 2× interactive preview LOD and lossless 1:1 export.
   - Semi-decoupled `1809 px` WEFAX Composer artboard with customizable output line height, high-contrast weather chart enhancement, B/W inversion, and gapless 60-second segmented TX playback.
-- **AVOXA (Experimental)**: The project's own fast image protocol with 20 modes from 5 to 144 seconds. The received picture appears blurred at first and becomes sharper as more data arrives.
+- **AVOXA (Experimental)**: The project's own fast image protocol with 21 modes from 5 to 144 seconds. The received picture appears blurred at first and becomes sharper as more data arrives.
 - **Pure TypeScript DSP Engine (`src/dsp/`)**:
   - Complex baseband (I/Q) FM demodulation with Kaiser/Hann-windowed FIR filtering.
   - Automatic VIS code detection with even-parity validation, plus free-run manual mode monitoring with lossless Manual Capture rescue.
@@ -78,14 +78,14 @@ Built with a zero-dependency TypeScript DSP core, `AudioWorklet` microphone capt
 | **IOC 288** | 905 px | Variable (up to 2400) | 60, 90, 120, 240 | Grayscale (`675 Hz` Start / `450 Hz` Stop) |
 | **IOC 288 Color** | 905 px | Variable (up to 2400) | 60, 90, 120, 240 | Line-sequential R-G-B (`675 Hz` TX; `675/200 Hz` RX) |
 
-### AVOXA (20 Modes, Experimental)
+### AVOXA (21 Modes, Experimental)
 
 AVOXA is this project's own digital/analog hybrid image protocol: both sides need this app. It fills about 500–2500 Hz, needs no slant or phase adjustment, and can be joined mid-transmission.
 
 | Group | Modes (Transmission Time) | Resolution at 4:3 |
 | --- | --- | --- |
 | **UQ, High Quality (Color)** | UQ9 (9 s), UQ13 (13 s), UQ47 (47 s), UQ64 (64 s), UQ96 (96 s), UQ144 (144 s) | 320×240, 640×480, 960×720, 1280×960 |
-| **UQ S, Cleaner Plain Areas (Color)** | UQ96S (96 s), UQ144S (144 s) | 960×720, 1280×960 |
+| **UQ S, Cleaner Plain Areas (Color)** | UQ47S (47 s), UQ96S (96 s), UQ144S (144 s) | 640×480, 960×720, 1280×960 |
 | **Standard (Color)** | XS6 (6 s), S16 (16 s), M24 (24 s), L48 (48 s), UHD72 (72 s) | 320×240, 512×384, 640×480, 960×720, 1280×960 |
 | **DX, More Robust (Color)** | XS12 DX (12 s), M36 DX (36 s), L64 DX (64 s) | 320×240, 640×480, 960×720 |
 | **Fast B&W** | XS5 BW (5 s), M16 BW (16 s), L32 BW (32 s), UHD48 BW (48 s) | 320×240, 640×480, 960×720, 1280×960 |

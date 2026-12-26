@@ -20,6 +20,7 @@ export type AvoxaModeId =
   | 'avoxa_uq64'
   | 'avoxa_uq96'
   | 'avoxa_uq144'
+  | 'avoxa_uq47s'
   | 'avoxa_uq96s'
   | 'avoxa_uq144s';
 

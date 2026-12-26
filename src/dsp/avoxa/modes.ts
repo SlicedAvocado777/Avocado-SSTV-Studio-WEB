@@ -172,7 +172,7 @@ const EXTENDED_WIRE_INDEX = 14;
  * 9..12: Monochrome / BW Express series (~33% faster, pure OKLab L channel)
  * 13..18: UQ series, all-analog: evenly soft instead of patchy, no digital detail that can break up. The
  *         cut-offs are as high as one transmission of every coefficient allows
- * 19..20: UQ S series (experimental): a little less detail, the airtime goes to coarse structure instead
+ * 19..21: UQ S series (experimental): a little less detail, the airtime goes to coarse structure instead
  */
 export const AVOXA_MODES: readonly AvoxaModeSpec[] = [
   // 1. Avoxa XS6 — 6.40 s (320p Color Fast)
@@ -211,9 +211,11 @@ export const AVOXA_MODES: readonly AvoxaModeSpec[] = [
   buildMode(EXTENDED_WIRE_INDEX, 'avoxa_uq96', 'UQ96', '960p', 'std', true, 596, 537, 0, [0.55, 0.42], 2),
   // 18. Avoxa UQ144 — 143.84 s (1280p 1.23MP Color Ultra-HD, all-analog); variants 3 and 4
   buildMode(EXTENDED_WIRE_INDEX, 'avoxa_uq144', 'UQ144', '1280p', 'std', true, 895, 806, 0, [0.52, 0.35], 3),
-  // 19. Avoxa UQ96S — 96.00 s (UQ96 with cleaner plain areas)
+  // 19. Avoxa UQ47S — 47.20 s (UQ47 with cleaner plain areas; lightness keeps its cut-off for small text)
+  buildMode(EXTENDED_WIRE_INDEX, 'avoxa_uq47s', 'UQ47S', '640p', 'std', true, 291, 262, 0, [0.5635, 0.35], 8, true),
+  // 20. Avoxa UQ96S — 96.00 s (UQ96 with cleaner plain areas)
   buildMode(EXTENDED_WIRE_INDEX, 'avoxa_uq96s', 'UQ96S', '960p', 'std', true, 596, 537, 0, [0.45, 0.3], 5, true),
-  // 20. Avoxa UQ144S — 143.84 s (UQ144 with cleaner plain areas); variants 6 and 7
+  // 21. Avoxa UQ144S — 143.84 s (UQ144 with cleaner plain areas); variants 6 and 7
   buildMode(EXTENDED_WIRE_INDEX, 'avoxa_uq144s', 'UQ144S', '1280p', 'std', true, 895, 806, 0, [0.48, 0.3], 6, true),
 ];
 
