@@ -27,15 +27,17 @@ AVOXA is a picture format of our own for the same voice channel that SSTV uses. 
 | PD50: 320×256, 51 s | UQ47S: 640×480, 47 s |
 | PD160: 512×400, 162 s | UQ144S: 1280×960, 144 s |
 
-The same test card, received from a clean WAV file and in a simulation with noise at 20 dB and 10 dB SNR:
+The same test card, received from a clean WAV file and in a simulation with noise at 10 dB and 0 dB SNR:
 
 **PD50 and UQ47S**
 
-![PD50 and AVOXA UQ47S: clean, 20 dB and 10 dB](./docs/avoxa/uq47s-pd50.webp)
+![PD50 and AVOXA UQ47S: clean, 10 dB and 0 dB](./docs/avoxa/uq47s-pd50.webp)
 
 **PD160 and UQ144S**
 
-![PD160 and AVOXA UQ144S: clean, 20 dB and 10 dB](./docs/avoxa/uq144s-pd160.webp)
+![PD160 and AVOXA UQ144S: clean, 10 dB and 0 dB](./docs/avoxa/uq144s-pd160.webp)
+
+*At 0 dB the start of the PD signals was not detected, so those two pictures were captured manually.*
 
 **Pros**
 - More detail in the same time, so small text is easier to read
@@ -72,7 +74,7 @@ Combine pictures and text in layers, then play the sound or export a WAV file.
 
 ### On the phone
 <p align="center">
-  <img src="./docs/screenshots/en-mobile-decoder.webp" alt="Receiving Robot 36 on a phone in dark mode" width="340" />
+  <img src="./docs/screenshots/en-mobile-decoder.webp" alt="Receiving Robot 36 on a phone in light mode" width="340" />
 </p>
 
 ---

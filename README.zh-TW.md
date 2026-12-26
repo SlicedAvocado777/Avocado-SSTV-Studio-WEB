@@ -27,15 +27,17 @@ AVOXA 是本專案自製的圖傳格式，和 SSTV 使用同樣的語音頻道�
 | PD50：320×256，51 秒 | UQ47S：640×480，47 秒 |
 | PD160：512×400，162 秒 | UQ144S：1280×960，144 秒 |
 
-同一張測試卡，分別以完全乾淨的 WAV，以及 SNR 20 dB、10 dB 的模擬雜訊環境接收：
+同一張測試卡，分別以完全乾淨的 WAV，以及 SNR 10 dB、0 dB 的模擬雜訊環境接收：
 
 **PD50 與 UQ47S**
 
-![PD50 與 AVOXA UQ47S：乾淨、20 dB、10 dB](./docs/avoxa/uq47s-pd50.webp)
+![PD50 與 AVOXA UQ47S：乾淨、10 dB、0 dB](./docs/avoxa/uq47s-pd50.webp)
 
 **PD160 與 UQ144S**
 
-![PD160 與 AVOXA UQ144S：乾淨、20 dB、10 dB](./docs/avoxa/uq144s-pd160.webp)
+![PD160 與 AVOXA UQ144S：乾淨、10 dB、0 dB](./docs/avoxa/uq144s-pd160.webp)
+
+*0 dB 時偵測不到 PD 訊號的開頭，因此那兩張是手動擷取的。*
 
 **優點**
 - 同樣的時間能傳更多細節，小字比較容易辨識
@@ -72,7 +74,7 @@ AVOXA 是本專案自製的圖傳格式，和 SSTV 使用同樣的語音頻道�
 
 ### 手機
 <p align="center">
-  <img src="./docs/screenshots/zh-tw-mobile-decoder.webp" alt="手機深色模式下接收 Robot 36" width="340" />
+  <img src="./docs/screenshots/zh-tw-mobile-decoder.webp" alt="手機淺色模式下接收 Robot 36" width="340" />
 </p>
 
 ---
