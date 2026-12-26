@@ -177,6 +177,56 @@ describe('Avoxa all-analog UQ modes', () => {
     }
   }, 20000);
 
+  it('smooths plain areas strongly but keeps the texture next to them', () => {
+    const picture = testPicture(640, 480);
+    const texture = (x: number, y: number): number => ((x >> 2) + (y >> 2)) % 2;
+    const inTexture = (x: number, y: number): boolean => x >= 340 && x < 600 && y >= 40 && y < 120;
+    for (let y = 0, i = 0; y < 480; y++) {
+      for (let x = 0; x < 640; x++, i += 4) if (inTexture(x, y)) picture.data.fill(90 + 90 * texture(x, y), i, i + 3);
+    }
+    const audio = simulateImpairedChannel(send(picture, 'avoxa_uq47'), RATE, { seed: 3, snrDb3kHz: 10 });
+    const frame = decodeAvoxaOffline(audio, RATE)!;
+    const restored = restore(frame);
+    /** Contrast between the bright and dark squares. */
+    const contrast = ({ data }: ImageBuffer): number => {
+      let sum = 0;
+      for (let y = 44; y < 116; y++) {
+        for (let x = 344; x < 596; x++) sum += data[(y * 640 + x) * 4 + 1] * (texture(x, y) ? 2 : -2);
+      }
+      return sum / (72 * 252);
+    };
+expect(flatNoise(restored)).toBeLessThan(0.85 * flatNoise(frame.image));
+    // Smoothing the whole picture alike leaves 0.41 of it; judging by coarse structure alone 0.24
+    expect(contrast(restored)).toBeGreaterThan(0.44 * contrast(picture));
+  });
+
+  it('keeps plain areas free of colour blotches in UQ96S', () => {
+    const picture = testPicture(960, 720);
+    const [normal, clean] = (['avoxa_uq96', 'avoxa_uq96s'] as const).map((mode) => {
+      const channel = { seed: 60, snrDb3kHz: 8, frequencyOffsetHz: 15 };
+      const frame = decodeAvoxaOffline(simulateImpairedChannel(send(picture, mode), RATE, channel), RATE)!;
+      expect([frame.mode.id, frame.width, frame.receivedFrames]).toEqual([mode, 960, frame.totalFrames]);
+      return restore(frame);
+    });
+    const redMinusGreen = ({ width, height, data }: ImageBuffer): ImageBuffer => ({
+      width,
+      height,
+      data: data.map((_, i) => (i % 4 === 1 ? 128 + data[i - 1] - data[i] : 0)),
+    });
+    expect(flatNoise(redMinusGreen(clean))).toBeLessThan(0.75 * flatNoise(redMinusGreen(normal)));
+    expect(flatNoise(clean)).toBeLessThan(flatNoise(normal));
+  }, 20000);
+
+  it('delivers UQ144S, also when joined after the slot number has wrapped', () => {
+    const picture = testPicture(1280, 960);
+    const audio = send(picture, 'avoxa_uq144s');
+    const frame = decodeAvoxaOffline(simulateImpairedChannel(audio, RATE, { seed: 61, snrDb3kHz: 22 }), RATE)!;
+    expect([frame.mode.id, frame.width, frame.receivedFrames]).toEqual(['avoxa_uq144s', 1280, frame.totalFrames]);
+    expect(computeImageSsim(picture, restore(frame))).toBeGreaterThan(0.95);
+    const late = decodeAvoxaOffline(audio.subarray(-30 * RATE), RATE)!;
+    expect([late.mode.id, late.lateJoin]).toEqual(['avoxa_uq144s', true]);
+  }, 20000);
+
   it('keeps the contrast of large areas when it restores a noisy picture', () => {
     const picture = testPicture(320, 240);
     const audio = simulateImpairedChannel(send(picture, 'avoxa_uq13'), RATE, { seed: 5, snrDb3kHz: 2 });

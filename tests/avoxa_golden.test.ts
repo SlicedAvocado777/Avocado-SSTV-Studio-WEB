@@ -69,6 +69,7 @@ describe('Avoxa frozen on-air format', () => {
       ([0, 1, 2, 3] as AvoxaAspectCode[]).map((a) => Object.values(getAvoxaDimensions(mode.tier, a))),
       getAvoxaFrameSchedule(mode).map((e) => [e.role, e.targetIndex]),
       ...(mode.analogCutoff ?? []),
+      ...(mode.coarsePriority ? ['coarse'] : []),
     ]);
     const hash = (modes: readonly AvoxaModeSpec[]) =>
       createHash('sha256').update(JSON.stringify(layoutOf(modes))).digest('hex').slice(0, 16);
@@ -76,6 +77,7 @@ describe('Avoxa frozen on-air format', () => {
     expect(hash(AVOXA_MODES.slice(12, 14))).toBe('3b31c23def94fdaf');
     expect(hash(AVOXA_MODES.slice(14, 16))).toBe('1adcaa27ee945590');
     expect(hash(AVOXA_MODES.slice(16, 17))).toBe('d51e886cbebcabe9');
-    expect(hash(AVOXA_MODES.slice(17))).toBe('418e45903c6ecb39');
+    expect(hash(AVOXA_MODES.slice(17, 18))).toBe('418e45903c6ecb39');
+    expect(hash(AVOXA_MODES.slice(18))).toBe('6d69b74e22eb1958');
   });
 });

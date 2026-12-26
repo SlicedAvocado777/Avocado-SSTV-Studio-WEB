@@ -19,7 +19,9 @@ export type AvoxaModeId =
   | 'avoxa_uq47'
   | 'avoxa_uq64'
   | 'avoxa_uq96'
-  | 'avoxa_uq144';
+  | 'avoxa_uq144'
+  | 'avoxa_uq96s'
+  | 'avoxa_uq144s';
 
 /**
  * 2-bit aspect ratio code transmitted in Preamble and periodic 1.6s Beacon headers:
@@ -57,6 +59,8 @@ export interface AvoxaModeSpec {
    * picture up to these spatial frequencies (lightness, colour; fraction of the plane's resolution).
    */
   readonly analogCutoff?: readonly [number, number];
+  /** All-analog modes only: coarse structure gets more airtime than detail, for cleaner skies and backgrounds. */
+  readonly coarsePriority?: boolean;
   /** Total payload UW-SC-FDE blocks (each 256 symbols = 160.0 ms at 1600 Bd). */
   readonly totalFrames: number;
   /** Number of L0 (soft-analog LL base) frames. */

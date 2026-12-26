@@ -47,18 +47,20 @@ export interface BaseLayerSpec {
   readonly llGain: number;
   /** Only frequencies inside this ellipse (lightness, colour) are sent; unset = all. */
   readonly cutoff?: readonly [number, number];
+  /** Coarse structure gets more airtime than detail. */
+  readonly coarsePriority?: boolean;
 }
 
 export function getBaseLayerSpec(
   width: number,
   height: number,
-  mode: Pick<AvoxaModeSpec, 'color' | 'waveletLevels' | 'analogCutoff'>,
+  mode: Pick<AvoxaModeSpec, 'color' | 'waveletLevels' | 'analogCutoff' | 'coarsePriority'>,
 ): BaseLayerSpec {
-  const { color, analogCutoff: cutoff } = mode;
+  const { color, analogCutoff: cutoff, coarsePriority } = mode;
   const levels = cutoff ? 0 : mode.waveletLevels;
   const luma = { width: width >> levels, height: height >> levels };
   const chroma = { width: width >> (levels + 1), height: height >> (levels + 1) };
-  return { planes: color ? [luma, chroma, chroma] : [luma], llGain: 1 << levels, cutoff };
+  return { planes: color ? [luma, chroma, chroma] : [luma], llGain: 1 << levels, cutoff, coarsePriority };
 }
 
 /** Quantized statistics shared by both ends. */
@@ -209,6 +211,23 @@ function orderProgressively(passes: readonly (readonly number[])[], stages: Uint
   return out;
 }
 
+/** Rings that divide the spectrum of a plane for `coarseWeight`, narrower towards the centre. */
+const COARSE_RINGS = 24;
+/** Structure coarser than this (fraction of the resolution) gains most: its noise shows as blotches in plain areas. */
+const COARSE_CUTOFF = 0.15;
+
+/** Ring of the coefficient at `(x, y)`. Square roots are exact everywhere, so both ends always agree. */
+function coarseRing({ width, height }: BasePlaneSpec, cutoff: number, x: number, y: number): number {
+  const rSq = (x / width) ** 2 + (y / height) ** 2;
+  return Math.min(COARSE_RINGS - 1, Math.floor(COARSE_RINGS * Math.sqrt(Math.sqrt(rSq / (cutoff * cutoff)))));
+}
+
+/** Extra airtime of a ring. `detail` is the lightness frequency that equals the cut-off of the plane. */
+function coarseWeight(ring: number, detail: number): number {
+  const r = Math.max(0.03, ((ring + 0.5) / COARSE_RINGS) ** 2 * detail);
+  return Math.sqrt(Math.sqrt(1 + (COARSE_CUTOFF / r) ** 2));
+}
+
 /** Derives the slot allocation from the side info alone, so encoder and decoder always agree. */
 function buildBasePlan(spec: BaseLayerSpec, side: BaseLayerSideInfo, frames: number): BasePlan {
   const total = spec.planes.reduce((n, p) => n + p.width * p.height, 0);
@@ -223,17 +242,24 @@ function buildBasePlan(spec: BaseLayerSpec, side: BaseLayerSideInfo, frames: num
     const bands = bandCount(spec, p);
     const map = buildBandMap(spec, p);
     const first = demand.length;
+    const cutoff = spec.coarsePriority ? spec.cutoff?.[p === 0 ? 0 : 1] : undefined;
+    const rings = cutoff ? COARSE_RINGS : 1;
     for (let b = 0; b < bands; b++) {
-      demand.push(bandRms(spec, side, p, b) * (p === 0 ? 1 : CHROMA_WEIGHT));
-      members.push(0);
+      for (let ring = 0; ring < rings; ring++) {
+        const weight = cutoff ? coarseWeight(ring, p === 0 ? cutoff : cutoff / 2) : 1;
+        demand.push(bandRms(spec, side, p, b) * (p === 0 ? 1 : CHROMA_WEIGHT) * weight);
+        members.push(0);
+      }
     }
     for (let i = 0; i < map.length; i++) {
       if (map[i] === NOT_SENT) continue;
       gain[base + i] = axisGain(side, plane, i);
       variance[base + i] = (gain[base + i] * bandRms(spec, side, p, map[i])) ** 2;
       if (variance[base + i] <= 0) continue;
-      group[base + i] = first + map[i];
-      members[first + map[i]]++;
+      const ring = cutoff ? coarseRing(plane, cutoff, i % plane.width, Math.floor(i / plane.width)) : 0;
+      const g = first + map[i] * rings + ring;
+      group[base + i] = g;
+      members[g]++;
     }
     base += map.length;
   });
