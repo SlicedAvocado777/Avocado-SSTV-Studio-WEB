@@ -94,7 +94,7 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
 
   const { planeL, planeA, planeB } = imageToOklabPlanes(prepared);
   const spec = getBaseLayerSpec(width, height, mode);
-  const base = encodeBaseLayer(spec, [planeL, planeA, planeB], mode.pictureFrames);
+  const base = encodeBaseLayer(spec, mode.color ? [planeL, planeA, planeB] : [planeL], mode.pictureFrames);
   const sideInfo = packBaseSideInfo(spec, base.side);
 
   const header = { modeWireIndex: mode.wireIndex, aspectCode };
@@ -136,8 +136,10 @@ export function encodeAvoxa(inputImage: ImageBuffer, options: AvoxaEncodeOptions
 
 // ---- Picture from received data ----
 
-function planesToImage(state: BaseLayerState, [planeL, planeA, planeB]: readonly Float32Array[]): ImageBuffer {
+function planesToImage(state: BaseLayerState, planes: readonly Float32Array[]): ImageBuffer {
   const { width, height } = state.spec.planes[0];
+  const noColor = (): Float32Array => new Float32Array((width >> 1) * (height >> 1));
+  const [planeL, planeA = noColor(), planeB = noColor()] = planes;
   return oklabPlanesToImage({ width, height, planeL, planeA, planeB });
 }
 

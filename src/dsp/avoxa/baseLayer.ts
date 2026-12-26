@@ -39,7 +39,7 @@ export interface BasePlaneSpec {
 }
 
 export interface BaseLayerSpec {
-  /** Dimensions of lightness and the two colour planes. */
+  /** Dimensions of lightness and the two colour planes; black and white modes have only lightness. */
   readonly planes: readonly BasePlaneSpec[];
   /** Only frequencies inside this ellipse (lightness, colour) are sent. */
   readonly cutoff: readonly [number, number];
@@ -50,10 +50,11 @@ export interface BaseLayerSpec {
 export function getBaseLayerSpec(
   width: number,
   height: number,
-  { analogCutoff: cutoff, coarsePriority }: Pick<AvoxaModeSpec, 'analogCutoff' | 'coarsePriority'>,
+  { color, analogCutoff: cutoff, coarsePriority }: Pick<AvoxaModeSpec, 'color' | 'analogCutoff' | 'coarsePriority'>,
 ): BaseLayerSpec {
+  const luma = { width, height };
   const chroma = { width: width >> 1, height: height >> 1 };
-  return { planes: [{ width, height }, chroma, chroma], cutoff, coarsePriority };
+  return { planes: color ? [luma, chroma, chroma] : [luma], cutoff, coarsePriority };
 }
 
 /** Quantized statistics shared by both ends. */
@@ -120,6 +121,7 @@ const planeMean = (side: BaseLayerSideInfo, p: number): number => {
 
 // ---- Side Info ----
 
+/** Black and white modes leave the bits of the colour planes zero. */
 export const BASE_SIDE_INFO_BITS = 94;
 
 export function packBaseSideInfo(spec: BaseLayerSpec, side: BaseLayerSideInfo): Uint8Array {
@@ -548,6 +550,7 @@ export function restoreBasePlanes(
   let done = 0;
   // Lightness alone, then both colour planes together so that their edges coincide
   for (const group of [parts.slice(0, 1), parts.slice(1)]) {
+    if (group.length === 0) continue;
     const share = group.reduce((n, g) => n + g.spectrum.length, 0) / base;
     const restored = restoreBandLimited(
       group.map((g) => g.spectrum),

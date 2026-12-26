@@ -362,6 +362,8 @@ export const en: Messages = {
     rxTitle: 'Live AVOXA Decoder',
     experimentalNote: 'Experimental: the receiving side also needs this app.',
     modeAria: 'AVOXA mode',
+    modeGroupColor: 'Color',
+    modeGroupBw: 'Black & White',
     aspectAria: 'AVOXA picture aspect ratio',
     aspectAuto: 'Auto ({ratio})',
     smallTextWarning:

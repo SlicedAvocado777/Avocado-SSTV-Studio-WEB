@@ -360,6 +360,8 @@ export const ja: Messages = {
     rxTitle: 'リアルタイム AVOXA デコーダー',
     experimentalNote: '実験的な方式です。受信側にもこのアプリが必要です。',
     modeAria: 'AVOXA モード',
+    modeGroupColor: 'カラー',
+    modeGroupBw: '白黒',
     aspectAria: 'AVOXA 画像の縦横比',
     aspectAuto: '自動（{ratio}）',
     smallTextWarning: '{width}×{height} では文字が読めない可能性があります。文字を大きくするか、大きいモードを選んでください。',

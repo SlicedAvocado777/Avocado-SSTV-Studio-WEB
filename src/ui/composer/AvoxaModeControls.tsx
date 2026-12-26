@@ -35,6 +35,10 @@ export function AvoxaModeControls({
 }: AvoxaModeControlsProps) {
   const { t } = useI18n();
   const shownAspect = aspect === 'auto' ? autoAspect : aspect;
+  const groups = [
+    { label: t.avoxa.modeGroupColor, modes: AVOXA_MODES.filter((m) => m.color) },
+    { label: t.avoxa.modeGroupBw, modes: AVOXA_MODES.filter((m) => !m.color) },
+  ];
   return (
     <>
       <select
@@ -43,14 +47,18 @@ export function AvoxaModeControls({
         onChange={(e) => onChangeMode(e.target.value as AvoxaModeId)}
         className={SELECT_CLASS}
       >
-        {AVOXA_MODES.map((m) => {
-          const { width, height } = getAvoxaDimensions(m.tier, shownAspect);
-          return (
-            <option key={m.id} value={m.id}>
-              {m.name} ({width}×{height})
-            </option>
-          );
-        })}
+        {groups.map((group) => (
+          <optgroup key={group.label} label={group.label}>
+            {group.modes.map((m) => {
+              const { width, height } = getAvoxaDimensions(m.tier, shownAspect);
+              return (
+                <option key={m.id} value={m.id}>
+                  {m.name} ({width}×{height})
+                </option>
+              );
+            })}
+          </optgroup>
+        ))}
       </select>
       <select
         aria-label={t.avoxa.aspectAria}

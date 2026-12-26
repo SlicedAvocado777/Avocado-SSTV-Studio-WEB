@@ -79,6 +79,10 @@ describe('Avoxa frozen on-air format', () => {
       avoxa_uq47s: '7eea7aa14f5d06f4',
       avoxa_uq96s: '459c9a25011790f3',
       avoxa_uq144s: '12ae16e3850526b3',
+      avoxa_bw7: '2864141e83760cf7',
+      avoxa_bw28: 'a5541bb813db5b70',
+      avoxa_bw60: 'f09da23c376fb7f0',
+      avoxa_bw90: 'dca7ff8191080dcc',
     });
   });
 });

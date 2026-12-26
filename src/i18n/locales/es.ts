@@ -362,6 +362,8 @@ export const es: Messages = {
     rxTitle: 'Decodificador AVOXA en vivo',
     experimentalNote: 'Experimental: el receptor también necesita esta aplicación.',
     modeAria: 'Modo AVOXA',
+    modeGroupColor: 'Color',
+    modeGroupBw: 'Blanco y negro',
     aspectAria: 'Relación de aspecto AVOXA',
     aspectAuto: 'Auto ({ratio})',
     smallTextWarning:

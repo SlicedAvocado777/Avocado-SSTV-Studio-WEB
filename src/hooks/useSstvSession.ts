@@ -210,7 +210,7 @@ export function buildAvoxaDisplayMode(
     ...buildImportedDisplayMode(mode.name, width, height),
     id: mode.id,
     shortName: mode.shortName,
-    colorEncoding: 'rgb',
+    colorEncoding: mode.color ? 'rgb' : 'bw',
   };
 }
 

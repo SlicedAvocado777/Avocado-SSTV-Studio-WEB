@@ -355,6 +355,8 @@ export const zhCN: Messages = {
     rxTitle: '实时 AVOXA 解码',
     experimentalNote: '实验性协议：接收方也需要使用本 App。',
     modeAria: 'AVOXA 模式',
+    modeGroupColor: '彩色',
+    modeGroupBw: '黑白',
     aspectAria: 'AVOXA 画面比例',
     aspectAuto: '自动（{ratio}）',
     smallTextWarning: '在 {width}×{height} 下文字可能无法辨认，请放大文字或改用更大的模式。',

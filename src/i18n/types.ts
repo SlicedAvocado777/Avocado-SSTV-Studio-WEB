@@ -351,6 +351,8 @@ export interface Messages {
     readonly rxTitle: string;
     readonly experimentalNote: string;
     readonly modeAria: string;
+    readonly modeGroupColor: string;
+    readonly modeGroupBw: string;
     readonly aspectAria: string;
     readonly aspectAuto: string;
     readonly smallTextWarning: string;

@@ -10,7 +10,11 @@ export type AvoxaModeId =
   | 'avoxa_uq144'
   | 'avoxa_uq47s'
   | 'avoxa_uq96s'
-  | 'avoxa_uq144s';
+  | 'avoxa_uq144s'
+  | 'avoxa_bw7'
+  | 'avoxa_bw28'
+  | 'avoxa_bw60'
+  | 'avoxa_bw90';
 
 /**
  * 2-bit aspect ratio code transmitted in Preamble and periodic 1.6s Beacon headers:
@@ -37,6 +41,8 @@ export interface AvoxaModeSpec {
   readonly name: string;
   readonly shortName: string;
   readonly tier: AvoxaResolutionTier;
+  /** `false`: only lightness is sent and the received picture is grey. */
+  readonly color: boolean;
   /** The picture is sent up to these spatial frequencies (lightness, colour; fraction of the plane's resolution). */
   readonly analogCutoff: readonly [number, number];
   /** Coarse structure gets more airtime than detail, for cleaner skies and backgrounds. */

@@ -355,6 +355,8 @@ export const zhTW: Messages = {
     rxTitle: '即時 AVOXA 解碼',
     experimentalNote: '實驗性協定：接收方也需要使用本 App。',
     modeAria: 'AVOXA 模式',
+    modeGroupColor: '彩色',
+    modeGroupBw: '黑白',
     aspectAria: 'AVOXA 畫面比例',
     aspectAuto: '自動（{ratio}）',
     smallTextWarning: '在 {width}×{height} 下文字可能無法辨識，請放大文字或改用較大的模式。',

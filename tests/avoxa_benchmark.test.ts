@@ -247,6 +247,10 @@ describe('Avoxa codec and impaired channel benchmark', () => {
       ['Avoxa UQ64', 63.84],
       ['Avoxa UQ96', 96],
       ['Avoxa UQ144', 143.84],
+      ['Avoxa BW7', 7.36],
+      ['Avoxa BW28', 28.64],
+      ['Avoxa BW60', 60.64],
+      ['Avoxa BW90', 90.24],
     ]);
     expect(DEFAULT_AVOXA_MODE_ID).toBe('avoxa_uq47s');
     expect(getAvoxaModeById('avoxa_m24').id).toBe(DEFAULT_AVOXA_MODE_ID); // removed mode

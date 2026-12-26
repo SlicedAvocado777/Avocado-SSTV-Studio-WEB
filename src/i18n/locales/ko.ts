@@ -362,6 +362,8 @@ export const ko: Messages = {
     rxTitle: '실시간 AVOXA 디코더',
     experimentalNote: '실험적 방식입니다. 수신 측에도 이 앱이 필요합니다.',
     modeAria: 'AVOXA 모드',
+    modeGroupColor: '컬러',
+    modeGroupBw: '흑백',
     aspectAria: 'AVOXA 화면 비율',
     aspectAuto: '자동 ({ratio})',
     smallTextWarning: '{width}×{height}에서는 글자를 읽기 어려울 수 있습니다. 글자를 키우거나 더 큰 모드를 선택하세요.',

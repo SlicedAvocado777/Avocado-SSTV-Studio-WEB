@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyOklabGrayscaleRgba,
   AvoxaLiveDecoder,
   dct2D,
   decodeAvoxaOffline,
@@ -242,6 +243,35 @@ describe('Avoxa UQ modes', () => {
     expect([late.mode.id, late.lateJoin]).toEqual(['avoxa_uq144s', true]);
   }, 20000);
 
+  it.each([
+    ['avoxa_bw7', '320p', 0.9],
+    ['avoxa_bw28', '640p', 0.95],
+    ['avoxa_bw60', '960p', 0.95],
+    ['avoxa_bw90', '1280p', 0.95],
+  ] as const)('delivers grey pictures with %s, whole or joined late', (mode, tier, minSsim) => {
+    // The larger pictures take long, so they are tested in one aspect ratio
+    for (const aspect of (tier === '320p' || tier === '640p' ? [0, 1, 2, 3] : [0]) as AvoxaAspectCode[]) {
+      const { width, height } = getAvoxaDimensions(tier, aspect);
+      const picture = testPicture(width, height);
+      const grey = { width, height, data: picture.data.slice() };
+      applyOklabGrayscaleRgba(grey.data);
+      const audio = send(picture, mode, aspect);
+      const channel = { seed: 90 + aspect, snrDb3kHz: 22, clockDriftPpm: 120, frequencyOffsetHz: 15 };
+      const frame = decodeAvoxaOffline(simulateImpairedChannel(audio, RATE, channel), RATE)!;
+      expect([frame.mode.id, frame.width, frame.height]).toEqual([mode, width, height]);
+      expect(frame.receivedFrames).toBe(frame.totalFrames);
+      const restored = restore(frame);
+      expect(computeImageSsim(grey, restored)).toBeGreaterThan(minSsim);
+      for (const { data } of [frame.image, restored]) {
+        let colored = 0;
+        for (let i = 0; i < data.length; i += 4) if (data[i] !== data[i + 1] || data[i] !== data[i + 2]) colored++;
+        expect(colored).toBe(0);
+      }
+      const late = decodeAvoxaOffline(audio.subarray(Math.round(0.4 * audio.length)), RATE)!;
+      expect([late.mode.id, late.lateJoin]).toEqual([mode, true]);
+    }
+  }, 20000);
+
   it('keeps the contrast of large areas when it restores a noisy picture', () => {
     const picture = testPicture(320, 240);
     const audio = simulateImpairedChannel(send(picture, 'avoxa_uq13'), RATE, { seed: 5, snrDb3kHz: 2 });
@@ -258,15 +288,17 @@ describe('Avoxa UQ modes', () => {
   });
 
   it('reports the progress of a restoration evenly up to the end', () => {
-    const { retainedState } = decodeAvoxaOffline(send(testPicture(320, 240), 'avoxa_uq9'), RATE)!;
-    const progress: number[] = [];
-    restoreAvoxaImage(retainedState, undefined, (p) => progress.push(p));
-    expect(progress[0]).toBeGreaterThan(0);
-    progress.slice(1).forEach((p, i) => {
-      expect(p).toBeGreaterThan(progress[i]);
-      expect(p - progress[i]).toBeLessThan(0.15);
-    });
-    expect(progress[progress.length - 1]).toBeCloseTo(1, 6);
+    for (const mode of ['avoxa_uq9', 'avoxa_bw7'] as const) {
+      const { retainedState } = decodeAvoxaOffline(send(testPicture(320, 240), mode), RATE)!;
+      const progress: number[] = [];
+      restoreAvoxaImage(retainedState, undefined, (p) => progress.push(p));
+      expect(progress[0]).toBeGreaterThan(0);
+      progress.slice(1).forEach((p, i) => {
+        expect(p).toBeGreaterThan(progress[i]);
+        expect(p - progress[i]).toBeLessThan(0.15);
+      });
+      expect(progress[progress.length - 1]).toBeCloseTo(1, 6);
+    }
   });
 
   it('beats Robot 36 in a quarter of its airtime', () => {

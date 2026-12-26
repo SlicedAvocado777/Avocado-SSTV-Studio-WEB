@@ -105,11 +105,12 @@ export function selectBestAvoxaAspect(width: number, height: number): AvoxaAspec
   return best;
 }
 
+/** `analogCutoff` without a colour part makes a black and white mode. */
 function buildMode(
   shortName: string,
   tier: AvoxaResolutionTier,
   totalFrames: number,
-  analogCutoff: readonly [number, number],
+  [lightnessCutoff, colorCutoff = 0]: readonly [number, number?],
   wireIndex: number,
   wireVariant = 0,
   coarsePriority = false,
@@ -122,7 +123,8 @@ function buildMode(
     name: `Avoxa ${shortName}`,
     shortName,
     tier,
-    analogCutoff,
+    color: colorCutoff > 0,
+    analogCutoff: [lightnessCutoff, colorCutoff],
     coarsePriority,
     totalFrames,
     pictureFrames: totalFrames - beaconFrames,
@@ -131,12 +133,13 @@ function buildMode(
   };
 }
 
-/** Wire index shared by most modes, told apart by `wireVariant`. Variants from 9 on are free for new modes. */
+/** Wire index shared by most modes, told apart by `wireVariant`. Variants from 13 on are free for new modes. */
 const EXTENDED_WIRE_INDEX = 14;
 
 /**
  * All modes in menu order. The cut-offs are as high as one transmission of every coefficient allows. The S modes
- * send a little less detail and spend the airtime on coarse structure, for cleaner skies and backgrounds.
+ * send a little less detail and spend the airtime on coarse structure, for cleaner skies and backgrounds. The BW
+ * modes do the same for lightness alone, which takes about 40% less time than an S mode of the same size.
  */
 export const AVOXA_MODES: readonly AvoxaModeSpec[] = [
   // 47.20 s; lightness keeps the cut-off of UQ47 for small text
@@ -157,6 +160,14 @@ export const AVOXA_MODES: readonly AvoxaModeSpec[] = [
   buildMode('UQ96', '960p', 596, [0.55, 0.42], EXTENDED_WIRE_INDEX, 2),
   // 143.84 s; variants 3 and 4
   buildMode('UQ144', '1280p', 895, [0.52, 0.35], EXTENDED_WIRE_INDEX, 3),
+  // 7.36 s: the lightness of UQ9
+  buildMode('BW7', '320p', 42, [0.5], EXTENDED_WIRE_INDEX, 9),
+  // 28.64 s
+  buildMode('BW28', '640p', 175, [0.5], EXTENDED_WIRE_INDEX, 10, true),
+  // 60.64 s: the lightness detail of UQ96S
+  buildMode('BW60', '960p', 375, [0.45], EXTENDED_WIRE_INDEX, 11, true),
+  // 90.24 s
+  buildMode('BW90', '1280p', 560, [0.42], EXTENDED_WIRE_INDEX, 12, true),
 ];
 
 export const DEFAULT_AVOXA_MODE_ID: AvoxaModeId = 'avoxa_uq47s';

@@ -33,7 +33,7 @@ Built with a zero-dependency TypeScript DSP core, `AudioWorklet` microphone capt
   - Automatic APT tone detection (`300 Hz` IOC 576, `675 Hz` IOC 288, `200 Hz` Color Start, `450 Hz` Stop), auto-polarity Phasing lock, and compact `Int16Array` raw frequency storage for long charts up to 2400 lines.
   - Interactive **Tap-to-Align Left Edge**, **Single-Tear Split Phase Rescue**, **RGB Line Order (`0 / +1 / +2`)** recovery, and image-based **One-Click Auto Slant** with 2× interactive preview LOD and lossless 1:1 export.
   - Semi-decoupled `1809 px` WEFAX Composer artboard with customizable output line height, high-contrast weather chart enhancement, B/W inversion, and gapless 60-second segmented TX playback.
-- **AVOXA (Experimental)**: The project's own fast image protocol with 9 modes from 9 to 144 seconds. The received picture appears blurred at first and becomes sharper as more data arrives.
+- **AVOXA (Experimental)**: The project's own fast image protocol with 13 modes from 7 to 144 seconds. The received picture appears blurred at first and becomes sharper as more data arrives.
 - **Pure TypeScript DSP Engine (`src/dsp/`)**:
   - Complex baseband (I/Q) FM demodulation with Kaiser/Hann-windowed FIR filtering.
   - Automatic VIS code detection with even-parity validation, plus free-run manual mode monitoring with lossless Manual Capture rescue.
@@ -78,7 +78,7 @@ Built with a zero-dependency TypeScript DSP core, `AudioWorklet` microphone capt
 | **IOC 288** | 905 px | Variable (up to 2400) | 60, 90, 120, 240 | Grayscale (`675 Hz` Start / `450 Hz` Stop) |
 | **IOC 288 Color** | 905 px | Variable (up to 2400) | 60, 90, 120, 240 | Line-sequential R-G-B (`675 Hz` TX; `675/200 Hz` RX) |
 
-### AVOXA (9 Modes, Experimental)
+### AVOXA (13 Modes, Experimental)
 
 AVOXA is this project's own image protocol: both sides need this app. It fills about 500–2500 Hz, needs no slant or phase adjustment, and can be joined mid-transmission.
 
@@ -93,10 +93,14 @@ AVOXA is this project's own image protocol: both sides need this app. It fills a
 | **UQ64** | 64 s | 640×480 |
 | **UQ96** | 96 s | 960×720 |
 | **UQ144** | 144 s | 1280×960 |
+| **BW7** (black & white) | 7 s | 320×240 |
+| **BW28** (black & white) | 29 s | 640×480 |
+| **BW60** (black & white) | 61 s | 960×720 |
+| **BW90** (black & white) | 90 s | 1280×960 |
 
-Every mode is in color and also available in 3:4, 16:9 and 1:1. Small text may be unreadable in the 320×240 modes.
+The UQ modes are in color. Every mode is also available in 3:4, 16:9 and 1:1. Small text may be unreadable in the 320×240 modes.
 
-The picture is sent as analog frequencies: contours are slightly soft but even, without compression blocks. Shortly after the reception, the app replaces the picture with a refined version free of ripples and grain. The S modes give up a little fine detail for cleaner skies and backgrounds.
+The picture is sent as analog frequencies: contours are slightly soft but even, without compression blocks. Shortly after the reception, the app replaces the picture with a refined version free of ripples and grain. The S modes give up a little fine detail for cleaner skies and backgrounds. The BW modes send lightness only, which saves about 40% of the time of an S mode of the same size; colors of similar lightness look alike in them.
 
 ---
 

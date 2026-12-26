@@ -362,6 +362,8 @@ export const fr: Messages = {
     rxTitle: 'Décodeur AVOXA en direct',
     experimentalNote: 'Expérimental : le récepteur doit aussi utiliser cette application.',
     modeAria: 'Mode AVOXA',
+    modeGroupColor: 'Couleur',
+    modeGroupBw: 'Noir et blanc',
     aspectAria: 'Format d’image AVOXA',
     aspectAuto: 'Auto ({ratio})',
     smallTextWarning:
