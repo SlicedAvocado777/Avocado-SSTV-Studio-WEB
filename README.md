@@ -29,7 +29,7 @@ AVOXA is a picture format of our own for the same voice channel that SSTV uses. 
 | PD50: 320×256, 51 s | UQ47S: 640×480, 47 s |
 | PD160: 512×400, 162 s | UQ144S: 1280×960, 144 s |
 
-The same test card, received from a clean WAV file and in a simulation with noise at 10 dB and 0 dB SNR:
+The same test card, received from a clean WAV file and in a simulation with noise at an average SNR of 10 dB and 0 dB:
 
 **PD50 and UQ47S**
 
@@ -39,7 +39,7 @@ The same test card, received from a clean WAV file and in a simulation with nois
 
 ![PD160 and AVOXA UQ144S: clean, 10 dB and 0 dB](./docs/avoxa/uq144s-pd160.webp)
 
-*At 0 dB the start of the PD signals was not detected, so those two pictures were captured manually.*
+*The noise in these examples is not evenly distributed.*
 
 **Pros**
 - More detail in the same time, so small text is easier to read
