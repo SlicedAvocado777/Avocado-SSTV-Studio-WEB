@@ -10,7 +10,15 @@
 
 電腦和手機瀏覽器都能使用，不需要伺服器；加到主畫面後可以離線執行。
 
-![調整頁](./docs/screenshots/zh-tw-desktop-adjust.webp)
+內建可選的 **AvocadoSSTV 95** 主題（可從主題選單切換），採用 Windows 95 風格並提供經典灰與深色兩種配色。電腦端包含視窗、桌面圖示、工作列與開始選單；手機端則省去桌面與工作列，以全螢幕視窗排版呈現。
+
+![AvocadoSSTV 95 — 編碼頁（1080p）](./docs/screenshots/zh-tw-desktop-win95-encode.webp)
+
+![AvocadoSSTV 95 — 即時解碼頁（1080p）](./docs/screenshots/zh-tw-desktop-win95-decode.webp)
+
+<p align="center">
+  <img src="./docs/screenshots/zh-tw-mobile-win95-decode.webp" alt="手機版 AvocadoSSTV 95 即時解碼" width="320" />
+</p>
 
 | | 模式數 | |
 | --- | --- | --- |
@@ -77,6 +85,11 @@ AVOXA 是本專案自製的圖傳格式，和 SSTV 使用同樣的語音頻道�
 
 ![編碼頁](./docs/screenshots/zh-tw-desktop-composer.webp)
 
+### 調整
+收完圖後校正傾斜、相位或垂直位置，並進行放大、加浮水印與匯出。
+
+![調整頁](./docs/screenshots/zh-tw-desktop-adjust.webp)
+
 ### 手機
 <p align="center">
   <img src="./docs/screenshots/zh-tw-mobile-decoder.webp" alt="手機淺色模式下接收 Robot 36" width="340" />
@@ -115,7 +128,7 @@ AVOXA 是本專案自製的圖傳格式，和 SSTV 使用同樣的語音頻道�
 
 **介面**
 - 9 種語言：English、繁體中文、简体中文、日本語、Deutsch、Español、한국어、Français、Русский
-- 淺色與深色主題、接收時保持螢幕開啟、iOS 中斷後自動恢復
+- 淺色、深色與 AvocadoSSTV 95 主題、接收時保持螢幕開啟、iOS 中斷後自動恢復
 
 ---
 
@@ -157,7 +170,7 @@ src/
 ├── audio/     # 麥克風收音、Worker、螢幕喚醒與 iOS 恢復
 ├── settings/  # App 設定與浮水印
 ├── i18n/      # 9 種語言的強型別文字目錄
-├── theme/     # 淺色與深色主題
+├── theme/     # 淺色、深色與 AvocadoSSTV 95 主題
 ├── hooks/     # 工作階段與工作區狀態
 └── ui/        # 編碼、解碼與調整頁
 tests/         # 單元、迴路、雜訊與同步測試，以及其他軟體產生的黃金 WAV
@@ -248,6 +261,7 @@ Copyright (C) 2026 SlicedAvocado
 | [Cubic 11](https://github.com/ACh-K/Cubic-11) | © 2022–2025 ACh, © 2022 Cubic 11 Project Authors | [SIL OFL 1.1](./src/assets/fonts/LICENSE-Cubic-11.txt) |
 | [Galmuri9](https://github.com/quiple/galmuri) | © 2019–2025 Lee Minseo (quiple) | [SIL OFL 1.1](./src/assets/fonts/LICENSE-Galmuri9.txt) |
 | [WebPlus IBM VGA 8x16](https://int10h.org/oldschool-pc-fonts/) | © 2020 VileR (The Ultimate Oldschool PC Font Pack v2.2) | [CC BY-SA 4.0](./src/assets/fonts/LICENSE-WebPlus-IBM-VGA-8x16.txt) |
+| [Pixelated MS Sans Serif (98.css)](https://github.com/jdan/98.css) | © 2020 Jordan Scales | [MIT](./src/assets/fonts/LICENSE-98css-MS-Sans-Serif.txt) |
 
 Cubic 11 與 Galmuri9 未經修改直接收錄；VGA 字型僅由 WOFF 轉換為 WOFF2，字形未變更。授權全文會隨每次建置一併發布，並可由程式內的 **設定 → 點陣字型授權** 開啟。
 

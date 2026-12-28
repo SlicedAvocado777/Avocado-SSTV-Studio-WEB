@@ -13,6 +13,7 @@ export function ProtocolSwitch({ protocol, onChange }: ProtocolSwitchProps) {
     <div
       role="group"
       aria-label={t.wefax.protocolSwitchAria}
+      data-w95-proto-switch="true"
       className="flex shrink-0 rounded-[2px] border border-[var(--border-hairline)] text-xs"
     >
       {RADIO_PROTOCOLS.map((id) => (

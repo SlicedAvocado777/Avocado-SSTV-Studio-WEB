@@ -49,7 +49,10 @@ export function AvoxaTelemetryStrip({ status }: { readonly status: AvoxaDecoderS
   ];
 
   return (
-    <div className="grid grid-cols-2 gap-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-2.5 text-xs sm:grid-cols-4">
+    <div
+      data-w95-telemetry="true"
+      className="grid grid-cols-2 gap-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-2.5 text-xs sm:grid-cols-4"
+    >
       {cells.map(({ label, value, dot }) => (
         <div key={label} className="min-w-0">
           <div className="text-[10px] tracking-wider text-[var(--ink-secondary)]">{label}</div>
@@ -95,7 +98,10 @@ export function AvoxaReceiveControls({
 }: AvoxaReceiveControlsProps) {
   const { t } = useI18n();
   return (
-    <div className="space-y-2.5 border-t border-[var(--border-hairline)] pt-3">
+    <div
+      data-w95-panel="true"
+      className="space-y-2.5 border-t border-[var(--border-hairline)] pt-3"
+    >
       <div className="space-y-1 text-[11px] leading-relaxed text-[var(--ink-secondary)]">
         <p className="text-xs font-medium tracking-wider text-[var(--ink-primary)]">
           {t.avoxa.rxControlsTitle}

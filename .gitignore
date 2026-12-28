@@ -42,3 +42,7 @@ rel-temp/
 
 # Original logo artwork (the app uses the files in public/)
 /logo/
+
+# Static UI redesign mockup templates (local exploration only)
+new-ui-templates/
+

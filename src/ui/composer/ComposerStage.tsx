@@ -789,7 +789,10 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
 
     return (
       <div ref={wrapperRef} className="w-full">
-        <div className="flex w-full justify-center border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)] p-2">
+        <div
+          data-w95-canvas-frame="true"
+          className="flex w-full justify-center border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)] p-2"
+        >
           <div
             className="relative overflow-hidden border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)]"
             style={{

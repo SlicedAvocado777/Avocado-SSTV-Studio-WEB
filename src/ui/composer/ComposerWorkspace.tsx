@@ -59,7 +59,9 @@ import type {
 import { buildAvoxaDisplayMode } from '../../hooks/useSstvSession';
 import { formatMessage, useI18n } from '../../i18n';
 import { buildExportFilename, useWatermarkSettings } from '../../settings';
+import { useTheme } from '../../theme';
 import { WorkspaceHeader } from '../WorkspaceHeader';
+import { Win95CloseIcon } from '../win95/Win95Icons';
 import { AvoxaModeControls, isAvoxaTextTooSmall } from './AvoxaModeControls';
 import type { AvoxaAspectChoice } from './AvoxaModeControls';
 import { ComposerStage } from './ComposerStage';
@@ -122,6 +124,7 @@ export function ComposerWorkspace({
   onToast,
 }: ComposerWorkspaceProps) {
   const { t } = useI18n();
+  const { isWin95 } = useTheme();
   const { settings: globalSettings } = useWatermarkSettings();
   const isWefax = protocol === 'wefax';
   const isAvoxa = protocol === 'avoxa';
@@ -1099,11 +1102,17 @@ export function ComposerWorkspace({
         </div>
 
         {layers.length === 0 ? (
-          <p className="border border-dashed border-[var(--border-hairline)] bg-[var(--bg-linen)] px-3 py-5 text-center text-xs text-[var(--ink-secondary)]">
+          <p
+            data-w95-empty="true"
+            className="border border-dashed border-[var(--border-hairline)] bg-[var(--bg-linen)] px-3 py-5 text-center text-xs text-[var(--ink-secondary)]"
+          >
             {t.composer.emptyLayersHint}
           </p>
         ) : (
-          <ul className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)]">
+          <ul
+            data-w95-layer-list="true"
+            className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)]"
+          >
             {[...layers].reverse().map((layer, revIdx) => {
               const active = layer.id === selectedId;
               const isTop = revIdx === 0;
@@ -1111,6 +1120,8 @@ export function ComposerWorkspace({
               return (
                 <li
                   key={layer.id}
+                  data-w95-layer-item="true"
+                  data-selected={active ? 'true' : undefined}
                   onClick={() => setSelectedId(layer.id)}
                   className={`flex items-center justify-between gap-2 px-2.5 py-2 text-xs transition-colors ${
                     active ? 'bg-[var(--bg-linen)]' : 'bg-[var(--bg-paper)]'
@@ -1127,6 +1138,7 @@ export function ComposerWorkspace({
                   <div className="flex items-center gap-0.5">
                     <button
                       type="button"
+                      data-w95-icon-xs="true"
                       aria-label={t.composer.moveUpAria}
                       disabled={isTop}
                       onClick={(e) => {
@@ -1139,6 +1151,7 @@ export function ComposerWorkspace({
                     </button>
                     <button
                       type="button"
+                      data-w95-icon-xs="true"
                       aria-label={t.composer.moveDownAria}
                       disabled={isBottom}
                       onClick={(e) => {
@@ -1151,6 +1164,7 @@ export function ComposerWorkspace({
                     </button>
                     <button
                       type="button"
+                      data-w95-icon-xs="true"
                       aria-label={
                         layer.visible ? t.composer.hideLayerAria : t.composer.showLayerAria
                       }
@@ -1168,6 +1182,7 @@ export function ComposerWorkspace({
                     </button>
                     <button
                       type="button"
+                      data-w95-icon-xs="true"
                       aria-label={
                         layer.locked ? t.composer.unlockLayerAria : t.composer.lockLayerAria
                       }
@@ -1185,6 +1200,7 @@ export function ComposerWorkspace({
                     </button>
                     <button
                       type="button"
+                      data-w95-icon-xs="true"
                       aria-label={t.composer.duplicateLayerAria}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1196,6 +1212,7 @@ export function ComposerWorkspace({
                     </button>
                     <button
                       type="button"
+                      data-w95-icon-xs="true"
                       aria-label={t.composer.deleteLayerAria}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1320,6 +1337,7 @@ export function ComposerWorkspace({
             <div className="grid grid-cols-5 gap-1.5 text-xs">
               <button
                 type="button"
+                aria-pressed={txtLayer.bold}
                 onClick={() => updateLayer(txtLayer.id, { bold: !txtLayer.bold })}
                 className={`touch-target rounded-[2px] border ${
                   txtLayer.bold
@@ -1331,6 +1349,7 @@ export function ComposerWorkspace({
               </button>
               <button
                 type="button"
+                aria-pressed={txtLayer.italic}
                 onClick={() => updateLayer(txtLayer.id, { italic: !txtLayer.italic })}
                 className={`touch-target rounded-[2px] border ${
                   txtLayer.italic
@@ -1344,6 +1363,7 @@ export function ComposerWorkspace({
                 <button
                   key={al}
                   type="button"
+                  aria-pressed={txtLayer.align === al}
                   onClick={() => updateLayer(txtLayer.id, { align: al })}
                   className={`touch-target rounded-[2px] border ${
                     txtLayer.align === al
@@ -1426,7 +1446,10 @@ export function ComposerWorkspace({
   };
 
   const renderTxControls = () => (
-    <div className="space-y-3 border-t border-[var(--border-hairline)] pt-3.5">
+    <div
+      data-w95-panel="true"
+      className="space-y-3 border-t border-[var(--border-hairline)] pt-3.5"
+    >
       {isWefax ? (
         <div className="space-y-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-3 text-xs">
           {/* WEFAX Custom Output Height (Lines) + Auto-Fit + Live Resolution / Aspect / Duration */}
@@ -1598,8 +1621,13 @@ export function ComposerWorkspace({
               {formatDuration(txProgress.elapsedMs)} / {formatDuration(txProgress.durationMs)}
             </span>
           </div>
-          <div className="h-[2px] w-full bg-[var(--border-hairline)]">
+          <div
+            data-w95-progress-track="true"
+            className="h-[2px] w-full bg-[var(--border-hairline)]"
+          >
             <div
+              data-w95-progress-fill="true"
+              data-w95-tx="true"
               className="h-full bg-[var(--accent-terracotta)] transition-all duration-100"
               style={{
                 width: `${
@@ -1613,12 +1641,14 @@ export function ComposerWorkspace({
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2">
+      <div className={isMobile ? 'flex flex-col gap-2' : 'flex flex-wrap items-stretch gap-2'}>
         <button
           type="button"
           disabled={isEncoding}
           onClick={() => void handleToggleTransmit()}
-          className={`touch-target flex flex-1 items-center justify-center gap-2 rounded-[2px] border px-4 text-xs tracking-[0.1em] transition-opacity duration-300 ${
+          className={`touch-target flex items-center justify-center gap-2 rounded-[2px] border px-4 text-xs tracking-[0.1em] transition-opacity duration-300 ${
+            isMobile ? 'w-full' : 'flex-1'
+          } ${
             txProgress.isPlaying
               ? 'border-[var(--accent-terracotta)] bg-[var(--accent-terracotta)] text-[var(--accent-on-solid)]'
               : 'border-[var(--accent-moss)] bg-[var(--accent-moss)] text-[var(--accent-on-solid)] hover:opacity-90'
@@ -1637,69 +1667,78 @@ export function ComposerWorkspace({
           )}
         </button>
 
-        {/* Live TX Speaker Playback Volume Button & Popover Slider (default 50% on every load) */}
-        <div ref={txVolumeRef} className="relative">
+        <div className={isMobile ? 'flex w-full items-stretch gap-2' : 'contents'}>
+          {/* Live TX Speaker Playback Volume Button & Popover Slider (default 50% on every load) */}
+          <div ref={txVolumeRef} className="relative flex shrink-0">
+            <button
+              type="button"
+              aria-label={t.composer.txVolumeAria}
+              aria-expanded={txVolumeOpen}
+              onClick={() => setTxVolumeOpen((open) => !open)}
+              className={`touch-target flex h-full items-center justify-center gap-1.5 rounded-[2px] border px-3 text-xs tabular-nums transition-colors ${
+                txVolumeOpen
+                  ? 'border-[var(--ink-primary)] bg-[var(--bg-linen)] text-[var(--ink-primary)]'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]'
+              }`}
+            >
+              {txVolume <= 0.001 ? (
+                <VolumeX size={14} strokeWidth={1.5} className="shrink-0" />
+              ) : txVolume <= 0.5 ? (
+                <Volume1 size={14} strokeWidth={1.5} className="shrink-0" />
+              ) : (
+                <Volume2 size={14} strokeWidth={1.5} className="shrink-0" />
+              )}
+              <span>{Math.round(txVolume * 100)}%</span>
+            </button>
+
+            {txVolumeOpen && (
+              <div
+                data-w95-popover="true"
+                className={`absolute bottom-full z-40 mb-1.5 w-56 max-w-[calc(100vw-2rem)] rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] p-3 fade-in-subtle ${
+                  isMobile ? 'left-0' : 'right-0'
+                }`}
+              >
+                <div className="mb-1.5 flex items-center justify-between gap-2 text-xs tabular-nums">
+                  <span className="text-[var(--ink-secondary)]">{t.composer.txVolumeLabel}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-[var(--ink-primary)]">
+                      {Math.round(txVolume * 100)}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTxVolume((v) => (v > 0.001 ? 0 : 0.5))}
+                      className="text-[11px] text-[var(--ink-secondary)] underline hover:text-[var(--ink-primary)]"
+                    >
+                      {txVolume > 0.001 ? t.composer.txVolumeMute : '50%'}
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  aria-label={t.composer.txVolumeAria}
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={Math.round(txVolume * 100)}
+                  onChange={(e) => setTxVolume(Number(e.target.value) / 100)}
+                  className="w-full"
+                />
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
-            aria-label={t.composer.txVolumeAria}
-            aria-expanded={txVolumeOpen}
-            onClick={() => setTxVolumeOpen((open) => !open)}
-            className={`touch-target flex items-center justify-center gap-1.5 rounded-[2px] border px-3 text-xs tabular-nums transition-colors ${
-              txVolumeOpen
-                ? 'border-[var(--ink-primary)] bg-[var(--bg-linen)] text-[var(--ink-primary)]'
-                : 'border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]'
+            disabled={isEncoding}
+            onClick={() => void handleExportWav()}
+            className={`touch-target flex items-center justify-center gap-2 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-4 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)] disabled:opacity-50 ${
+              isMobile ? 'min-w-0 flex-1' : ''
             }`}
           >
-            {txVolume <= 0.001 ? (
-              <VolumeX size={14} strokeWidth={1.5} className="shrink-0" />
-            ) : txVolume <= 0.5 ? (
-              <Volume1 size={14} strokeWidth={1.5} className="shrink-0" />
-            ) : (
-              <Volume2 size={14} strokeWidth={1.5} className="shrink-0" />
-            )}
-            <span>{Math.round(txVolume * 100)}%</span>
+            <Download size={14} strokeWidth={1.4} />
+            {t.composer.exportWav}
           </button>
-
-          {txVolumeOpen && (
-            <div className="absolute bottom-full right-0 z-40 mb-1.5 w-56 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] p-3 fade-in-subtle">
-              <div className="mb-1.5 flex items-center justify-between gap-2 text-xs tabular-nums">
-                <span className="text-[var(--ink-secondary)]">{t.composer.txVolumeLabel}</span>
-                <div className="flex items-center gap-2">
-                  <span className="font-medium text-[var(--ink-primary)]">
-                    {Math.round(txVolume * 100)}%
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setTxVolume((v) => (v > 0.001 ? 0 : 0.5))}
-                    className="text-[11px] text-[var(--ink-secondary)] underline hover:text-[var(--ink-primary)]"
-                  >
-                    {txVolume > 0.001 ? t.composer.txVolumeMute : '50%'}
-                  </button>
-                </div>
-              </div>
-              <input
-                type="range"
-                aria-label={t.composer.txVolumeAria}
-                min={0}
-                max={100}
-                step={1}
-                value={Math.round(txVolume * 100)}
-                onChange={(e) => setTxVolume(Number(e.target.value) / 100)}
-                className="w-full"
-              />
-            </div>
-          )}
         </div>
-
-        <button
-          type="button"
-          disabled={isEncoding}
-          onClick={() => void handleExportWav()}
-          className="touch-target flex items-center justify-center gap-2 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-4 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)] disabled:opacity-50"
-        >
-          <Download size={14} strokeWidth={1.4} />
-          {t.composer.exportWav}
-        </button>
       </div>
 
       {!isMobile && (
@@ -1841,6 +1880,7 @@ export function ComposerWorkspace({
 
       {/* Main Content Grid */}
       <div
+        data-w95-encode-grid="true"
         className={`grid gap-7 ${
           isMobile ? 'grid-cols-1' : 'lg:grid-cols-[minmax(0,1fr)_340px]'
         }`}
@@ -1872,8 +1912,14 @@ export function ComposerWorkspace({
 
         {/* Desktop Inspector Panel */}
         {!isMobile && (
-          <aside className="border-t border-[var(--border-hairline)] pt-4 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
-            <div className="mb-4 flex border-b border-[var(--border-hairline)]">
+          <aside
+            data-w95-inspector="true"
+            className="border-t border-[var(--border-hairline)] pt-4 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0"
+          >
+            <div
+              data-w95-desktop-tabs="true"
+              className="mb-4 flex border-b border-[var(--border-hairline)]"
+            >
               {(
                 [
                   { id: 'layers', label: t.composer.tabLayers },
@@ -1886,6 +1932,8 @@ export function ComposerWorkspace({
                   <button
                     key={tab.id}
                     type="button"
+                    data-w95-tab-btn="true"
+                    data-active={active ? 'true' : undefined}
                     onClick={() => setDesktopTab(tab.id)}
                     className={`touch-target relative flex-1 text-xs tracking-[0.12em] ${
                       active ? 'font-medium text-[var(--ink-primary)]' : 'text-[var(--ink-secondary)]'
@@ -1902,6 +1950,7 @@ export function ComposerWorkspace({
               })}
             </div>
 
+            <div data-w95-inspector-body="true">
             {desktopTab === 'layers' && renderLayersPanel()}
             {desktopTab === 'text' && renderTextPanel()}
             {desktopTab === 'sharpen' && (
@@ -1925,6 +1974,7 @@ export function ComposerWorkspace({
                 revision={revision}
               />
             )}
+            </div>
           </aside>
         )}
       </div>
@@ -1933,10 +1983,14 @@ export function ComposerWorkspace({
       {isMobile && (
         <>
           <div className="h-16" aria-hidden="true" />
-          <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[var(--border-hairline)] bg-[var(--bg-paper)] safe-bottom">
+          <div
+            data-w95-encode-dock="true"
+            className="fixed inset-x-0 bottom-0 z-20 border-t border-[var(--border-hairline)] bg-[var(--bg-paper)] safe-bottom"
+          >
             <div className="grid grid-cols-3 divide-x divide-[var(--border-hairline)]">
               <button
                 type="button"
+                aria-pressed={mobileSheet === 'layers'}
                 onClick={() => setMobileSheet(mobileSheet === 'layers' ? null : 'layers')}
                 className={`touch-target flex items-center justify-center gap-1.5 py-2.5 text-xs ${
                   mobileSheet === 'layers'
@@ -1949,6 +2003,7 @@ export function ComposerWorkspace({
               </button>
               <button
                 type="button"
+                aria-pressed={mobileSheet === 'text'}
                 onClick={() => setMobileSheet(mobileSheet === 'text' ? null : 'text')}
                 className={`touch-target flex items-center justify-center gap-1.5 py-2.5 text-xs ${
                   mobileSheet === 'text'
@@ -1961,6 +2016,7 @@ export function ComposerWorkspace({
               </button>
               <button
                 type="button"
+                aria-pressed={mobileSheet === 'output'}
                 onClick={() => setMobileSheet(mobileSheet === 'output' ? null : 'output')}
                 className={`touch-target flex items-center justify-center gap-1.5 py-2.5 text-xs ${
                   mobileSheet === 'output'
@@ -1975,14 +2031,25 @@ export function ComposerWorkspace({
           </div>
 
           {mobileSheet && (
-            <div className="fixed inset-0 z-40 flex flex-col justify-end bg-[var(--backdrop-scrim-soft)] fade-in-subtle">
+            <div
+              data-w95-sheet-backdrop="true"
+              className="fixed inset-0 z-40 flex flex-col justify-end bg-[var(--backdrop-scrim-soft)] fade-in-subtle"
+            >
               <div
                 className="flex-1"
                 onClick={() => setMobileSheet(null)}
                 aria-hidden="true"
               />
-              <div className="max-h-[75dvh] overflow-y-auto border-t border-[var(--border-hairline)] bg-[var(--bg-paper)] px-4 pb-6 pt-3 safe-bottom">
-                <div className="mb-3 flex items-center justify-between border-b border-[var(--border-hairline)] pb-2">
+              <div
+                data-w95-sheet="true"
+                className="flex max-h-[75dvh] flex-col overflow-hidden border-t border-[var(--border-hairline)] bg-[var(--bg-paper)] safe-bottom"
+              >
+                <div
+                  data-w95-modal-head="true"
+                  className={`flex shrink-0 items-center justify-between border-b border-[var(--border-hairline)] ${
+                    isWin95 ? '' : 'px-4 pb-2 pt-3'
+                  }`}
+                >
                   <span className="font-editorial text-sm text-[var(--ink-primary)]">
                     {mobileSheet === 'layers'
                       ? t.composer.mobileSheetLayersTitle
@@ -1990,15 +2057,30 @@ export function ComposerWorkspace({
                         ? t.composer.mobileSheetTextTitle
                         : t.composer.mobileSheetOutputTitle}
                   </span>
-                  <button
-                    type="button"
-                    aria-label={t.composer.closePanelAria}
-                    onClick={() => setMobileSheet(null)}
-                    className="touch-target flex items-center justify-center text-[var(--ink-secondary)]"
-                  >
-                    <X size={18} strokeWidth={1.5} />
-                  </button>
+                  {isWin95 ? (
+                    <button
+                      type="button"
+                      aria-label={t.composer.closePanelAria}
+                      onClick={() => setMobileSheet(null)}
+                      className="w95-caption-btn w95-caption-close"
+                    >
+                      <Win95CloseIcon />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={t.composer.closePanelAria}
+                      onClick={() => setMobileSheet(null)}
+                      className="touch-target flex items-center justify-center text-[var(--ink-secondary)]"
+                    >
+                      <X size={18} strokeWidth={1.5} />
+                    </button>
+                  )}
                 </div>
+                <div
+                  data-w95-modal-body="true"
+                  className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-3"
+                >
                 {mobileSheet === 'layers' && renderLayersPanel()}
                 {mobileSheet === 'text' && renderTextPanel()}
                 {mobileSheet === 'output' && (
@@ -2021,6 +2103,7 @@ export function ComposerWorkspace({
                     revision={revision}
                   />
                 )}
+                </div>
               </div>
             </div>
           )}

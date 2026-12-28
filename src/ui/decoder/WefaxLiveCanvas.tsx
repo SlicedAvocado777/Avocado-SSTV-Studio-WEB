@@ -281,7 +281,10 @@ export const WefaxLiveCanvas = forwardRef<WefaxLiveCanvasHandle, WefaxLiveCanvas
           </div>
         )}
 
-        <div className="relative border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)]">
+        <div
+          data-w95-canvas-frame="true"
+          className="relative border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)]"
+        >
           <div
             ref={scrollBoxRef}
             className="w-full overflow-y-auto"
@@ -322,8 +325,12 @@ export const WefaxLiveCanvas = forwardRef<WefaxLiveCanvasHandle, WefaxLiveCanvas
         </div>
 
         {/* Hairline Long-Chart Capacity Bar */}
-        <div className="h-[2px] w-full bg-[var(--border-hairline)]">
+        <div
+          data-w95-progress-track="true"
+          className="h-[2px] w-full bg-[var(--border-hairline)]"
+        >
           <div
+            data-w95-progress-fill="true"
             className="h-full bg-[var(--accent-moss)] transition-all duration-150"
             style={{ width: `${progressPct}%` }}
           />

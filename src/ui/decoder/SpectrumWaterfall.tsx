@@ -25,6 +25,17 @@ interface SpectrumPalette {
 
 function getSpectrumPalette(theme: ResolvedTheme): SpectrumPalette {
   const wfBg = `rgb(${CUBEHELIX_LUT[0]}, ${CUBEHELIX_LUT[1]}, ${CUBEHELIX_LUT[2]})`;
+  if (theme === 'win95') {
+    return {
+      specBg: '#000000',
+      specLine: '#28C8FF',
+      wfBg,
+      refSync: '#FF6B57',
+      refBlack: '#A0A8B0',
+      refVis: '#4CE068',
+      refWhite: '#FFFFFF',
+    };
+  }
   if (theme === 'dark') {
     return {
       specBg: '#252421',
@@ -252,13 +263,21 @@ export function SpectrumWaterfall({
   const vuPercent = Math.max(0, Math.min(100, ((vu.rmsDb + 60) / 60) * 100));
 
   return (
-    <div className="space-y-2 border border-[var(--border-hairline)] bg-[var(--bg-paper)] p-3">
+    <div
+      data-w95-panel="true"
+      className="space-y-2 border border-[var(--border-hairline)] bg-[var(--bg-paper)] p-3"
+    >
       {/* Top VU Meter, Sample Rate & Clipping Bar */}
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] tabular-nums">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span className="shrink-0 tracking-wider text-[var(--ink-secondary)]">VU</span>
-          <div className="relative h-1.5 min-w-[44px] flex-1 bg-[var(--border-hairline)]">
+          <div
+            data-w95-vu-track="true"
+            className="relative h-1.5 min-w-[44px] flex-1 bg-[var(--border-hairline)]"
+          >
             <div
+              data-w95-vu-fill="true"
+              data-w95-clipping={vu.clipping ? 'true' : undefined}
               className="h-full transition-all duration-75"
               style={{
                 width: `${active ? vuPercent : 0}%`,
@@ -283,6 +302,7 @@ export function SpectrumWaterfall({
             })}
           </span>
           <span
+            data-w95-clip-badge="true"
             className={`rounded-[2px] border px-1.5 py-0.5 text-[10px] tracking-wider ${
               active && vu.clipping
                 ? 'border-[var(--accent-terracotta)] bg-[var(--accent-terracotta)] text-[var(--accent-on-solid)]'
@@ -299,11 +319,15 @@ export function SpectrumWaterfall({
         ref={specCanvasRef}
         width={480}
         height={compact ? 50 : 62}
+        data-w95-canvas-frame="true"
         className="block w-full border border-[var(--border-hairline)]"
       />
 
       {/* Scrolling Waterfall with Subtle Reference Overlays */}
-      <div className="relative border border-[var(--border-hairline)]">
+      <div
+        data-w95-canvas-frame="true"
+        className="relative border border-[var(--border-hairline)]"
+      >
         <canvas
           ref={wfCanvasRef}
           width={480}

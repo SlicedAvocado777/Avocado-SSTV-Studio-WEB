@@ -101,6 +101,7 @@ export function AvoxaLiveCanvas({
   return (
     <div className="space-y-1.5">
       <div
+        data-w95-canvas-frame="true"
         className="relative mx-auto overflow-hidden border border-[var(--border-hairline)]"
         style={{
           aspectRatio: `${size.width} / ${size.height}`,

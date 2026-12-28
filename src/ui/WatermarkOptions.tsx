@@ -46,6 +46,13 @@ const PIXEL_FONT_CREDITS = [
     license: 'CC BY-SA 4.0',
     licenseFile: new URL('../assets/fonts/LICENSE-WebPlus-IBM-VGA-8x16.txt', import.meta.url).href,
   },
+  {
+    name: 'Pixelated MS Sans Serif (98.css)',
+    author: 'Jordan Scales (jdan)',
+    source: 'https://github.com/jdan/98.css',
+    license: 'MIT',
+    licenseFile: new URL('../assets/fonts/LICENSE-98css-MS-Sans-Serif.txt', import.meta.url).href,
+  },
 ] as const;
 
 /** Text size buttons of the chosen font, also shown on the Adjust page. */
@@ -73,11 +80,15 @@ export function WatermarkFontSizePicker() {
         }));
 
   return (
-    <div className="grid grid-cols-5 rounded-[2px] border border-[var(--border-hairline)] text-xs">
+    <div
+      data-w95-seg="true"
+      className="grid grid-cols-5 rounded-[2px] border border-[var(--border-hairline)] text-xs"
+    >
       {options.map((opt) => (
         <button
           key={opt.label}
           type="button"
+          aria-pressed={opt.chosen}
           onClick={opt.choose}
           className={`min-h-[38px] px-2 ${
             opt.chosen

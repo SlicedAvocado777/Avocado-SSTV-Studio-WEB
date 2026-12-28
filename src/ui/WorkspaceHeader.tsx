@@ -23,8 +23,14 @@ export function WorkspaceHeader({
   children,
 }: WorkspaceHeaderProps) {
   return (
-    <div className="flex flex-col gap-3 border-b border-[var(--border-hairline)] pb-3 lg:flex-row lg:items-center">
-      <div className="flex min-w-0 flex-1 flex-col items-start gap-3 sm:flex-row sm:items-center">
+    <div
+      data-w95-ws-header="true"
+      className="flex flex-col gap-3 border-b border-[var(--border-hairline)] pb-3 lg:flex-row lg:items-center"
+    >
+      <div
+        data-w95-ws-head-left="true"
+        className="flex min-w-0 flex-1 flex-col items-start gap-3 sm:flex-row sm:items-center"
+      >
         <ProtocolSwitch protocol={protocol} onChange={onChangeProtocol} />
         <div className="w-full min-w-0 sm:w-auto sm:flex-1">
           <p
@@ -36,7 +42,12 @@ export function WorkspaceHeader({
           <h2 className="font-editorial truncate text-lg text-[var(--ink-primary)]">{title}</h2>
         </div>
       </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-2 lg:gap-1.5">{children}</div>
+      <div
+        data-w95-ws-actions="true"
+        className="flex shrink-0 flex-wrap items-center gap-2 lg:gap-1.5"
+      >
+        {children}
+      </div>
     </div>
   );
 }

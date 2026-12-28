@@ -1,16 +1,20 @@
 import { useEffect, useState } from 'react';
 import { useMobileWorkspace } from './hooks/useMobileWorkspace';
 import { useSstvSession } from './hooks/useSstvSession';
+import { useTheme } from './theme';
 import { HeaderBar } from './ui/HeaderBar';
 import { SettingsModal } from './ui/SettingsModal';
 import { AdjustWorkspace } from './ui/adjust/AdjustWorkspace';
 import { ComposerWorkspace } from './ui/composer/ComposerWorkspace';
 import { isAvoxaReceiving } from './ui/decoder/AvoxaLiveCanvas';
 import { DecoderWorkspace } from './ui/decoder/DecoderWorkspace';
+import { Win95ConfirmDialog } from './ui/win95/Win95ConfirmDialog';
+import { Win95Shell } from './ui/win95/Win95Shell';
 
 export function App() {
   const isMobile = useMobileWorkspace();
   const session = useSstvSession();
+  const { isWin95 } = useTheme();
 
   const showEncode = session.workspaceMode === 'encode';
   const showDecode = session.workspaceMode === 'decode';
@@ -22,7 +26,6 @@ export function App() {
       : session.protocol === 'wefax'
         ? session.wefaxStatus.state === 'phasing' || session.wefaxStatus.state === 'receiving'
         : session.rxStatus.state === 'receiving';
-
 
   // Latch mount state so switching Encode <-> Decode <-> Adjust NEVER unmounts
   // ComposerWorkspace (preserving all Konva layers, edits & undo stack) or
@@ -40,148 +43,176 @@ export function App() {
 
   const isDesktopAdjustSingleScreen = !isMobile && showAdjust;
 
-  return (
+  const workspaces = (
     <div
-      className={`flex min-h-[100dvh] flex-col bg-[var(--bg-paper)] text-[var(--ink-primary)] ${
-        isDesktopAdjustSingleScreen ? 'lg:h-[100dvh] lg:overflow-hidden' : ''
-      }`}
+      className={
+        isDesktopAdjustSingleScreen
+          ? 'mx-auto w-full lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-hidden'
+          : 'mx-auto w-full'
+      }
     >
-      <HeaderBar
-        workspaceMode={session.workspaceMode}
-        onChangeMode={session.setWorkspaceMode}
-        hasUnreadAdjust={session.hasUnreadAdjust}
-        audioState={session.audioState}
-        receiving={receiving}
-        onResumeAudio={() => session.engine.resumeFromUserGesture()}
-      />
+      {encodeMounted && (
+        <div className={showEncode ? 'min-w-0' : 'hidden'}>
+          <ComposerWorkspace
+            engine={session.engine}
+            protocol={session.protocol}
+            onChangeProtocol={session.setProtocol}
+            wefaxIoc={session.wefaxIoc}
+            wefaxColor={session.wefaxColor}
+            onChangeWefaxMode={session.setWefaxMode}
+            wefaxLpm={session.wefaxLpm}
+            onChangeWefaxLpm={session.setWefaxLpm}
+            isMobile={isMobile}
+            txProgress={session.txProgress}
+            replyImageUrl={session.replyImageUrl}
+            onConsumeReplyImage={session.consumeReplyImageUrl}
+            onToast={session.showToast}
+          />
+        </div>
+      )}
 
-      <main
-        className={`mx-auto w-full flex-1 ${
-          isDesktopAdjustSingleScreen
-            ? 'max-w-none px-3 py-2.5 lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden lg:px-4 lg:py-3'
-            : showAdjust || !isMobile
-              ? 'safe-x max-w-[1080px] py-5'
-              : 'safe-x max-w-[1080px] py-8 md:py-12'
-        }`}
-      >
+      {decodeMounted && (
+        <div className={showDecode ? 'min-w-0' : 'hidden'}>
+          <DecoderWorkspace
+            engine={session.engine}
+            protocol={session.protocol}
+            onChangeProtocol={session.setProtocol}
+            isMobile={isMobile}
+            audioState={session.audioState}
+            receiving={receiving}
+            rxStatus={session.rxStatus}
+            wefaxStatus={session.wefaxStatus}
+            avoxaStatus={session.avoxaStatus}
+            subscribeAvoxaPicture={session.subscribeAvoxaPicture}
+            onShowAvoxaPicture={session.publishAvoxaPicture}
+            avoxaRestoreProgress={session.avoxaRestoreProgress}
+            wefaxIoc={session.wefaxIoc}
+            wefaxColor={session.wefaxColor}
+            onChangeWefaxMode={session.setWefaxMode}
+            wefaxLpm={session.wefaxLpm}
+            onChangeWefaxLpm={session.setWefaxLpm}
+            wefaxAutoApt={session.wefaxAutoApt}
+            onChangeWefaxAutoApt={session.setWefaxAutoApt}
+            activeRxDimensions={session.activeRxDimensions}
+            autoVis={session.autoVis}
+            onChangeAutoVis={session.setAutoVis}
+            inputGain={session.inputGain}
+            onChangeInputGain={session.setInputGain}
+            autoSave={session.autoSave}
+            onChangeAutoSave={session.setAutoSave}
+            avoxaAutoRestore={session.avoxaAutoRestore}
+            onChangeAvoxaAutoRestore={session.setAvoxaAutoRestore}
+            inputDevices={session.inputDevices}
+            selectedDeviceId={session.selectedDeviceId}
+            onSelectDevice={session.setSelectedDeviceId}
+            onRefreshDevices={session.refreshDevices}
+            gallery={session.gallery}
+            onOpenGalleryItem={session.openOrRegisterCapture}
+            onUpdateGalleryItem={session.updateCapturedItemImage}
+            onDiscardGalleryItem={session.discardCapturedItem}
+            onManualCapture={session.manualCaptureCurrent}
+            subscribeSpectrum={session.subscribeSpectrum}
+            subscribeScanPatch={session.subscribeScanPatch}
+            subscribeLiveCanvasReset={session.subscribeLiveCanvasReset}
+            subscribeWefaxScanPatch={session.subscribeWefaxScanPatch}
+            subscribeWefaxCanvasReset={session.subscribeWefaxCanvasReset}
+            onToast={session.showToast}
+          />
+        </div>
+      )}
+
+      {showAdjust && (
         <div
           className={
             isDesktopAdjustSingleScreen
-              ? 'mx-auto w-full lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-hidden'
-              : 'mx-auto w-full'
+              ? 'min-w-0 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-hidden'
+              : 'min-w-0'
           }
         >
-          {encodeMounted && (
-            <div className={showEncode ? 'min-w-0' : 'hidden'}>
-              <ComposerWorkspace
-                engine={session.engine}
-                protocol={session.protocol}
-                onChangeProtocol={session.setProtocol}
-                wefaxIoc={session.wefaxIoc}
-                wefaxColor={session.wefaxColor}
-                onChangeWefaxMode={session.setWefaxMode}
-                wefaxLpm={session.wefaxLpm}
-                onChangeWefaxLpm={session.setWefaxLpm}
-                isMobile={isMobile}
-                txProgress={session.txProgress}
-                replyImageUrl={session.replyImageUrl}
-                onConsumeReplyImage={session.consumeReplyImageUrl}
-                onToast={session.showToast}
-              />
-            </div>
-          )}
-
-          {decodeMounted && (
-            <div className={showDecode ? 'min-w-0' : 'hidden'}>
-              <DecoderWorkspace
-                engine={session.engine}
-                protocol={session.protocol}
-                onChangeProtocol={session.setProtocol}
-                isMobile={isMobile}
-                audioState={session.audioState}
-                receiving={receiving}
-                rxStatus={session.rxStatus}
-                wefaxStatus={session.wefaxStatus}
-                avoxaStatus={session.avoxaStatus}
-                subscribeAvoxaPicture={session.subscribeAvoxaPicture}
-                onShowAvoxaPicture={session.publishAvoxaPicture}
-                avoxaRestoreProgress={session.avoxaRestoreProgress}
-                wefaxIoc={session.wefaxIoc}
-                wefaxColor={session.wefaxColor}
-                onChangeWefaxMode={session.setWefaxMode}
-                wefaxLpm={session.wefaxLpm}
-                onChangeWefaxLpm={session.setWefaxLpm}
-                wefaxAutoApt={session.wefaxAutoApt}
-                onChangeWefaxAutoApt={session.setWefaxAutoApt}
-                activeRxDimensions={session.activeRxDimensions}
-                autoVis={session.autoVis}
-                onChangeAutoVis={session.setAutoVis}
-                inputGain={session.inputGain}
-                onChangeInputGain={session.setInputGain}
-                autoSave={session.autoSave}
-                onChangeAutoSave={session.setAutoSave}
-                avoxaAutoRestore={session.avoxaAutoRestore}
-                onChangeAvoxaAutoRestore={session.setAvoxaAutoRestore}
-                inputDevices={session.inputDevices}
-                selectedDeviceId={session.selectedDeviceId}
-                onSelectDevice={session.setSelectedDeviceId}
-                onRefreshDevices={session.refreshDevices}
-                gallery={session.gallery}
-                onOpenGalleryItem={session.openOrRegisterCapture}
-                onUpdateGalleryItem={session.updateCapturedItemImage}
-                onDiscardGalleryItem={session.discardCapturedItem}
-                onManualCapture={session.manualCaptureCurrent}
-                subscribeSpectrum={session.subscribeSpectrum}
-                subscribeScanPatch={session.subscribeScanPatch}
-                subscribeLiveCanvasReset={session.subscribeLiveCanvasReset}
-                subscribeWefaxScanPatch={session.subscribeWefaxScanPatch}
-                subscribeWefaxCanvasReset={session.subscribeWefaxCanvasReset}
-                onToast={session.showToast}
-              />
-            </div>
-          )}
-
-          {showAdjust && (
-            <div
-              className={
-                isDesktopAdjustSingleScreen
-                  ? 'min-w-0 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-hidden'
-                  : 'min-w-0'
-              }
-            >
-              <AdjustWorkspace
-                item={session.activeAdjustItem}
-                gallery={session.gallery}
-                engine={session.engine}
-                avoxaRestoreProgress={session.avoxaRestoreProgress}
-                onSelectItem={session.selectAdjustItem}
-                onImportImage={session.importExternalImage}
-                onUpdateItem={session.updateCapturedItemImage}
-                onUpdateAvoxaItem={session.updateAvoxaItemImage}
-                onSendToComposer={session.sendToComposerReply}
-                onDiscard={session.discardCapturedItem}
-                onGoToDecode={() => session.setWorkspaceMode('decode')}
-                onToast={session.showToast}
-              />
-            </div>
-          )}
+          <AdjustWorkspace
+            item={session.activeAdjustItem}
+            gallery={session.gallery}
+            engine={session.engine}
+            avoxaRestoreProgress={session.avoxaRestoreProgress}
+            onSelectItem={session.selectAdjustItem}
+            onImportImage={session.importExternalImage}
+            onUpdateItem={session.updateCapturedItemImage}
+            onUpdateAvoxaItem={session.updateAvoxaItemImage}
+            onSendToComposer={session.sendToComposerReply}
+            onDiscard={session.discardCapturedItem}
+            onGoToDecode={() => session.setWorkspaceMode('decode')}
+            onToast={session.showToast}
+          />
         </div>
-      </main>
+      )}
+    </div>
+  );
+
+  return (
+    <>
+      {isWin95 ? (
+        <Win95Shell
+          isMobile={isMobile}
+          workspaceMode={session.workspaceMode}
+          onChangeMode={session.setWorkspaceMode}
+          protocol={session.protocol}
+          hasUnreadAdjust={session.hasUnreadAdjust}
+          audioState={session.audioState}
+          receiving={receiving}
+          galleryCount={session.gallery.length}
+          lockBodyScroll={isDesktopAdjustSingleScreen}
+          onResumeAudio={() => session.engine.resumeFromUserGesture()}
+          onToast={session.showToast}
+        >
+          {workspaces}
+        </Win95Shell>
+      ) : (
+        <div
+          className={`flex min-h-[100dvh] flex-col bg-[var(--bg-paper)] text-[var(--ink-primary)] ${
+            isDesktopAdjustSingleScreen ? 'lg:h-[100dvh] lg:overflow-hidden' : ''
+          }`}
+        >
+          <HeaderBar
+            workspaceMode={session.workspaceMode}
+            onChangeMode={session.setWorkspaceMode}
+            hasUnreadAdjust={session.hasUnreadAdjust}
+            audioState={session.audioState}
+            receiving={receiving}
+            onResumeAudio={() => session.engine.resumeFromUserGesture()}
+          />
+
+          <main
+            className={`mx-auto w-full flex-1 ${
+              isDesktopAdjustSingleScreen
+                ? 'max-w-none px-3 py-2.5 lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden lg:px-4 lg:py-3'
+                : showAdjust || !isMobile
+                  ? 'safe-x max-w-[1080px] py-5'
+                  : 'safe-x max-w-[1080px] py-8 md:py-12'
+            }`}
+          >
+            {workspaces}
+          </main>
+        </div>
+      )}
 
       {/* Global RX Customization & Watermark Settings Modal */}
       <SettingsModal />
+
+      {/* Windows 95 Theme Switch Confirmation Dialog */}
+      <Win95ConfirmDialog />
 
       {/* Subtle Minimalist Toast Notification */}
       {session.toastMessage && (
         <div
           role="status"
           aria-live="polite"
+          data-w95-toast="true"
           className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-[2px] border border-[var(--ink-primary)] bg-[var(--bg-paper)] px-4 py-2 text-xs tracking-wider text-[var(--ink-primary)] fade-in-subtle md:bottom-6"
         >
           {session.toastMessage}
         </div>
       )}
-    </div>
+    </>
   );
 }
 

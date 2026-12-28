@@ -10,7 +10,15 @@ A browser app for sending and receiving pictures as sound. It supports **SSTV**,
 
 It runs on desktop and mobile browsers, without a server. It can be added to the home screen and then works offline.
 
-![Adjust page](./docs/screenshots/en-desktop-adjust.webp)
+Includes an optional **AvocadoSSTV 95** theme (switchable from the theme menu) styled after Windows 95, with classic gray and dark variants. On desktop it runs inside a window with desktop icons, a taskbar, and a Start menu; on mobile it switches to a full-screen window without the desktop chrome.
+
+![AvocadoSSTV 95 — Encode (1080p)](./docs/screenshots/en-desktop-win95-encode.webp)
+
+![AvocadoSSTV 95 — Live Decode (1080p)](./docs/screenshots/en-desktop-win95-decode.webp)
+
+<p align="center">
+  <img src="./docs/screenshots/en-mobile-win95-decode.webp" alt="AvocadoSSTV 95 on mobile" width="320" />
+</p>
 
 | | Modes | |
 | --- | --- | --- |
@@ -77,6 +85,11 @@ Combine pictures and text in layers, then play the sound or export a WAV file.
 
 ![Composer](./docs/screenshots/en-desktop-composer.webp)
 
+### Adjust
+Correct slant, phase, or vertical roll after reception, enlarge, add a watermark, and export.
+
+![Adjust page](./docs/screenshots/en-desktop-adjust.webp)
+
 ### On the phone
 <p align="center">
   <img src="./docs/screenshots/en-mobile-decoder.webp" alt="Receiving Robot 36 on a phone in light mode" width="340" />
@@ -115,7 +128,7 @@ Combine pictures and text in layers, then play the sound or export a WAV file.
 
 **Everywhere**
 - 9 languages: English, 繁體中文, 简体中文, 日本語, Deutsch, Español, 한국어, Français, Русский
-- Light and dark theme, screen kept awake while receiving, recovery after interruptions on iOS
+- Light, dark, and AvocadoSSTV 95 themes, screen kept awake while receiving, recovery after interruptions on iOS
 
 ---
 
@@ -157,7 +170,7 @@ src/
 ├── audio/     # Microphone capture, workers, wake lock and iOS recovery
 ├── settings/  # App settings and watermark
 ├── i18n/      # Type-safe catalogs for 9 languages
-├── theme/     # Light and dark theme
+├── theme/     # Light, dark and AvocadoSSTV 95 themes
 ├── hooks/     # Session and workspace state
 └── ui/        # Encode, Decode and Adjust pages
 tests/         # Unit, loopback, noise and sync tests, golden WAV files from other software
@@ -248,6 +261,7 @@ The pixel fonts for the watermark in `src/assets/fonts/` are separate works. The
 | [Cubic 11](https://github.com/ACh-K/Cubic-11) | © 2022–2025 ACh, © 2022 Cubic 11 Project Authors | [SIL OFL 1.1](./src/assets/fonts/LICENSE-Cubic-11.txt) |
 | [Galmuri9](https://github.com/quiple/galmuri) | © 2019–2025 Lee Minseo (quiple) | [SIL OFL 1.1](./src/assets/fonts/LICENSE-Galmuri9.txt) |
 | [WebPlus IBM VGA 8x16](https://int10h.org/oldschool-pc-fonts/) | © 2020 VileR (The Ultimate Oldschool PC Font Pack v2.2) | [CC BY-SA 4.0](./src/assets/fonts/LICENSE-WebPlus-IBM-VGA-8x16.txt) |
+| [Pixelated MS Sans Serif (98.css)](https://github.com/jdan/98.css) | © 2020 Jordan Scales | [MIT](./src/assets/fonts/LICENSE-98css-MS-Sans-Serif.txt) |
 
 Cubic 11 and Galmuri9 are bundled unmodified. The VGA font was only converted from WOFF to WOFF2; its glyphs are unchanged. The license texts are included in every build and linked in the app under **Settings → Pixel font licenses**.
 

@@ -17,17 +17,20 @@ describe('Theme Preference & System Dark Mode Resolution', () => {
     expect(resolveTheme('system', true)).toBe('dark');
   });
 
-  it('respects explicit manual light and dark overrides regardless of system scheme', () => {
+  it('respects explicit manual light, dark, and win95 overrides regardless of system scheme', () => {
     expect(resolveTheme('light', true)).toBe('light');
     expect(resolveTheme('light', false)).toBe('light');
     expect(resolveTheme('dark', false)).toBe('dark');
     expect(resolveTheme('dark', true)).toBe('dark');
+    expect(resolveTheme('win95', false)).toBe('win95');
+    expect(resolveTheme('win95', true)).toBe('win95');
   });
 
   it('validates stored preference values and uses non-pure minimalist theme colors', () => {
     expect(isThemePreference('system')).toBe(true);
     expect(isThemePreference('light')).toBe(true);
     expect(isThemePreference('dark')).toBe(true);
+    expect(isThemePreference('win95')).toBe(true);
     expect(isThemePreference('auto')).toBe(false);
     expect(isThemePreference(null)).toBe(false);
 

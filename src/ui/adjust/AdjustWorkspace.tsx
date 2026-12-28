@@ -35,8 +35,10 @@ import {
 } from '../../hooks/useSstvSession';
 import type { AvoxaRestoreProgress, CapturedGalleryItem } from '../../hooks/useSstvSession';
 import { formatMessage, useI18n } from '../../i18n';
+import { useTheme } from '../../theme';
 import { AvoxaAdjustPanel, DEFAULT_AVOXA_ADJUSTMENTS } from './AvoxaAdjustPanel';
 import { WatermarkFontSizePicker } from '../WatermarkOptions';
+import { Win95CloseIcon } from '../win95/Win95Icons';
 import type { AvoxaAdjustments } from './AvoxaAdjustPanel';
 import {
   PROTOCOL_UPSCALE_KEYS,
@@ -196,6 +198,7 @@ export function AdjustWorkspace({
   onToast,
 }: AdjustWorkspaceProps) {
   const { t } = useI18n();
+  const { isWin95 } = useTheme();
   const {
     settings: watermarkSettings,
     watermarkFontReady,
@@ -233,6 +236,9 @@ export function AdjustWorkspace({
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const [rightPanePx, setRightPanePx] = useState<number>(loadSavedRightPanePx);
   const [splitContainerWidth, setSplitContainerWidth] = useState<number>(1440);
+  const rightPanePxRef = useRef<number>(rightPanePx);
+  rightPanePxRef.current = rightPanePx;
+  const rightPaneRatioRef = useRef<number | null>(null);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
   const [previewLayout, setPreviewLayout] = useState<{
     readonly imageWidth: number;
@@ -423,12 +429,27 @@ export function AdjustWorkspace({
   // Sync local controls and canvas whenever active item changes
   const activeFrameId = item?.frameId ?? null;
 
-  // Track desktop split container width so right-pane bounds stay valid across window resizes
+  // Track desktop split container width and keep left/right pane ratio proportional across resizes & maximize
   useEffect(() => {
     const el = splitContainerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const update = () => {
-      if (el.clientWidth > 0) setSplitContainerWidth(el.clientWidth);
+      const nextW = el.clientWidth;
+      if (nextW <= 0) return;
+      const nextMax = Math.max(
+        MIN_RIGHT_PANE_PX,
+        Math.min(Math.floor(nextW * 0.5), nextW - MIN_LEFT_PANE_PX - 16),
+      );
+      if (rightPaneRatioRef.current === null) {
+        const clampedInit = Math.max(MIN_RIGHT_PANE_PX, Math.min(nextMax, rightPanePxRef.current));
+        rightPaneRatioRef.current = clampedInit / nextW;
+      } else {
+        const scaled = Math.round(
+          Math.max(MIN_RIGHT_PANE_PX, Math.min(nextMax, rightPaneRatioRef.current * nextW)),
+        );
+        setRightPanePx((prev) => (prev === scaled ? prev : scaled));
+      }
+      setSplitContainerWidth((prev) => (prev === nextW ? prev : nextW));
     };
     update();
     const ro = new ResizeObserver(update);
@@ -473,6 +494,7 @@ export function AdjustWorkspace({
     const handleMove = (ev: PointerEvent) => {
       const nextRaw = rect.right - ev.clientX - 8;
       latestPx = Math.round(Math.max(MIN_RIGHT_PANE_PX, Math.min(maxPx, nextRaw)));
+      if (rect.width > 0) rightPaneRatioRef.current = latestPx / rect.width;
       setRightPanePx(latestPx);
     };
     const handleUp = () => {
@@ -569,6 +591,7 @@ export function AdjustWorkspace({
     <div
       role="group"
       aria-label={t.adjust.zoomModeAria}
+      data-w95-seg="true"
       className="inline-flex shrink-0 rounded-[2px] border border-[var(--border-hairline)] text-[11px]"
     >
       {(
@@ -599,6 +622,7 @@ export function AdjustWorkspace({
     <div
       role="group"
       aria-label={t.modal.previewScaleAria}
+      data-w95-seg="true"
       className="inline-flex shrink-0 rounded-[2px] border border-[var(--border-hairline)] text-[11px]"
     >
       <button
@@ -673,9 +697,13 @@ export function AdjustWorkspace({
         <aside
           role="dialog"
           aria-label={t.adjust.selectDecodedBtn}
+          data-w95-drawer="true"
           className="fixed bottom-4 right-3 top-[68px] z-50 flex w-[min(380px,calc(100vw-1.5rem))] flex-col border border-[var(--border-hairline)] bg-[var(--bg-paper)] sm:right-4 fade-in-subtle"
         >
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-3">
+          <div
+            data-w95-modal-head="true"
+            className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-3"
+          >
             <div className="min-w-0">
               <p className="text-[10px] uppercase tracking-[0.16em] text-[var(--ink-secondary)]">
                 {t.adjust.eyebrow}
@@ -684,17 +712,31 @@ export function AdjustWorkspace({
                 {t.adjust.selectDecodedBtn} ({gallery.length})
               </h3>
             </div>
-            <button
-              type="button"
-              aria-label={t.modal.closeAria}
-              onClick={() => setPickerOpen(false)}
-              className="touch-target -mr-2 flex items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-            >
-              <X size={16} strokeWidth={1.5} />
-            </button>
+            {isWin95 ? (
+              <button
+                type="button"
+                aria-label={t.modal.closeAria}
+                onClick={() => setPickerOpen(false)}
+                className="w95-caption-btn w95-caption-close"
+              >
+                <Win95CloseIcon />
+              </button>
+            ) : (
+              <button
+                type="button"
+                aria-label={t.modal.closeAria}
+                onClick={() => setPickerOpen(false)}
+                className="touch-target -mr-2 flex items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              >
+                <X size={16} strokeWidth={1.5} />
+              </button>
+            )}
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
+          <div
+            data-w95-modal-body="true"
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3"
+          >
             {gallery.length === 0 ? (
               <div className="border border-[var(--border-hairline)] bg-[var(--bg-linen)] px-4 py-8 text-center text-xs text-[var(--ink-secondary)]">
                 {t.adjust.selectDecodedEmpty}
@@ -814,6 +856,7 @@ export function AdjustWorkspace({
         </div>
 
         <div
+          data-w95-panel="true"
           className={`flex flex-1 flex-col items-center justify-center border px-6 py-16 text-center transition-colors ${
             isDragOver
               ? 'border-[var(--accent-moss)] bg-[var(--bg-linen)]'
@@ -1215,7 +1258,7 @@ export function AdjustWorkspace({
     ? previewBoxSize.height
     : Math.max(240, Math.round((typeof window !== 'undefined' ? window.innerHeight : 800) * 0.62));
   const fitCssWidth = Math.max(1, Math.floor(Math.min(fitBoxW, fitBoxH * previewAspect)));
-  const fitCssHeight = Math.max(1, Math.floor(fitCssWidth / previewAspect));
+  const fitCssHeight = Math.max(1, Math.min(fitBoxH, Math.floor(fitCssWidth / previewAspect)));
 
   const previewBoxOverflowClass =
     previewZoomMode === 'fit'
@@ -1322,6 +1365,7 @@ export function AdjustWorkspace({
 
           <div
             ref={previewBoxRef}
+            data-w95-canvas-frame="true"
             className={`mt-2 flex border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)] p-2 sm:p-2.5 lg:min-h-0 lg:flex-1 ${previewBoxOverflowClass}`}
           >
             <div
@@ -1375,6 +1419,9 @@ export function AdjustWorkspace({
           onPointerDown={handleSplitPointerDown}
           onDoubleClick={() => {
             setRightPanePx(DEFAULT_RIGHT_PANE_PX);
+            if (splitContainerWidth > 0) {
+              rightPaneRatioRef.current = DEFAULT_RIGHT_PANE_PX / splitContainerWidth;
+            }
             persistRightPanePx(DEFAULT_RIGHT_PANE_PX);
           }}
           onKeyDown={(e) => {
@@ -1382,15 +1429,20 @@ export function AdjustWorkspace({
               e.preventDefault();
               const next = Math.min(maxRightPanePx, clampedRightPanePx + 20);
               setRightPanePx(next);
+              if (splitContainerWidth > 0) rightPaneRatioRef.current = next / splitContainerWidth;
               persistRightPanePx(next);
             } else if (e.key === 'ArrowRight') {
               e.preventDefault();
               const next = Math.max(MIN_RIGHT_PANE_PX, clampedRightPanePx - 20);
               setRightPanePx(next);
+              if (splitContainerWidth > 0) rightPaneRatioRef.current = next / splitContainerWidth;
               persistRightPanePx(next);
             } else if (e.key === 'Home' || e.key === 'Enter') {
               e.preventDefault();
               setRightPanePx(DEFAULT_RIGHT_PANE_PX);
+              if (splitContainerWidth > 0) {
+                rightPaneRatioRef.current = DEFAULT_RIGHT_PANE_PX / splitContainerWidth;
+              }
               persistRightPanePx(DEFAULT_RIGHT_PANE_PX);
             }
           }}
@@ -1415,7 +1467,10 @@ export function AdjustWorkspace({
         </div>
 
         {/* Right Column (Desktop Resizable, default 360px): Independent Scroll Container */}
-        <div className="min-w-0 lg:h-full lg:w-[var(--adjust-right-w)] lg:min-h-0 lg:shrink-0 lg:overflow-y-auto lg:overscroll-contain">
+        <div
+          data-w95-modal-body="true"
+          className="min-w-0 lg:h-full lg:w-[var(--adjust-right-w)] lg:min-h-0 lg:shrink-0 lg:overflow-y-auto lg:overscroll-contain"
+        >
           <div className="flex flex-col gap-3.5 lg:min-h-full lg:pr-1">
             {/* Desktop Top Bar inside Right Controls: [Select Decoded] [Import Image] */}
             <div className="hidden lg:block">{renderSourceButtons()}</div>
@@ -1432,7 +1487,10 @@ export function AdjustWorkspace({
                 onChange={handleAvoxaAdjust}
               />
             ) : (
-            <div className="space-y-3 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-4">
+            <div
+              data-w95-panel="true"
+              className="space-y-3 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-4"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium tracking-wider text-[var(--ink-primary)]">
                   {isPixelDomain ? t.adjust.pixelRescueTitle : t.modal.rescueTitle}
@@ -1747,7 +1805,10 @@ export function AdjustWorkspace({
               {isWefax && item.wefaxMeta?.color && (
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3 text-xs">
                   <span className="text-[var(--ink-secondary)]">{t.wefax.colorLineShiftLabel}</span>
-                  <div className="flex rounded-[2px] border border-[var(--border-hairline)] text-[11px] tabular-nums">
+                  <div
+                    data-w95-seg="true"
+                    className="flex rounded-[2px] border border-[var(--border-hairline)] text-[11px] tabular-nums"
+                  >
                     {(
                       [
                         { shift: 0 as const, label: 'RGB (0)' },
@@ -1758,6 +1819,7 @@ export function AdjustWorkspace({
                       <button
                         key={opt.shift}
                         type="button"
+                        aria-pressed={colorLineShift === opt.shift}
                         onClick={() => {
                           setColorLineShift(opt.shift);
                           scheduleRedraw(slantPpm, phaseMs, 0, splitPhase, false, opt.shift);
@@ -1982,7 +2044,10 @@ export function AdjustWorkspace({
             )}
 
             {/* Export Integer Upscale */}
-            <div className="space-y-1.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] px-3.5 py-2">
+            <div
+              data-w95-panel="true"
+              className="space-y-1.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] px-3.5 py-2"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="touch-target flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-primary)]">
                   <input
@@ -1998,6 +2063,7 @@ export function AdjustWorkspace({
                   <span>{t.modal.exportUpscaleLabel}</span>
                 </label>
                 <div
+                  data-w95-seg="true"
                   className={`grid grid-cols-3 rounded-[2px] border border-[var(--border-hairline)] font-mono text-xs transition-opacity ${
                     activeUpscale.enabled ? 'opacity-100' : 'opacity-40'
                   }`}
@@ -2006,6 +2072,7 @@ export function AdjustWorkspace({
                     <button
                       key={factor}
                       type="button"
+                      aria-pressed={activeUpscale.enabled && activeUpscale.factor === factor}
                       disabled={!activeUpscale.enabled}
                       onClick={() =>
                         updateWatermarkSettings({
@@ -2037,7 +2104,10 @@ export function AdjustWorkspace({
             </div>
 
             {/* Watermark Toggle, Options & Text Size */}
-            <div className="space-y-2 border border-[var(--border-hairline)] bg-[var(--bg-linen)] px-3.5 py-2">
+            <div
+              data-w95-panel="true"
+              className="space-y-2 border border-[var(--border-hairline)] bg-[var(--bg-linen)] px-3.5 py-2"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="touch-target flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-primary)]">
                   <input

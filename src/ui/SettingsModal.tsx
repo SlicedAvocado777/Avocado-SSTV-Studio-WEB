@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { RotateCcw, X } from 'lucide-react';
+import { useMobileWorkspace } from '../hooks/useMobileWorkspace';
 import { useI18n } from '../i18n';
+import { useTheme } from '../theme';
 import { useBodyScrollLock } from './useBodyScrollLock';
 import { WatermarkOptions } from './WatermarkOptions';
+import { Win95CloseIcon } from './win95/Win95Icons';
+import { useDraggableDialog } from './win95/useDraggableDialog';
 import {
   PROTOCOL_UPSCALE_KEYS,
   EXPORT_UPSCALE_FACTORS,
@@ -19,6 +23,8 @@ import type {
 
 export function SettingsModal() {
   const { t } = useI18n();
+  const { isWin95 } = useTheme();
+  const isMobile = useMobileWorkspace();
   const {
     settings,
     updateSettings,
@@ -28,6 +34,10 @@ export function SettingsModal() {
     closeSettingsModal,
   } = useWatermarkSettings();
   useBodyScrollLock(settingsView !== null);
+  const { dialogRef, dragStyle, onTitlePointerDown } = useDraggableDialog(
+    isWin95 && !isMobile,
+    settingsView,
+  );
 
   // Stable reference timestamp when opened without an active decoded frame
   const [fallbackTimestamp] = useState(() => Date.now());
@@ -105,9 +115,22 @@ export function SettingsModal() {
       }}
       className="fixed inset-0 z-[60] flex items-center justify-center overflow-hidden overscroll-contain bg-[var(--backdrop-scrim)] p-4 fade-in-subtle"
     >
-      <div className="max-h-[92dvh] w-full max-w-[600px] overflow-y-auto overscroll-contain border border-[var(--border-hairline)] bg-[var(--bg-paper)] p-5 sm:p-6">
+      <div
+        ref={dialogRef}
+        style={isWin95 ? dragStyle : undefined}
+        data-w95-modal="true"
+        className={`flex max-h-[92dvh] w-full max-w-[600px] flex-col overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-paper)] ${
+          isWin95 ? '' : 'p-5 sm:p-6'
+        }`}
+      >
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-[var(--border-hairline)] pb-4">
+        <div
+          data-w95-modal-head="true"
+          onPointerDown={onTitlePointerDown}
+          className={`flex shrink-0 items-start justify-between gap-4 border-b border-[var(--border-hairline)] ${
+            isWin95 ? '' : 'pb-4'
+          }`}
+        >
           <div>
             <p className="text-[11px] uppercase tracking-[0.16em] text-[var(--ink-secondary)]">
               {t.settings.eyebrow}
@@ -116,15 +139,31 @@ export function SettingsModal() {
               {watermarkOnly ? t.modal.watermarkSettingsBtn : t.settings.title}
             </h3>
           </div>
-          <button
-            type="button"
-            aria-label={t.settings.closeAria}
-            onClick={closeSettingsModal}
-            className="touch-target flex items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-          >
-            <X size={18} strokeWidth={1.5} />
-          </button>
+          {isWin95 ? (
+            <button
+              type="button"
+              aria-label={t.settings.closeAria}
+              onClick={closeSettingsModal}
+              className="w95-caption-btn w95-caption-close"
+            >
+              <Win95CloseIcon />
+            </button>
+          ) : (
+            <button
+              type="button"
+              aria-label={t.settings.closeAria}
+              onClick={closeSettingsModal}
+              className="touch-target flex items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+            >
+              <X size={18} strokeWidth={1.5} />
+            </button>
+          )}
         </div>
+
+        <div
+          data-w95-modal-body="true"
+          className={`min-h-0 flex-1 overflow-y-auto overscroll-contain ${isWin95 ? 'px-4 pb-3' : ''}`}
+        >
 
         {!watermarkOnly && (
           <>
@@ -312,9 +351,14 @@ export function SettingsModal() {
 
         {/* 4. Watermark (Always Last Section) */}
         <WatermarkOptions meta={effectiveMeta} />
+        </div>
 
         {/* Footer Actions */}
-        <div className="mt-6 flex items-center justify-between gap-3 border-t border-[var(--border-hairline)] pt-4">
+        <div
+          className={`flex shrink-0 items-center justify-between gap-3 border-t border-[var(--border-hairline)] ${
+            isWin95 ? 'px-4 py-3' : 'mt-6 pt-4'
+          }`}
+        >
           <button
             type="button"
             onClick={() => resetSettings(settingsView)}

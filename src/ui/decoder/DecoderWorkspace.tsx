@@ -936,6 +936,7 @@ export function DecoderWorkspace({
     ) : (
       <div className="space-y-1.5">
       <div
+        data-w95-canvas-frame="true"
         className="relative mx-auto overflow-hidden border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)]"
         style={{
           aspectRatio: `${activeRxDimensions.width} / ${activeRxDimensions.height}`,
@@ -981,8 +982,12 @@ export function DecoderWorkspace({
       </div>
 
       {/* Hairline Scan Progress Bar */}
-      <div className="h-[2px] w-full bg-[var(--border-hairline)]">
+      <div
+        data-w95-progress-track="true"
+        className="h-[2px] w-full bg-[var(--border-hairline)]"
+      >
         <div
+          data-w95-progress-fill="true"
           className="h-full transition-all duration-150"
           style={{
             width: `${progressPct}%`,
@@ -997,7 +1002,10 @@ export function DecoderWorkspace({
     isAvoxa ? (
       <AvoxaTelemetryStrip status={avoxaStatus} />
     ) : isWefax ? (
-      <div className="grid grid-cols-2 gap-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-2.5 text-xs sm:grid-cols-4">
+      <div
+        data-w95-telemetry="true"
+        className="grid grid-cols-2 gap-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-2.5 text-xs sm:grid-cols-4"
+      >
         <div>
           <div className="text-[10px] tracking-wider text-[var(--ink-secondary)]">
             {t.wefax.telemetryIocApt}
@@ -1042,7 +1050,10 @@ export function DecoderWorkspace({
         </div>
       </div>
     ) : (
-      <div className="grid grid-cols-2 gap-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-2.5 text-xs sm:grid-cols-4">
+      <div
+        data-w95-telemetry="true"
+        className="grid grid-cols-2 gap-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-2.5 text-xs sm:grid-cols-4"
+      >
       <div>
         <div className="text-[10px] tracking-wider text-[var(--ink-secondary)]">{t.decoder.telemetryModeVis}</div>
         <div className="mt-0.5 truncate font-medium text-[var(--ink-primary)]">
@@ -1091,7 +1102,10 @@ export function DecoderWorkspace({
         }
       />
     ) : (
-    <div className="space-y-2.5 border-t border-[var(--border-hairline)] pt-3">
+    <div
+      data-w95-panel="true"
+      className="space-y-2.5 border-t border-[var(--border-hairline)] pt-3"
+    >
       {isWefax ? (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1524,7 +1538,10 @@ export function DecoderWorkspace({
   );
 
   const renderInputGainAndFileBlock = () => (
-    <div className="space-y-3 border border-[var(--border-hairline)] bg-[var(--bg-paper)] p-3">
+    <div
+      data-w95-panel="true"
+      className="space-y-3 border border-[var(--border-hairline)] bg-[var(--bg-paper)] p-3"
+    >
       <div className="space-y-1">
         <div className="flex items-center justify-between text-xs">
           <label htmlFor="rx-gain" className="text-[var(--ink-secondary)]">
@@ -1577,9 +1594,13 @@ export function DecoderWorkspace({
           <FileAudio size={14} strokeWidth={1.4} />
           {t.decoder.loadAudioFile}
         </button>
-        <div className="flex rounded-[2px] border border-[var(--border-hairline)] text-[11px]">
+        <div
+          data-w95-seg="true"
+          className="flex rounded-[2px] border border-[var(--border-hairline)] text-[11px]"
+        >
           <button
             type="button"
+            aria-pressed={fileDecodeSpeed === 'fast'}
             onClick={() => setFileDecodeSpeed('fast')}
             className={`touch-target px-2.5 ${
               fileDecodeSpeed === 'fast'
@@ -1591,6 +1612,7 @@ export function DecoderWorkspace({
           </button>
           <button
             type="button"
+            aria-pressed={fileDecodeSpeed === '1x'}
             onClick={() => setFileDecodeSpeed('1x')}
             className={`touch-target px-2.5 ${
               fileDecodeSpeed === '1x'
@@ -1618,9 +1640,14 @@ export function DecoderWorkspace({
   );
 
   const renderGalleryBlock = () => (
-    <div className="border border-[var(--border-hairline)] bg-[var(--bg-paper)]">
+    <div
+      data-w95-panel="true"
+      data-w95-gallery="true"
+      className="border border-[var(--border-hairline)] bg-[var(--bg-paper)]"
+    >
       <button
         type="button"
+        data-w95-plain="true"
         onClick={() => setGalleryOpen((o) => !o)}
         className="touch-target flex w-full items-center justify-between px-3 text-left text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
       >
@@ -1639,7 +1666,10 @@ export function DecoderWorkspace({
           }`}
         >
           {gallery.length === 0 ? (
-            <p className="bg-[var(--bg-linen)] px-3 py-4 text-center text-[11px] text-[var(--ink-secondary)]">
+            <p
+              data-w95-empty="true"
+              className="bg-[var(--bg-linen)] px-3 py-4 text-center text-[11px] text-[var(--ink-secondary)]"
+            >
               {t.decoder.galleryEmpty}
             </p>
           ) : (
@@ -1651,10 +1681,12 @@ export function DecoderWorkspace({
               {gallery.map((item) => (
                 <div
                   key={item.frameId}
+                  data-w95-gal-item="true"
                   className="border border-[var(--border-hairline)] bg-[var(--bg-paper)]"
                 >
                   <button
                     type="button"
+                    data-w95-plain="true"
                     onClick={() => onOpenGalleryItem(item)}
                     className="block w-full bg-[var(--ink-deep-canvas)] p-1 text-left"
                   >
@@ -1674,9 +1706,10 @@ export function DecoderWorkspace({
                         {(item.syncQuality * 100).toFixed(0)}%
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center">
+                    <div className="flex shrink-0 items-center gap-0.5">
                       <button
                         type="button"
+                        data-w95-icon-xs="true"
                         aria-label={t.decoder.downloadFrameAria}
                         onClick={() => {
                           const runDownload = () => {
@@ -1704,6 +1737,7 @@ export function DecoderWorkspace({
                       </button>
                       <button
                         type="button"
+                        data-w95-icon-xs="true"
                         aria-label={t.decoder.discardFrameAria}
                         onClick={() => onDiscardGalleryItem(item.frameId)}
                         className="flex h-7 w-7 shrink-0 items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--accent-terracotta-text)]"
@@ -1754,8 +1788,9 @@ export function DecoderWorkspace({
       >
         <button
           type="button"
+          data-w95-primary-action="true"
           onClick={() => void handleToggleMic()}
-          className={`touch-target flex items-center gap-2 rounded-[2px] border px-4 text-xs tracking-[0.1em] transition-opacity duration-300 ${
+          className={`touch-target flex items-center justify-center gap-2 rounded-[2px] border px-4 text-xs tracking-[0.1em] transition-opacity duration-300 ${
             audioState.micActive
               ? 'border-[var(--accent-terracotta)] bg-[var(--accent-terracotta)] text-[var(--accent-on-solid)]'
               : 'border-[var(--accent-moss)] bg-[var(--accent-moss)] text-[var(--accent-on-solid)] hover:opacity-90'
@@ -1828,7 +1863,10 @@ export function DecoderWorkspace({
           Mobile: single column. The branch must not depend on the open page: the live canvas and waterfall
           stay mounted while Encode or Adjust is shown. */}
       {!isMobile ? (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[60fr_40fr]">
+        <div
+          data-w95-decode-grid="true"
+          className="grid grid-cols-1 gap-6 lg:grid-cols-[60fr_40fr]"
+        >
           {/* Left Column (60%): Live SSTV Scan Canvas + Telemetry + Mode Controls */}
           <div className="flex min-w-0 flex-col gap-3">
             {renderLiveCanvasBlock()}
@@ -1837,7 +1875,10 @@ export function DecoderWorkspace({
           </div>
 
           {/* Right Column (40%): VU Meter + Spectrum/Waterfall + Gain/File + Scrollable Gallery */}
-          <div className="flex min-w-0 flex-col gap-3 lg:border-l lg:border-[var(--border-hairline)] lg:pl-6">
+          <div
+            data-w95-decode-right="true"
+            className="flex min-w-0 flex-col gap-3 lg:border-l lg:border-[var(--border-hairline)] lg:pl-6"
+          >
             <SpectrumWaterfall
               subscribeSpectrum={subscribeSpectrum}
               protocol={protocol}

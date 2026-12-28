@@ -57,7 +57,10 @@ export function AvoxaAdjustPanel({ value, restoreProgress, onChange }: AvoxaAdju
   }, []);
 
   return (
-    <div className="space-y-3 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-4">
+    <div
+      data-w95-panel="true"
+      className="space-y-3 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-4"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs font-medium tracking-wider text-[var(--ink-primary)]">
           {t.avoxa.adjustTitle}
