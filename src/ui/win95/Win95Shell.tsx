@@ -30,6 +30,7 @@ import {
 } from './Win95Icons';
 import { Win95MyComputer } from './Win95MyComputer';
 import { useDraggableDialog } from './useDraggableDialog';
+import { getWin95LatchHandlers } from './win95PressLatch';
 
 interface Win95AboutDialogProps {
   readonly open: boolean;
@@ -116,6 +117,9 @@ export interface Win95ChromeProps {
   readonly onChangeTxVolume: (volume: number) => void;
   readonly lockBodyScroll?: boolean;
   readonly onResumeAudio: () => void;
+  readonly onImportEncodeFiles: (files: File[]) => void;
+  readonly onImportDecodeAudio: (file: File) => void;
+  readonly onImportAdjustImage: (file: File) => void;
   readonly onToast: (msg: string) => void;
   readonly children: ReactNode;
 }
@@ -139,6 +143,9 @@ export function Win95Shell({
   onChangeTxVolume,
   lockBodyScroll = false,
   onResumeAudio,
+  onImportEncodeFiles,
+  onImportDecodeAudio,
+  onImportAdjustImage,
   onToast,
   children,
 }: Win95ChromeProps) {
@@ -152,12 +159,16 @@ export function Win95Shell({
   const [aboutOpen, setAboutOpen] = useState(false);
   const [myComputerOpen, setMyComputerOpen] = useState(false);
   const [selectedDeskIcon, setSelectedDeskIcon] = useState<DeskIconId | null>(null);
-  const [openMenu, setOpenMenu] = useState<'theme' | 'lang' | null>(null);
+  const [openMenu, setOpenMenu] = useState<'file' | 'theme' | 'lang' | null>(null);
   const [trayVolOpen, setTrayVolOpen] = useState(false);
   const [clock, setClock] = useState<string>(formatClock);
 
   const startMenuRef = useRef<HTMLDivElement | null>(null);
   const startBtnRef = useRef<HTMLButtonElement | null>(null);
+  const fileMenuRef = useRef<HTMLDivElement | null>(null);
+  const encodeFileInputRef = useRef<HTMLInputElement | null>(null);
+  const decodeFileInputRef = useRef<HTMLInputElement | null>(null);
+  const adjustFileInputRef = useRef<HTMLInputElement | null>(null);
   const trayVolRef = useRef<HTMLDivElement | null>(null);
   const mobileChromeTopRef = useRef<HTMLDivElement | null>(null);
   const [mobileTopHeight, setMobileTopHeight] = useState<number | null>(null);
@@ -222,6 +233,24 @@ export function Win95Shell({
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [trayVolOpen]);
+
+  useEffect(() => {
+    if (openMenu !== 'file') return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (fileMenuRef.current && !fileMenuRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openMenu]);
 
   const status = getHeaderStatusInfo(audioState, receiving, t);
   const ledClass =
@@ -320,6 +349,7 @@ export function Win95Shell({
                   key={item.id}
                   type="button"
                   aria-pressed={active}
+                  {...getWin95LatchHandlers(active)}
                   onClick={() => onChangeMode(item.id)}
                   className={`w95m-nav-btn ${active ? 'is-active' : ''}`}
                 >
@@ -440,42 +470,161 @@ export function Win95Shell({
         </div>
 
         <div className="w95-menubar" role="menubar">
+          <input
+            ref={encodeFileInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files?.length) {
+                onImportEncodeFiles(Array.from(e.target.files));
+                e.target.value = '';
+              }
+            }}
+          />
+          <input
+            ref={decodeFileInputRef}
+            type="file"
+            accept="audio/*,.wav,.mp3,.ogg,.flac"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) {
+                onImportDecodeAudio(f);
+                e.target.value = '';
+              }
+            }}
+          />
+          <input
+            ref={adjustFileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) {
+                onImportAdjustImage(f);
+                e.target.value = '';
+              }
+            }}
+          />
+
+          <div ref={fileMenuRef} className="relative">
+            <button
+              type="button"
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={openMenu === 'file'}
+              className={`w95-menu-item ${openMenu === 'file' ? 'is-open' : ''}`}
+              onClick={() => setOpenMenu((m) => (m === 'file' ? null : 'file'))}
+            >
+              {t.win95.menuFile}(<u>F</u>)
+            </button>
+
+            {openMenu === 'file' && (
+              <ul
+                role="menu"
+                aria-label={t.win95.menuFile}
+                data-w95-menu="true"
+                className="absolute left-0 top-full z-50 min-w-[200px]"
+              >
+                <li role="none">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="w95-ctx-item"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onChangeMode('encode');
+                      encodeFileInputRef.current?.click();
+                    }}
+                  >
+                    <span className="w95-ctx-gutter" aria-hidden="true" />
+                    <span className="w95-ctx-label">{t.win95.menuFileImportEncode}</span>
+                  </button>
+                </li>
+                <li role="none">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="w95-ctx-item"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onChangeMode('decode');
+                      decodeFileInputRef.current?.click();
+                    }}
+                  >
+                    <span className="w95-ctx-gutter" aria-hidden="true" />
+                    <span className="w95-ctx-label">{t.win95.menuFileImportDecode}</span>
+                  </button>
+                </li>
+                <li role="none">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="w95-ctx-item"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onChangeMode('adjust');
+                      adjustFileInputRef.current?.click();
+                    }}
+                  >
+                    <span className="w95-ctx-gutter" aria-hidden="true" />
+                    <span className="w95-ctx-label">{t.win95.menuFileImportAdjust}</span>
+                  </button>
+                </li>
+              </ul>
+            )}
+          </div>
           <button
             type="button"
             className="w95-menu-item"
-            onClick={() => onChangeMode('decode')}
-          >
-            {t.win95.menuFile}(<u>F</u>)
-          </button>
-          <button
-            type="button"
-            className="w95-menu-item"
-            onClick={() => onChangeMode('encode')}
+            onClick={() => {
+              setOpenMenu(null);
+              onChangeMode('encode');
+            }}
           >
             {t.win95.menuEncode}(<u>E</u>)
           </button>
           <button
             type="button"
             className="w95-menu-item"
-            onClick={() => onChangeMode('decode')}
+            onClick={() => {
+              setOpenMenu(null);
+              onChangeMode('decode');
+            }}
           >
             {t.win95.menuDecode}(<u>D</u>)
           </button>
           <button
             type="button"
             className="w95-menu-item"
-            onClick={() => onChangeMode('adjust')}
+            onClick={() => {
+              setOpenMenu(null);
+              onChangeMode('adjust');
+            }}
           >
             {t.win95.menuAdjust}(<u>A</u>)
           </button>
           <button
             type="button"
             className="w95-menu-item"
-            onClick={() => openSettingsModal('all')}
+            onClick={() => {
+              setOpenMenu(null);
+              openSettingsModal('all');
+            }}
           >
             {t.win95.menuOptions}(<u>O</u>)
           </button>
-          <button type="button" className="w95-menu-item" onClick={() => setAboutOpen(true)}>
+          <button
+            type="button"
+            className="w95-menu-item"
+            onClick={() => {
+              setOpenMenu(null);
+              setAboutOpen(true);
+            }}
+          >
             {t.win95.menuHelp}(<u>H</u>)
           </button>
         </div>
@@ -490,6 +639,7 @@ export function Win95Shell({
                   key={item.id}
                   type="button"
                   aria-pressed={active}
+                  {...getWin95LatchHandlers(active)}
                   onClick={() => onChangeMode(item.id)}
                   className={`w95-tab-btn ${active ? 'is-active' : ''}`}
                 >

@@ -127,6 +127,8 @@ interface DecoderWorkspaceProps {
   readonly subscribeLiveCanvasReset: (listener: (w: number, h: number) => void) => () => void;
   readonly subscribeWefaxScanPatch: (listener: (patch: WefaxScanLinePatch) => void) => () => void;
   readonly subscribeWefaxCanvasReset: (listener: (width: number) => void) => () => void;
+  readonly pendingAudioFile?: File | null;
+  readonly onConsumePendingAudioFile?: () => void;
   readonly onToast: (msg: string) => void;
 }
 
@@ -206,6 +208,8 @@ export function DecoderWorkspace({
   subscribeLiveCanvasReset,
   subscribeWefaxScanPatch,
   subscribeWefaxCanvasReset,
+  pendingAudioFile,
+  onConsumePendingAudioFile,
   onToast,
 }: DecoderWorkspaceProps) {
   const { t } = useI18n();
@@ -646,6 +650,16 @@ export function DecoderWorkspace({
       onToast(err instanceof Error ? err.message : t.decoder.toastFileParseFailed);
     }
   };
+
+  const handleAudioFileRef = useRef(handleAudioFile);
+  handleAudioFileRef.current = handleAudioFile;
+
+  // Consume external audio file queued from Win95 File -> Import & Decode Audio File
+  useEffect(() => {
+    if (!pendingAudioFile) return;
+    onConsumePendingAudioFile?.();
+    void handleAudioFileRef.current(pendingAudioFile);
+  }, [pendingAudioFile, onConsumePendingAudioFile]);
 
   const progressPct =
     rxStatus.totalLines > 0

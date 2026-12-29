@@ -32,6 +32,8 @@ export function App() {
   // DecoderWorkspace (preserving live scanlines, Cubehelix waterfall & background RX).
   const [encodeMounted, setEncodeMounted] = useState(showEncode);
   const [decodeMounted, setDecodeMounted] = useState(showDecode);
+  const [pendingEncodeFiles, setPendingEncodeFiles] = useState<File[] | null>(null);
+  const [pendingDecodeFile, setPendingDecodeFile] = useState<File | null>(null);
 
   useEffect(() => {
     if (showEncode) setEncodeMounted(true);
@@ -68,6 +70,8 @@ export function App() {
             txProgress={session.txProgress}
             replyImageUrl={session.replyImageUrl}
             onConsumeReplyImage={session.consumeReplyImageUrl}
+            pendingImageFiles={pendingEncodeFiles}
+            onConsumePendingImageFiles={() => setPendingEncodeFiles(null)}
             onToast={session.showToast}
           />
         </div>
@@ -118,6 +122,8 @@ export function App() {
             subscribeLiveCanvasReset={session.subscribeLiveCanvasReset}
             subscribeWefaxScanPatch={session.subscribeWefaxScanPatch}
             subscribeWefaxCanvasReset={session.subscribeWefaxCanvasReset}
+            pendingAudioFile={pendingDecodeFile}
+            onConsumePendingAudioFile={() => setPendingDecodeFile(null)}
             onToast={session.showToast}
           />
         </div>
@@ -167,6 +173,18 @@ export function App() {
           onChangeTxVolume={session.setTxVolume}
           lockBodyScroll={isDesktopAdjustSingleScreen}
           onResumeAudio={() => session.engine.resumeFromUserGesture()}
+          onImportEncodeFiles={(files) => {
+            session.setWorkspaceMode('encode');
+            setPendingEncodeFiles(files);
+          }}
+          onImportDecodeAudio={(file) => {
+            session.setWorkspaceMode('decode');
+            setPendingDecodeFile(file);
+          }}
+          onImportAdjustImage={(file) => {
+            session.setWorkspaceMode('adjust');
+            void session.importExternalImage(file);
+          }}
           onToast={session.showToast}
         >
           {workspaces}

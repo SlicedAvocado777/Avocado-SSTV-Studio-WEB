@@ -390,19 +390,15 @@ html[data-theme="win95"] #root {
   overflow: hidden;
 }
 
-/* Disable 3-pixel horizontal RGB ClearType LCD smearing on desktop Chromium/Edge so the
- * exact 2200-UPM 11px rectilinear MS Sans Serif polygons snap to 100% solid integer pixels
- * (matching Global Settings), while keeping CJK smoothly grayscale-antialiased.
- * Note: opacity must be <= 0.995 (strictly < 254.5/255) plus will-change: opacity on the
- * scrollable .w95-body layer so Blink does not re-promote it as an opaque LCD-text surface. */
+/* Disable 3-pixel horizontal RGB ClearType LCD smearing unconditionally across the entire
+ * desktop Win95 RenderSurface (menubar, toolbar, body, switches, modals, taskbar) via a
+ * bit-identical non-identity color filter (contrast(1.001) has 0/255 8-bit RGB delta across
+ * all 0..255 levels). Because #root is strictly 100vw x 100vh with overflow: hidden on desktop,
+ * all position: fixed children remain anchored identically to the viewport, while Blink sets
+ * LCDTextDisallowedReason::kPixelOrColorEffect even across partial dirty-rect repaints. */
 @media (min-width: 1024px) {
   html[data-theme="win95"] #root {
-    opacity: 0.995;
-    will-change: opacity;
-  }
-
-  html[data-theme="win95"] .w95-body {
-    will-change: opacity;
+    filter: contrast(1.001);
   }
 }
 
@@ -667,7 +663,8 @@ html[data-theme="win95"] .w95-confirm-btn {
   color: var(--w95-sel-ink);
 }
 
-.w95-menu-item:active {
+.w95-menu-item:active,
+.w95-menu-item.is-open {
   background: var(--w95-sel-bg);
   color: var(--w95-sel-ink);
   padding: 4px 7px 2px 9px;
@@ -722,7 +719,8 @@ html[data-theme="win95"] .w95-confirm-btn {
   padding: 4px 12px;
 }
 
-.w95-tab-btn.is-active {
+.w95-tab-btn.is-active,
+.w95-tab-btn[data-latched="true"] {
   background: var(--w95-face-alt);
   padding: 5px 11px 3px 13px;
   box-shadow:
@@ -734,7 +732,8 @@ html[data-theme="win95"] .w95-confirm-btn {
   background-size: 2px 2px;
 }
 
-.w95-tab-btn:active {
+.w95-tab-btn:active,
+.w95-tab-btn[data-pressed="true"] {
   padding: 5px 11px 3px 13px;
   box-shadow:
     inset 1px 1px 0 var(--w95-sh-dark),
@@ -1123,7 +1122,9 @@ html[data-theme="win95"] .w95-confirm-btn {
 }
 
 .w95m-nav-btn.is-active,
-.w95m-nav-btn:active {
+.w95m-nav-btn:active,
+.w95m-nav-btn[data-pressed="true"],
+.w95m-nav-btn[data-latched="true"] {
   background: var(--w95-face-alt);
   padding: 1px 0 0 1px;
   box-shadow:
@@ -1585,10 +1586,10 @@ html[data-theme="win95"] [data-w95-seg="true"] {
 }
 
 /* Unselected Win95 switch buttons: solid Win95 ink (not gray) with zero mouse-hover color shift */
-html[data-theme="win95"] [data-w95-proto-switch="true"] button:not([aria-pressed="true"]),
-html[data-theme="win95"] [data-w95-proto-switch="true"] button:not([aria-pressed="true"]):hover,
-html[data-theme="win95"] [data-w95-seg="true"] button:not([aria-pressed="true"]),
-html[data-theme="win95"] [data-w95-seg="true"] button:not([aria-pressed="true"]):hover {
+html[data-theme="win95"] [data-w95-proto-switch="true"] button:not([aria-pressed="true"]):not([data-latched="true"]),
+html[data-theme="win95"] [data-w95-proto-switch="true"] button:not([aria-pressed="true"]):not([data-latched="true"]):hover,
+html[data-theme="win95"] [data-w95-seg="true"] button:not([aria-pressed="true"]):not([data-latched="true"]),
+html[data-theme="win95"] [data-w95-seg="true"] button:not([aria-pressed="true"]):not([data-latched="true"]):hover {
   background-color: var(--w95-face) !important;
   color: var(--w95-ink) !important;
   transition: none !important;
@@ -1630,7 +1631,7 @@ html[data-theme="win95"] [data-w95-telemetry="true"] {
 }
 
 html[data-theme="win95"] [data-w95-telemetry="true"] > div {
-  background: var(--w95-face);
+  background: transparent;
   padding: 5px 7px;
   box-shadow: inset 1px 1px 0 var(--w95-sh), inset -1px -1px 0 var(--w95-hi);
 }
@@ -1945,7 +1946,33 @@ html[data-theme="win95"] [data-w95-drawer="true"] button:not(.w95-caption-btn):n
     inset -2px -2px 0 var(--w95-sh);
 }
 
+/* Native Windows 95 push buttons have zero hover dimming, color shift, or opacity transition flicker */
+html[data-theme="win95"] main button:not(:disabled),
+html[data-theme="win95"] main button:not(:disabled):hover,
+html[data-theme="win95"] [data-w95-modal="true"] button:not(:disabled),
+html[data-theme="win95"] [data-w95-modal="true"] button:not(:disabled):hover,
+html[data-theme="win95"] [data-w95-drawer="true"] button:not(:disabled),
+html[data-theme="win95"] [data-w95-drawer="true"] button:not(:disabled):hover,
+html[data-theme="win95"] [data-w95-sheet="true"] button:not(:disabled),
+html[data-theme="win95"] [data-w95-sheet="true"] button:not(:disabled):hover,
+html[data-theme="win95"] [data-w95-popover="true"] button:not(:disabled),
+html[data-theme="win95"] [data-w95-popover="true"] button:not(:disabled):hover,
+html[data-theme="win95"] [role="alert"] button:not(:disabled),
+html[data-theme="win95"] [role="alert"] button:not(:disabled):hover {
+  opacity: 1 !important;
+  transition: none !important;
+}
+
+/* Standard-theme secondary/icon buttons (e.g. Reset, Rotate, Layer actions) use solid Win95 ink without hover shift */
+html[data-theme="win95"] main button[class*="text-[var(--ink-secondary)]"]:not(.underline):not([data-w95-plain="true"]):not([aria-pressed="true"]):not(:disabled),
+html[data-theme="win95"] main button[class*="text-[var(--ink-secondary)]"]:not(.underline):not([data-w95-plain="true"]):not([aria-pressed="true"]):not(:disabled):hover,
+html[data-theme="win95"] [data-w95-modal="true"] button[class*="text-[var(--ink-secondary)]"]:not(.underline):not([aria-pressed="true"]):not(:disabled),
+html[data-theme="win95"] [data-w95-modal="true"] button[class*="text-[var(--ink-secondary)]"]:not(.underline):not([aria-pressed="true"]):not(:disabled):hover {
+  color: var(--w95-ink) !important;
+}
+
 html[data-theme="win95"] main button:not(.w95-caption-btn):not(.underline):not([data-w95-plain="true"]):not([data-w95-tab-btn="true"]):not(:disabled):active,
+html[data-theme="win95"] main button[data-pressed="true"]:not(.w95-caption-btn):not(.underline):not([data-w95-plain="true"]):not([data-w95-tab-btn="true"]):not(:disabled),
 html[data-theme="win95"] [data-w95-modal="true"] button:not(.w95-caption-btn):not(.underline):not(:disabled):active,
 html[data-theme="win95"] [data-w95-drawer="true"] button:not(.w95-caption-btn):not(.underline):not(:disabled):active {
   box-shadow:
@@ -1955,6 +1982,7 @@ html[data-theme="win95"] [data-w95-drawer="true"] button:not(.w95-caption-btn):n
 }
 
 html[data-theme="win95"] main button[aria-pressed="true"]:not(.underline),
+html[data-theme="win95"] main button[data-latched="true"]:not(.underline),
 html[data-theme="win95"] [data-w95-modal="true"] button[aria-pressed="true"]:not(.underline) {
   background-color: var(--w95-sel-bg) !important;
   color: var(--w95-sel-ink) !important;
@@ -2045,20 +2073,22 @@ html[data-theme="win95"][data-win95-tone="dark"] input[type="checkbox"]:checked 
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='7' viewBox='0 0 7 7' shape-rendering='crispEdges'%3E%3Cpath fill='%23EFEFEF' d='M0 2h1v3H0zM1 3h1v3H1zM2 4h1v3H2zM3 3h1v3H3zM4 2h1v3H4zM5 1h1v3H5zM6 0h1v3H6z'/%3E%3C/svg%3E");
 }
 
-/* Authentic Windows 95 3D Range Sliders */
+/* Authentic Windows 95 3D Range Sliders (Chromium / WebKit + Firefox Gecko) */
 html[data-theme="win95"] input[type="range"]::-webkit-slider-runnable-track {
   height: 4px;
   background-color: var(--w95-face);
   box-shadow: inset 1px 1px 0 var(--w95-sh-dark), inset -1px -1px 0 var(--w95-hi);
 }
 
-html[data-theme="win95"] input[type="range"]::-webkit-slider-thumb {
+html[data-theme="win95"] input[type="range"]::-webkit-slider-thumb,
+html[data-theme="win95"] input[type="range"]:focus-visible::-webkit-slider-thumb {
   width: 11px;
   height: 19px;
   border-radius: 0;
   border: 0;
   background-color: var(--w95-face);
   margin-top: -8px;
+  transition: none;
   box-shadow:
     inset 1px 1px 0 var(--w95-hi),
     inset -1px -1px 0 var(--w95-sh-dark),
@@ -2066,11 +2096,43 @@ html[data-theme="win95"] input[type="range"]::-webkit-slider-thumb {
     inset -2px -2px 0 var(--w95-sh);
 }
 
+html[data-theme="win95"] input[type="range"]::-moz-range-track {
+  height: 4px;
+  border: 0;
+  border-radius: 0;
+  background-color: var(--w95-face);
+  box-shadow: inset 1px 1px 0 var(--w95-sh-dark), inset -1px -1px 0 var(--w95-hi);
+}
+
+html[data-theme="win95"] input[type="range"]::-moz-range-thumb,
+html[data-theme="win95"] input[type="range"]:focus-visible::-moz-range-thumb {
+  width: 11px;
+  height: 19px;
+  border-radius: 0;
+  border: 0;
+  background-color: var(--w95-face);
+  transition: none;
+  box-shadow:
+    inset 1px 1px 0 var(--w95-hi),
+    inset -1px -1px 0 var(--w95-sh-dark),
+    inset 2px 2px 0 var(--w95-hi-soft),
+    inset -2px -2px 0 var(--w95-sh);
+}
+
+html[data-theme="win95"] input[type="range"]::-moz-focus-outer {
+  border: 0;
+}
+
 @media (max-width: 1023px), (pointer: coarse) {
   html[data-theme="win95"] input[type="range"]::-webkit-slider-thumb {
     width: 18px;
     height: 26px;
     margin-top: -11px;
+  }
+
+  html[data-theme="win95"] input[type="range"]::-moz-range-thumb {
+    width: 18px;
+    height: 26px;
   }
 }
 

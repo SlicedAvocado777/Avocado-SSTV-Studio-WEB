@@ -93,6 +93,8 @@ interface ComposerWorkspaceProps {
   readonly txProgress: TxPlaybackState;
   readonly replyImageUrl: string | null;
   readonly onConsumeReplyImage: () => void;
+  readonly pendingImageFiles?: File[] | null;
+  readonly onConsumePendingImageFiles?: () => void;
   readonly onToast: (msg: string) => void;
 }
 
@@ -149,6 +151,8 @@ export function ComposerWorkspace({
   txProgress,
   replyImageUrl,
   onConsumeReplyImage,
+  pendingImageFiles,
+  onConsumePendingImageFiles,
   onToast,
 }: ComposerWorkspaceProps) {
   const { t } = useI18n();
@@ -537,6 +541,13 @@ export function ComposerWorkspace({
     },
     [addImageFromSrc],
   );
+
+  // Consume external files queued from Win95 File -> Import Image to Canvas
+  useEffect(() => {
+    if (!pendingImageFiles?.length) return;
+    handleFiles(pendingImageFiles);
+    onConsumePendingImageFiles?.();
+  }, [pendingImageFiles, handleFiles, onConsumePendingImageFiles]);
 
   // Clipboard image paste support (Ctrl+V)
   useEffect(() => {

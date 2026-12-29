@@ -51,6 +51,9 @@ export interface Messages {
     readonly toneClassic: string;
     readonly toneDark: string;
     readonly menuFile: string;
+    readonly menuFileImportEncode: string;
+    readonly menuFileImportDecode: string;
+    readonly menuFileImportAdjust: string;
     readonly menuEncode: string;
     readonly menuDecode: string;
     readonly menuAdjust: string;
