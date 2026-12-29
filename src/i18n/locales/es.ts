@@ -21,6 +21,7 @@ export const es: Messages = {
     themeLight: 'Claro',
     themeDark: 'Oscuro',
     themeWin95: 'AvocadoSSTV 95',
+    themeWin95Hint: 'Prueba AvocadoSSTV 95',
     settingsAria: 'Ajustes globales',
   },
   win95: {
@@ -46,6 +47,7 @@ export const es: Messages = {
     recycleBinEmpty: 'La Papelera de reciclaje está vacía',
     startSettings: 'Panel de control / Ajustes',
     startAbout: 'Acerca de Avocado SSTV 95…',
+    startGitHub: 'Ir a la página de GitHub',
     startExit: 'Volver al tema estándar',
     aboutTitle: 'Acerca de Avocado SSTV Studio 95',
     aboutSubtitle: 'SSTV · WEFAX · AVOXA Estudio de imagen por radio',

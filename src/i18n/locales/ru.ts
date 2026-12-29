@@ -21,6 +21,7 @@ export const ru: Messages = {
     themeLight: 'Светлая',
     themeDark: 'Тёмная',
     themeWin95: 'AvocadoSSTV 95',
+    themeWin95Hint: 'Попробовать AvocadoSSTV 95',
     settingsAria: 'Общие настройки',
   },
   win95: {
@@ -46,6 +47,7 @@ export const ru: Messages = {
     recycleBinEmpty: 'Корзина пуста',
     startSettings: 'Панель управления / Настройки',
     startAbout: 'О программе Avocado SSTV 95…',
+    startGitHub: 'Открыть страницу GitHub',
     startExit: 'Обычная тема',
     aboutTitle: 'О программе Avocado SSTV Studio 95',
     aboutSubtitle: 'SSTV · WEFAX · AVOXA студия радиоизображений',

@@ -21,6 +21,7 @@ export const de: Messages = {
     themeLight: 'Hell',
     themeDark: 'Dunkel',
     themeWin95: 'AvocadoSSTV 95',
+    themeWin95Hint: 'AvocadoSSTV 95 testen',
     settingsAria: 'Globale Einstellungen',
   },
   win95: {
@@ -46,6 +47,7 @@ export const de: Messages = {
     recycleBinEmpty: 'Der Papierkorb ist leer',
     startSettings: 'Systemsteuerung / Einstellungen',
     startAbout: 'Info über Avocado SSTV 95…',
+    startGitHub: 'GitHub-Seite öffnen',
     startExit: 'Zum Standarddesign zurück',
     aboutTitle: 'Info über Avocado SSTV Studio 95',
     aboutSubtitle: 'SSTV · WEFAX · AVOXA Funkbild-Studio',

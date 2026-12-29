@@ -24,11 +24,21 @@
     <script>
       (function () {
         try {
-          var pref = localStorage.getItem('sstv-studio-theme');
+          var params = new URLSearchParams(window.location.search);
+          var urlTheme = (params.get('theme') || '').toLowerCase();
+          var urlTone = (params.get('tone') || '').toLowerCase();
+          var pref =
+            urlTheme === 'win95' || urlTheme === 'light' || urlTheme === 'dark' || urlTheme === 'system'
+              ? urlTheme
+              : localStorage.getItem('sstv-studio-theme');
           var meta = document.querySelector('meta[name="theme-color"]');
           if (pref === 'win95') {
             var tone =
-              localStorage.getItem('sstv-studio-win95-tone') === 'dark' ? 'dark' : 'classic';
+              urlTone === 'dark' || urlTone === 'classic'
+                ? urlTone
+                : localStorage.getItem('sstv-studio-win95-tone') === 'dark'
+                  ? 'dark'
+                  : 'classic';
             document.documentElement.dataset.theme = 'win95';
             document.documentElement.dataset.win95Tone = tone;
             if (meta) {

@@ -21,6 +21,7 @@ import {
   Win95MenuDecodeIcon,
   Win95MenuEncodeIcon,
   Win95MenuExitIcon,
+  Win95MenuGitHubIcon,
   Win95MinIcon,
   Win95PcIcon,
   Win95RestoreIcon,
@@ -809,6 +810,16 @@ export function Win95Shell({
               <Win95MenuAboutIcon />
               <span>{t.win95.startAbout}</span>
             </button>
+            <a
+              href="https://github.com/SlicedAvocado777/Avocado-SSTV-Studio-WEB"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w95-start-item"
+              onClick={() => setStartOpen(false)}
+            >
+              <Win95MenuGitHubIcon />
+              <span>{t.win95.startGitHub}</span>
+            </a>
             <div className="w95-start-div" />
             <button
               type="button"

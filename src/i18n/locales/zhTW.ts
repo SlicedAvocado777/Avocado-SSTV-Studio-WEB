@@ -20,6 +20,7 @@ export const zhTW: Messages = {
     themeLight: '淺色',
     themeDark: '深色',
     themeWin95: 'AvocadoSSTV 95',
+    themeWin95Hint: '試試 AvocadoSSTV 95',
     settingsAria: '全域設定',
   },
   win95: {
@@ -45,6 +46,7 @@ export const zhTW: Messages = {
     recycleBinEmpty: '資源回收筒目前是空的',
     startSettings: '控制台 / 偏好設定',
     startAbout: '關於 Avocado SSTV 95…',
+    startGitHub: '前往 GitHub 頁面',
     startExit: '切回一般主題',
     aboutTitle: '關於 Avocado SSTV Studio 95',
     aboutSubtitle: 'SSTV · WEFAX · AVOXA 無線電圖傳工作站',

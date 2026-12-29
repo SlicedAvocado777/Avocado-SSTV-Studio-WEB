@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { AlertTriangle, Check, Globe, Monitor, Moon, Sun, Volume2 } from 'lucide-react';
+import { AlertTriangle, Check, Globe, Monitor, Moon, Sun, Volume2, X } from 'lucide-react';
 import type { AudioLifecycleState } from '../audio';
 import { LOCALE_OPTIONS, useI18n } from '../i18n';
 import type { Messages } from '../i18n';
@@ -143,9 +143,18 @@ function useMenuDismiss(
 
 export function ThemeMenuButton({ open, onToggle, onClose, compact = false }: MenuControlProps) {
   const { t } = useI18n();
-  const { preference, resolvedTheme, win95Tone, requestPreference, toggleWin95Tone } = useTheme();
+  const {
+    preference,
+    resolvedTheme,
+    win95Tone,
+    showWin95Hint,
+    dismissWin95Hint,
+    requestPreference,
+    toggleWin95Tone,
+  } = useTheme();
   const ref = useRef<HTMLDivElement | null>(null);
   useMenuDismiss(open, ref, onClose);
+  const showHintPill = !compact && !open && showWin95Hint && resolvedTheme !== 'win95';
 
   const themeOptions: ReadonlyArray<{
     readonly id: ThemePreference;
@@ -172,7 +181,10 @@ export function ThemeMenuButton({ open, onToggle, onClose, compact = false }: Me
         aria-label={t.header.themeSwitcherAria}
         aria-haspopup="listbox"
         aria-expanded={open}
-        onClick={onToggle}
+        onClick={() => {
+          if (showWin95Hint) dismissWin95Hint();
+          onToggle();
+        }}
         data-w95-top-btn={compact ? 'true' : undefined}
         className={
           compact
@@ -188,6 +200,38 @@ export function ThemeMenuButton({ open, onToggle, onClose, compact = false }: Me
           <Sun size={14} strokeWidth={1.5} className="shrink-0" />
         )}
       </button>
+
+      {showHintPill && (
+        <div
+          role="note"
+          className="absolute right-0 top-full z-40 mt-2 flex items-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] fade-in-subtle"
+        >
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-[5px] right-3.5 h-2 w-2 rotate-45 border-l border-t border-[var(--border-hairline)] bg-[var(--bg-paper)]"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              dismissWin95Hint();
+              requestPreference('win95');
+            }}
+            className="flex items-center gap-2 whitespace-nowrap py-1.5 pl-2.5 pr-2 text-[11px] tracking-wider text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-linen)]"
+          >
+            <Win95AvocadoIcon size={14} />
+            <span>{t.header.themeWin95Hint}</span>
+          </button>
+          <span aria-hidden="true" className="h-3.5 w-px bg-[var(--border-hairline)]" />
+          <button
+            type="button"
+            aria-label={t.modal.closeAria}
+            onClick={dismissWin95Hint}
+            className="flex items-center justify-center p-1.5 text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-linen)] hover:text-[var(--ink-primary)]"
+          >
+            <X size={12} strokeWidth={1.5} />
+          </button>
+        </div>
+      )}
 
       {open && (
         <ul

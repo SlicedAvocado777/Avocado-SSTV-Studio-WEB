@@ -21,6 +21,7 @@ export const ja: Messages = {
     themeLight: 'ライト',
     themeDark: 'ダーク',
     themeWin95: 'AvocadoSSTV 95',
+    themeWin95Hint: 'AvocadoSSTV 95 を試す',
     settingsAria: 'グローバル設定',
   },
   win95: {
@@ -46,6 +47,7 @@ export const ja: Messages = {
     recycleBinEmpty: 'ごみ箱は空です',
     startSettings: 'コントロール パネル / 設定',
     startAbout: 'Avocado SSTV 95 について…',
+    startGitHub: 'GitHub ページを開く',
     startExit: '通常テーマに戻る',
     aboutTitle: 'Avocado SSTV Studio 95 のバージョン情報',
     aboutSubtitle: 'SSTV · WEFAX · AVOXA 無線画像スタジオ',

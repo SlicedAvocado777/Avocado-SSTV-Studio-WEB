@@ -20,6 +20,7 @@ export const zhCN: Messages = {
     themeLight: '浅色',
     themeDark: '深色',
     themeWin95: 'AvocadoSSTV 95',
+    themeWin95Hint: '试试 AvocadoSSTV 95',
     settingsAria: '全局设置',
   },
   win95: {
@@ -45,6 +46,7 @@ export const zhCN: Messages = {
     recycleBinEmpty: '回收站当前为空',
     startSettings: '控制面板 / 偏好设置',
     startAbout: '关于 Avocado SSTV 95…',
+    startGitHub: '前往 GitHub 页面',
     startExit: '切回常规主题',
     aboutTitle: '关于 Avocado SSTV Studio 95',
     aboutSubtitle: 'SSTV · WEFAX · AVOXA 无线电图传工作站',

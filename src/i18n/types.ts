@@ -40,6 +40,7 @@ export interface Messages {
     readonly themeLight: string;
     readonly themeDark: string;
     readonly themeWin95: string;
+    readonly themeWin95Hint: string;
     readonly settingsAria: string;
   };
   readonly win95: {
@@ -65,6 +66,7 @@ export interface Messages {
     readonly recycleBinEmpty: string;
     readonly startSettings: string;
     readonly startAbout: string;
+    readonly startGitHub: string;
     readonly startExit: string;
     readonly aboutTitle: string;
     readonly aboutSubtitle: string;

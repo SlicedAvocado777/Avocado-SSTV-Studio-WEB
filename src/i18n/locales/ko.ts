@@ -21,6 +21,7 @@ export const ko: Messages = {
     themeLight: '라이트',
     themeDark: '다크',
     themeWin95: 'AvocadoSSTV 95',
+    themeWin95Hint: 'AvocadoSSTV 95 체험',
     settingsAria: '전역 설정',
   },
   win95: {
@@ -46,6 +47,7 @@ export const ko: Messages = {
     recycleBinEmpty: '휴지통이 비어 있습니다',
     startSettings: '제어판 / 설정',
     startAbout: 'Avocado SSTV 95 정보…',
+    startGitHub: 'GitHub 페이지로 이동',
     startExit: '일반 테마로 돌아가기',
     aboutTitle: 'Avocado SSTV Studio 95 정보',
     aboutSubtitle: 'SSTV · WEFAX · AVOXA 무선 화상 스튜디오',

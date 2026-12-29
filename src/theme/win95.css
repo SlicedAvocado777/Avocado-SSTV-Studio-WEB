@@ -981,6 +981,7 @@ html[data-theme="win95"] .w95-confirm-btn {
   background: transparent;
   color: var(--w95-ink);
   text-align: left;
+  text-decoration: none;
   padding: 5px 10px;
   font-size: 11px;
   line-height: 14px;
