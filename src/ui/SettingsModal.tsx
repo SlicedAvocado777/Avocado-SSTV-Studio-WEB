@@ -143,6 +143,18 @@ export function SettingsModal() {
             <button
               type="button"
               aria-label={t.settings.closeAria}
+              onPointerDown={(e) => {
+                e.currentTarget.dataset.pressed = 'true';
+              }}
+              onPointerUp={(e) => {
+                delete e.currentTarget.dataset.pressed;
+              }}
+              onPointerCancel={(e) => {
+                delete e.currentTarget.dataset.pressed;
+              }}
+              onPointerLeave={(e) => {
+                delete e.currentTarget.dataset.pressed;
+              }}
               onClick={closeSettingsModal}
               className="w95-caption-btn w95-caption-close"
             >

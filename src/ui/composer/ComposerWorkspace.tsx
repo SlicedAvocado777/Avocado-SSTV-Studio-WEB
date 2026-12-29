@@ -2095,6 +2095,18 @@ export function ComposerWorkspace({
                     <button
                       type="button"
                       aria-label={t.composer.closePanelAria}
+                      onPointerDown={(e) => {
+                        e.currentTarget.dataset.pressed = 'true';
+                      }}
+                      onPointerUp={(e) => {
+                        delete e.currentTarget.dataset.pressed;
+                      }}
+                      onPointerCancel={(e) => {
+                        delete e.currentTarget.dataset.pressed;
+                      }}
+                      onPointerLeave={(e) => {
+                        delete e.currentTarget.dataset.pressed;
+                      }}
                       onClick={() => setMobileSheet(null)}
                       className="w95-caption-btn w95-caption-close"
                     >
@@ -2104,8 +2116,20 @@ export function ComposerWorkspace({
                     <button
                       type="button"
                       aria-label={t.composer.closePanelAria}
+                      onPointerDown={(e) => {
+                        e.currentTarget.dataset.pressed = 'true';
+                      }}
+                      onPointerUp={(e) => {
+                        delete e.currentTarget.dataset.pressed;
+                      }}
+                      onPointerCancel={(e) => {
+                        delete e.currentTarget.dataset.pressed;
+                      }}
+                      onPointerLeave={(e) => {
+                        delete e.currentTarget.dataset.pressed;
+                      }}
                       onClick={() => setMobileSheet(null)}
-                      className="touch-target flex items-center justify-center text-[var(--ink-secondary)]"
+                      className="touch-target flex items-center justify-center text-[var(--ink-secondary)] transition-transform duration-100 active:scale-90 active:opacity-60 data-[pressed=true]:scale-90 data-[pressed=true]:opacity-60"
                     >
                       <X size={18} strokeWidth={1.5} />
                     </button>

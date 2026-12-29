@@ -134,6 +134,19 @@
     font-family: inherit;
   }
 
+  button,
+  button *,
+  [role="button"],
+  [role="button"] *,
+  [role="tab"],
+  [role="tab"] *,
+  summary,
+  summary * {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
   /* Minimalist hairline range slider — zero glow, zero shadow */
   input[type="range"] {
     -webkit-appearance: none;
