@@ -143,7 +143,7 @@ export function Win95Shell({
   children,
 }: Win95ChromeProps) {
   const { t } = useI18n();
-  const { win95Tone, toggleWin95Tone, setPreference } = useTheme();
+  const { setPreference } = useTheme();
   const { openSettingsModal } = useWatermarkSettings();
 
   const [minimized, setMinimized] = useState(false);
@@ -509,9 +509,6 @@ export function Win95Shell({
           </nav>
 
           <div className="w95-tool-group">
-            <button type="button" onClick={toggleWin95Tone} className="w95-top-btn">
-              {win95Tone === 'dark' ? t.win95.toneDark : t.win95.toneClassic}
-            </button>
             <ThemeMenuButton
               compact
               open={openMenu === 'theme'}

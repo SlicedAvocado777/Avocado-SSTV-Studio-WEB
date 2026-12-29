@@ -272,7 +272,7 @@
 html[data-theme="win95"] {
   color-scheme: light;
   --w95-fs: 11px;
-  --w95-lh: 15px;
+  --w95-lh: 14px;
   --w95-desktop: #008080;
   --w95-face: #C0C0C0;
   --w95-face-alt: #D4D0C8;
@@ -375,7 +375,7 @@ html[data-theme="win95"] body {
   font-size: var(--w95-fs);
   line-height: var(--w95-lh);
   letter-spacing: 0;
-  word-spacing: 0.06em;
+  word-spacing: 0;
   -webkit-font-smoothing: none;
   -moz-osx-font-smoothing: auto;
   font-smooth: never;
@@ -388,6 +388,22 @@ html[data-theme="win95"] #root {
   height: 100%;
   min-height: 0;
   overflow: hidden;
+}
+
+/* Disable 3-pixel horizontal RGB ClearType LCD smearing on desktop Chromium/Edge so the
+ * exact 2200-UPM 11px rectilinear MS Sans Serif polygons snap to 100% solid integer pixels
+ * (matching Global Settings), while keeping CJK smoothly grayscale-antialiased.
+ * Note: opacity must be <= 0.995 (strictly < 254.5/255) plus will-change: opacity on the
+ * scrollable .w95-body layer so Blink does not re-promote it as an opaque LCD-text surface. */
+@media (min-width: 1024px) {
+  html[data-theme="win95"] #root {
+    opacity: 0.995;
+    will-change: opacity;
+  }
+
+  html[data-theme="win95"] .w95-body {
+    will-change: opacity;
+  }
 }
 
 @media (max-width: 1023px) {
@@ -421,11 +437,33 @@ html[data-theme="win95"] *::before,
 html[data-theme="win95"] *::after {
   cursor: default !important;
   letter-spacing: 0 !important;
+  word-spacing: 0 !important;
   font-kerning: none;
+  font-variant-ligatures: none;
+  font-feature-settings: "kern" 0, "liga" 0, "clig" 0, "calt" 0;
   font-synthesis: none;
   -webkit-font-smoothing: none;
   font-smooth: never;
   text-rendering: optimizeSpeed;
+}
+
+/* On Retina mobile (<1024px) where --w95-fs is 12.5-13px (scaled from 11px native grid),
+ * disable CoreText 1-bit pixel dropping so regular MS Sans Serif strokes stay solid & legible. */
+@media (max-width: 1023px) {
+  html[data-theme="win95"],
+  html[data-theme="win95"] body,
+  html[data-theme="win95"] *,
+  html[data-theme="win95"] *::before,
+  html[data-theme="win95"] *::after {
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+html[data-theme="win95"] button,
+html[data-theme="win95"] input,
+html[data-theme="win95"] select,
+html[data-theme="win95"] textarea {
+  font-family: var(--font-sans) !important;
 }
 
 html[data-theme="win95"] input[type="text"],
@@ -1133,9 +1171,9 @@ html[data-theme="win95"] .w95-confirm-btn {
  * ============================================================================ */
 .w95-mc-window {
   position: fixed;
-  left: 50%;
+  inset-inline: 0;
+  margin-inline: auto;
   top: 88px;
-  transform: translateX(-50%);
   width: min(472px, calc(100vw - 24px));
   z-index: 50;
   padding: 3px;
@@ -1546,6 +1584,16 @@ html[data-theme="win95"] [data-w95-seg="true"] {
   gap: 2px;
 }
 
+/* Unselected Win95 switch buttons: solid Win95 ink (not gray) with zero mouse-hover color shift */
+html[data-theme="win95"] [data-w95-proto-switch="true"] button:not([aria-pressed="true"]),
+html[data-theme="win95"] [data-w95-proto-switch="true"] button:not([aria-pressed="true"]):hover,
+html[data-theme="win95"] [data-w95-seg="true"] button:not([aria-pressed="true"]),
+html[data-theme="win95"] [data-w95-seg="true"] button:not([aria-pressed="true"]):hover {
+  background-color: var(--w95-face) !important;
+  color: var(--w95-ink) !important;
+  transition: none !important;
+}
+
 /* Authentic Win95 3D Etched GroupBox Panels */
 html[data-theme="win95"] [data-w95-panel="true"] {
   background: var(--w95-face) !important;
@@ -1917,7 +1965,7 @@ html[data-theme="win95"] [data-w95-modal="true"] button[aria-pressed="true"]:not
     inset 2px 2px 0 var(--w95-sh) !important;
 }
 
-/* Sunken White Inputs & Selects */
+/* Sunken White Inputs & Native Win95 ComboBox Selects */
 html[data-theme="win95"] select,
 html[data-theme="win95"] input[type="text"],
 html[data-theme="win95"] input[type="number"],
@@ -1926,6 +1974,7 @@ html[data-theme="win95"] textarea {
   border-color: transparent !important;
   background-color: var(--w95-field) !important;
   color: var(--w95-ink) !important;
+  font-family: var(--font-sans) !important;
   font-size: var(--w95-fs) !important;
   line-height: var(--w95-lh) !important;
   box-shadow:
@@ -1933,6 +1982,24 @@ html[data-theme="win95"] textarea {
     inset -1px -1px 0 var(--w95-hi),
     inset 2px 2px 0 var(--w95-sh-dark),
     inset -2px -2px 0 var(--w95-hi-soft);
+}
+
+html[data-theme="win95"] select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 22px !important;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4' viewBox='0 0 7 4' shape-rendering='crispEdges'%3E%3Cpath fill='%23000000' d='M0 0h7v1H6v1H5v1H4v1H3V3H2V2H1V1H0z'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' preserveAspectRatio='none' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%23C0C0C0'/%3E%3Crect x='0' y='0' width='15' height='1' fill='%23FFFFFF'/%3E%3Crect x='0' y='0' width='1' height='15' fill='%23FFFFFF'/%3E%3Crect x='1' y='1' width='13' height='1' fill='%23DFDFDF'/%3E%3Crect x='1' y='1' width='1' height='13' fill='%23DFDFDF'/%3E%3Crect x='15' y='0' width='1' height='16' fill='%23000000'/%3E%3Crect x='0' y='15' width='16' height='1' fill='%23000000'/%3E%3Crect x='14' y='1' width='1' height='14' fill='%23808080'/%3E%3Crect x='1' y='14' width='14' height='1' fill='%23808080'/%3E%3C/svg%3E");
+  background-repeat: no-repeat, no-repeat;
+  background-position: right 6px center, right 2px center;
+  background-size: 7px 4px, 16px calc(100% - 4px);
+}
+
+html[data-theme="win95"][data-win95-tone="dark"] select {
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4' viewBox='0 0 7 4' shape-rendering='crispEdges'%3E%3Cpath fill='%23EFEFEF' d='M0 0h7v1H6v1H5v1H4v1H3V3H2V2H1V1H0z'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' preserveAspectRatio='none' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%232B2D30'/%3E%3Crect x='0' y='0' width='15' height='1' fill='%23555961'/%3E%3Crect x='0' y='0' width='1' height='15' fill='%23555961'/%3E%3Crect x='1' y='1' width='13' height='1' fill='%233E4248'/%3E%3Crect x='1' y='1' width='1' height='13' fill='%233E4248'/%3E%3Crect x='15' y='0' width='1' height='16' fill='%23050506'/%3E%3Crect x='0' y='15' width='16' height='1' fill='%23050506'/%3E%3Crect x='14' y='1' width='1' height='14' fill='%23141517'/%3E%3Crect x='1' y='14' width='14' height='1' fill='%23141517'/%3E%3C/svg%3E");
 }
 
 /* Authentic Windows 95 Checkboxes */
@@ -2007,12 +2074,21 @@ html[data-theme="win95"] input[type="range"]::-webkit-slider-thumb {
   }
 }
 
-/* Dropdown Menus & Floating Popovers in Win95 */
+/* Dropdown Context Menus & Floating Popovers in Win95 */
 html[data-theme="win95"] [data-w95-menu="true"],
 html[data-theme="win95"] [data-w95-popover="true"] {
   border-radius: 0 !important;
   border: 0 !important;
   background: var(--w95-face) !important;
+  animation: none !important;
+  box-shadow:
+    inset 1px 1px 0 var(--w95-hi-soft),
+    inset -1px -1px 0 var(--w95-sh-dark),
+    inset 2px 2px 0 var(--w95-hi),
+    inset -2px -2px 0 var(--w95-sh);
+}
+
+html[data-theme="win95"] [data-w95-popover="true"] {
   box-shadow:
     inset 1px 1px 0 var(--w95-hi-soft),
     inset -1px -1px 0 var(--w95-sh-dark),
@@ -2022,19 +2098,83 @@ html[data-theme="win95"] [data-w95-popover="true"] {
 }
 
 html[data-theme="win95"] [data-w95-menu="true"] {
+  margin-top: 1px !important;
   padding: 3px !important;
+  min-width: 152px;
 }
 
-html[data-theme="win95"] [data-w95-menu="true"] button {
-  min-height: 28px !important;
-  color: var(--w95-ink) !important;
+html[data-theme="win95"] [data-w95-menu="true"] [data-w95-menu-sep="true"] {
+  height: 0 !important;
+  margin: 3px 1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-top: 1px solid var(--w95-sh) !important;
+  border-bottom: 1px solid var(--w95-hi) !important;
+}
+
+html[data-theme="win95"] [data-w95-menu="true"] button.w95-ctx-item {
+  width: 100%;
+  min-height: 20px !important;
+  height: 20px;
+  padding: 1px 16px 1px 3px !important;
+  border: 0 !important;
+  border-radius: 0 !important;
   background: transparent !important;
+  color: var(--w95-ink) !important;
+  font-size: var(--w95-fs) !important;
+  line-height: 16px !important;
+  font-weight: 400 !important;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 5px;
   box-shadow: none !important;
+  transition: none !important;
 }
 
-html[data-theme="win95"] [data-w95-menu="true"] button:hover {
+html[data-theme="win95"] [data-w95-menu="true"] button.w95-ctx-item * {
+  transition: none !important;
+}
+
+html[data-theme="win95"] [data-w95-menu="true"] .w95-ctx-gutter {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: inherit;
+}
+
+html[data-theme="win95"] [data-w95-menu="true"] .w95-ctx-icon {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: inherit;
+}
+
+html[data-theme="win95"] [data-w95-menu="true"] .w95-ctx-label {
+  white-space: nowrap;
+  flex: 1 1 auto;
+}
+
+html[data-theme="win95"] [data-w95-menu="true"] button.w95-ctx-item:hover,
+html[data-theme="win95"] [data-w95-menu="true"] button.w95-ctx-item:focus-visible {
   background: var(--w95-sel-bg) !important;
   color: var(--w95-sel-ink) !important;
+  outline: none !important;
+}
+
+@media (max-width: 1023px) {
+  html[data-theme="win95"] [data-w95-menu="true"] button.w95-ctx-item {
+    min-height: 30px !important;
+    height: auto;
+    padding: 5px 14px 5px 6px !important;
+    line-height: var(--w95-lh) !important;
+  }
 }
 
 /* Win95 Modals, Drawers & Mobile Sheets */

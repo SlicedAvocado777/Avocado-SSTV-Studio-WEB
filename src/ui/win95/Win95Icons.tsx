@@ -247,3 +247,21 @@ export function Win95TriDownIcon() {
     </svg>
   );
 }
+
+/** Authentic 7x7 pixel checkmark used in Windows 95 context menus. */
+export function Win95MenuCheckIcon() {
+  return (
+    <svg width="7" height="7" viewBox="0 0 7 7" shapeRendering="crispEdges" aria-hidden="true" className="shrink-0">
+      <path fill="currentColor" d="M0 2h1v3H0zM1 3h1v3H1zM2 4h1v3H2zM3 3h1v3H3zM4 2h1v3H4zM5 1h1v3H5zM6 0h1v3H6z" />
+    </svg>
+  );
+}
+
+/** Authentic 5x5 pixel radio bullet used in Windows 95 context menus. */
+export function Win95MenuRadioIcon() {
+  return (
+    <svg width="5" height="5" viewBox="0 0 5 5" shapeRendering="crispEdges" aria-hidden="true" className="shrink-0">
+      <path fill="currentColor" d="M1 0h3v1H1zM0 1h5v3H0zM1 4h3v1H1z" />
+    </svg>
+  );
+}

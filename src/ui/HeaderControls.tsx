@@ -5,7 +5,7 @@ import { LOCALE_OPTIONS, useI18n } from '../i18n';
 import type { Messages } from '../i18n';
 import { useTheme } from '../theme';
 import type { ThemePreference } from '../theme';
-import { Win95AvocadoIcon } from './win95/Win95Icons';
+import { Win95AvocadoIcon, Win95MenuCheckIcon, Win95MenuRadioIcon } from './win95/Win95Icons';
 
 export interface HeaderStatusInfo {
   readonly label: string;
@@ -194,7 +194,9 @@ export function ThemeMenuButton({ open, onToggle, onClose, compact = false }: Me
           role="listbox"
           aria-label={t.header.themeSwitcherAria}
           data-w95-menu="true"
-          className="absolute right-0 top-full z-50 mt-1 min-w-[176px] rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] py-1 fade-in-subtle"
+          className={`absolute right-0 top-full z-50 mt-1 min-w-[176px] rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] py-1 ${
+            resolvedTheme === 'win95' ? '' : 'fade-in-subtle'
+          }`}
         >
           {themeOptions.map((opt) => {
             const selected = opt.id === preference;
@@ -206,22 +208,40 @@ export function ThemeMenuButton({ open, onToggle, onClose, compact = false }: Me
                     onClose();
                     requestPreference(opt.id);
                   }}
-                  className={`flex min-h-[40px] w-full items-center justify-between gap-3 px-3 text-left text-xs transition-colors ${
-                    selected
-                      ? 'bg-[var(--bg-linen)] font-medium text-[var(--ink-primary)]'
-                      : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-linen)] hover:text-[var(--ink-primary)]'
-                  }`}
+                  className={
+                    resolvedTheme === 'win95'
+                      ? 'w95-ctx-item'
+                      : `flex min-h-[40px] w-full items-center justify-between gap-3 px-3 text-left text-xs transition-colors ${
+                          selected
+                            ? 'bg-[var(--bg-linen)] font-medium text-[var(--ink-primary)]'
+                            : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-linen)] hover:text-[var(--ink-primary)]'
+                        }`
+                  }
                 >
-                  <span className="flex items-center gap-2 whitespace-nowrap">
-                    {renderIcon(opt.icon)}
-                    {opt.label}
-                  </span>
-                  {selected && (
-                    <Check
-                      size={13}
-                      strokeWidth={1.6}
-                      className="shrink-0 text-[var(--accent-moss-text)]"
-                    />
+                  {resolvedTheme === 'win95' ? (
+                    <>
+                      <span className="w95-ctx-gutter" aria-hidden="true">
+                        {selected && <Win95MenuCheckIcon />}
+                      </span>
+                      <span className="w95-ctx-icon" aria-hidden="true">
+                        {renderIcon(opt.icon)}
+                      </span>
+                      <span className="w95-ctx-label">{opt.label}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="flex items-center gap-2 whitespace-nowrap">
+                        {renderIcon(opt.icon)}
+                        {opt.label}
+                      </span>
+                      {selected && (
+                        <Check
+                          size={13}
+                          strokeWidth={1.6}
+                          className="shrink-0 text-[var(--accent-moss-text)]"
+                        />
+                      )}
+                    </>
                   )}
                 </button>
               </li>
@@ -229,7 +249,11 @@ export function ThemeMenuButton({ open, onToggle, onClose, compact = false }: Me
           })}
           {resolvedTheme === 'win95' && (
             <>
-              <li aria-hidden="true" className="my-1 border-t border-[var(--border-hairline)]" />
+              <li
+                aria-hidden="true"
+                data-w95-menu-sep="true"
+                className="my-1 border-t border-[var(--border-hairline)]"
+              />
               {(
                 [
                   { tone: 'classic' as const, label: t.win95.toneClassic, icon: 'light' as const },
@@ -245,23 +269,15 @@ export function ThemeMenuButton({ open, onToggle, onClose, compact = false }: Me
                         onClose();
                         if (!selected) toggleWin95Tone();
                       }}
-                      className={`flex min-h-[40px] w-full items-center justify-between gap-3 px-3 text-left text-xs transition-colors ${
-                        selected
-                          ? 'bg-[var(--bg-linen)] font-medium text-[var(--ink-primary)]'
-                          : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-linen)] hover:text-[var(--ink-primary)]'
-                      }`}
+                      className="w95-ctx-item"
                     >
-                      <span className="flex items-center gap-2 whitespace-nowrap">
-                        {renderIcon(item.icon)}
-                        {item.label}
+                      <span className="w95-ctx-gutter" aria-hidden="true">
+                        {selected && <Win95MenuRadioIcon />}
                       </span>
-                      {selected && (
-                        <Check
-                          size={13}
-                          strokeWidth={1.6}
-                          className="shrink-0 text-[var(--accent-moss-text)]"
-                        />
-                      )}
+                      <span className="w95-ctx-icon" aria-hidden="true">
+                        {renderIcon(item.icon)}
+                      </span>
+                      <span className="w95-ctx-label">{item.label}</span>
                     </button>
                   </li>
                 );
@@ -282,6 +298,7 @@ export function LanguageMenuButton({
   shortOnNarrow = false,
 }: MenuControlProps) {
   const { locale, setLocale, currentLocaleOption, t } = useI18n();
+  const { isWin95 } = useTheme();
   const ref = useRef<HTMLDivElement | null>(null);
   useMenuDismiss(open, ref, onClose);
   const shortLabel = SHORT_LOCALE_LABEL[locale] ?? locale.toUpperCase();
@@ -319,7 +336,9 @@ export function LanguageMenuButton({
           role="listbox"
           aria-label={t.header.languageSwitcherAria}
           data-w95-menu="true"
-          className="absolute right-0 top-full z-50 mt-1 min-w-[164px] rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] py-1 fade-in-subtle"
+          className={`absolute right-0 top-full z-50 mt-1 min-w-[164px] rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] py-1 ${
+            isWin95 ? '' : 'fade-in-subtle'
+          }`}
         >
           {LOCALE_OPTIONS.map((opt) => {
             const selected = opt.code === locale;
@@ -331,19 +350,34 @@ export function LanguageMenuButton({
                     setLocale(opt.code);
                     onClose();
                   }}
-                  className={`flex min-h-[40px] w-full items-center justify-between gap-3 px-3 text-left text-xs transition-colors ${
-                    selected
-                      ? 'bg-[var(--bg-linen)] font-medium text-[var(--ink-primary)]'
-                      : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-linen)] hover:text-[var(--ink-primary)]'
-                  }`}
+                  className={
+                    isWin95
+                      ? 'w95-ctx-item'
+                      : `flex min-h-[40px] w-full items-center justify-between gap-3 px-3 text-left text-xs transition-colors ${
+                          selected
+                            ? 'bg-[var(--bg-linen)] font-medium text-[var(--ink-primary)]'
+                            : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-linen)] hover:text-[var(--ink-primary)]'
+                        }`
+                  }
                 >
-                  <span>{opt.nativeName}</span>
-                  {selected && (
-                    <Check
-                      size={13}
-                      strokeWidth={1.6}
-                      className="shrink-0 text-[var(--accent-moss-text)]"
-                    />
+                  {isWin95 ? (
+                    <>
+                      <span className="w95-ctx-gutter" aria-hidden="true">
+                        {selected && <Win95MenuCheckIcon />}
+                      </span>
+                      <span className="w95-ctx-label">{opt.nativeName}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>{opt.nativeName}</span>
+                      {selected && (
+                        <Check
+                          size={13}
+                          strokeWidth={1.6}
+                          className="shrink-0 text-[var(--accent-moss-text)]"
+                        />
+                      )}
+                    </>
                   )}
                 </button>
               </li>

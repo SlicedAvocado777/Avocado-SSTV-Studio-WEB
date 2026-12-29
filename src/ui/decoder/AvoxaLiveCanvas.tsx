@@ -110,25 +110,27 @@ export function AvoxaLiveCanvas({
           backgroundColor: CANVAS_BG,
         }}
       >
-        <canvas ref={baseRef} aria-hidden="true" className="absolute inset-0 h-full w-full" />
-        <canvas
-          ref={topRef}
-          role="img"
-          aria-label={t.avoxa.rxTitle}
-          className="absolute inset-0 h-full w-full transition-opacity duration-500 motion-reduce:transition-none"
-        />
+        <div className="relative h-full w-full overflow-hidden">
+          <canvas ref={baseRef} aria-hidden="true" className="absolute inset-0 h-full w-full" />
+          <canvas
+            ref={topRef}
+            role="img"
+            aria-label={t.avoxa.rxTitle}
+            className="absolute inset-0 h-full w-full transition-opacity duration-500 motion-reduce:transition-none"
+          />
 
-        {status.stage === 'preamble' && (
-          <div className="absolute inset-0 flex items-center justify-center text-xs tracking-wider text-[var(--accent-on-solid)]">
-            {t.avoxa.stateLocked}
-          </div>
-        )}
+          {status.stage === 'preamble' && (
+            <div className="absolute inset-0 flex items-center justify-center text-xs tracking-wider text-[var(--accent-on-solid)]">
+              {t.avoxa.stateLocked}
+            </div>
+          )}
 
-        {offlineProgress !== null && (
-          <div className="absolute inset-0 flex items-center justify-center bg-[var(--ink-deep-canvas)]/85 text-xs tracking-wider tabular-nums text-[var(--accent-on-solid)]">
-            {formatMessage(t.decoder.offlineDecoding, { pct: Math.round(offlineProgress * 100) })}
-          </div>
-        )}
+          {offlineProgress !== null && (
+            <div className="absolute inset-0 flex items-center justify-center bg-[var(--ink-deep-canvas)]/85 text-xs tracking-wider tabular-nums text-[var(--accent-on-solid)]">
+              {formatMessage(t.decoder.offlineDecoding, { pct: Math.round(offlineProgress * 100) })}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Below the picture, never on it: callsigns are often in the corners */}
