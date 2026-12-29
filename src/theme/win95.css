@@ -348,7 +348,9 @@ html[data-theme="win95"][data-win95-tone="dark"] {
 }
 
 /* IMPORTANT: Never change html root font-size (keep 1rem = 16px so Tailwind layout spacing stays intact).
- * Use height: 100% (not 100dvh) so iOS standalone PWA cold-launch never freezes to a shorter viewport. */
+ * Desktop locks root scroll so the Win95 desktop wallpaper + taskbar stay fixed;
+ * Mobile (<1024px) keeps normal document flow (just like Light/Dark themes) so iOS standalone PWA
+ * cold-launch expands to the full viewport height instead of clipping by safe-area-inset-top. */
 html[data-theme="win95"] {
   height: 100%;
   min-height: 0;
@@ -385,7 +387,25 @@ html[data-theme="win95"] #root {
 @media (max-width: 1023px) {
   html[data-theme="win95"],
   html[data-theme="win95"] body {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+    overflow-x: hidden;
     background-color: var(--w95-face);
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  /* Keep #root overflow visible so position: sticky top/bottom bars work on iOS 15+ */
+  html[data-theme="win95"] #root {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+
+  html[data-theme="win95"]::-webkit-scrollbar,
+  html[data-theme="win95"] body::-webkit-scrollbar {
+    display: none;
   }
 }
 
@@ -937,15 +957,21 @@ html[data-theme="win95"] .w95-confirm-btn {
  * 4. Mobile Win95 App Shell (No Desktop, No Taskbar, Hidden Main Scrollbar)
  * ============================================================================ */
 .w95m-app {
-  position: fixed;
-  inset: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
   width: 100%;
-  height: 100%;
   display: flex;
   flex-direction: column;
   background: var(--w95-face);
-  overflow: hidden;
-  box-shadow: inset 1px 1px 0 var(--w95-hi), inset -1px -1px 0 var(--w95-sh-dark);
+}
+
+.w95m-chrome-top {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  background: var(--w95-face);
 }
 
 .w95m-titlebar {
@@ -1057,22 +1083,19 @@ html[data-theme="win95"] .w95-confirm-btn {
 }
 
 .w95m-body {
-  flex: 1 1 0%;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  padding: 8px max(8px, env(safe-area-inset-left, 0px)) 16px max(8px, env(safe-area-inset-right, 0px));
-}
-
-.w95m-body::-webkit-scrollbar {
-  display: none;
+  flex: 1 0 auto;
+  padding: calc(var(--w95m-top-h, calc(82px + env(safe-area-inset-top, 0px))) + 8px)
+    max(8px, env(safe-area-inset-right, 0px))
+    calc(42px + env(safe-area-inset-bottom, 0px))
+    max(8px, env(safe-area-inset-left, 0px));
 }
 
 .w95m-statusbar {
-  flex-shrink: 0;
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
   display: grid;
   grid-template-columns: 1.2fr 1fr;
   gap: 4px;

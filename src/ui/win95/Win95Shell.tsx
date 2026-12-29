@@ -159,20 +159,27 @@ export function Win95Shell({
   const startMenuRef = useRef<HTMLDivElement | null>(null);
   const startBtnRef = useRef<HTMLButtonElement | null>(null);
   const trayVolRef = useRef<HTMLDivElement | null>(null);
+  const mobileChromeTopRef = useRef<HTMLDivElement | null>(null);
+  const [mobileTopHeight, setMobileTopHeight] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!isMobile) return;
+    const el = mobileChromeTopRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      if (h > 0) setMobileTopHeight((prev) => (prev === h ? prev : h));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isMobile]);
 
   useEffect(() => {
     const id = window.setInterval(() => setClock(formatClock()), 30_000);
     return () => window.clearInterval(id);
   }, []);
-
-  // Ensure iOS standalone PWA cold-launch starts with zero stale page scroll offset
-  useEffect(() => {
-    if (!isMobile || typeof window === 'undefined') return;
-    const resetScroll = () => window.scrollTo(0, 0);
-    resetScroll();
-    window.addEventListener('pageshow', resetScroll);
-    return () => window.removeEventListener('pageshow', resetScroll);
-  }, [isMobile]);
 
   useEffect(() => {
     if (!startOpen) return;
@@ -259,61 +266,70 @@ export function Win95Shell({
 
   if (isMobile) {
     return (
-      <div className="w95m-app">
-        <header className="w95m-titlebar">
-          <div className="w95m-brand">
-            <Win95AvocadoIcon size={14} />
-            <span className={`w95-led ${ledClass}`} title={status.label} aria-label={status.label} />
-            <span className="w95m-brand-text">Avocado SSTV 95</span>
-          </div>
-          <div className="w95m-title-actions">
-            <button
-              type="button"
-              onClick={() => {
-                setOpenMenu(null);
-                openSettingsModal('all');
-              }}
-              className="w95-top-btn"
-              aria-label={t.header.settingsAria}
-            >
-              {t.win95.menuOptions}
-            </button>
-            <ThemeMenuButton
-              compact
-              open={openMenu === 'theme'}
-              onToggle={() => setOpenMenu((m) => (m === 'theme' ? null : 'theme'))}
-              onClose={() => setOpenMenu(null)}
-            />
-            <LanguageMenuButton
-              compact
-              shortOnNarrow
-              open={openMenu === 'lang'}
-              onToggle={() => setOpenMenu((m) => (m === 'lang' ? null : 'lang'))}
-              onClose={() => setOpenMenu(null)}
-            />
-          </div>
-        </header>
-
-        <AudioAlertBanners audioState={audioState} onResumeAudio={onResumeAudio} />
-
-        <nav aria-label={t.header.modeNavAria} className="w95m-nav">
-          {modeLabels.map((item) => {
-            const active = workspaceMode === item.id;
-            const showUnread = item.id === 'adjust' && hasUnreadAdjust && !active;
-            return (
+      <div
+        className="w95m-app"
+        style={
+          mobileTopHeight !== null
+            ? ({ '--w95m-top-h': `${mobileTopHeight}px` } as React.CSSProperties)
+            : undefined
+        }
+      >
+        <div ref={mobileChromeTopRef} className="w95m-chrome-top">
+          <header className="w95m-titlebar">
+            <div className="w95m-brand">
+              <Win95AvocadoIcon size={14} />
+              <span className={`w95-led ${ledClass}`} title={status.label} aria-label={status.label} />
+              <span className="w95m-brand-text">Avocado SSTV 95</span>
+            </div>
+            <div className="w95m-title-actions">
               <button
-                key={item.id}
                 type="button"
-                aria-pressed={active}
-                onClick={() => onChangeMode(item.id)}
-                className={`w95m-nav-btn ${active ? 'is-active' : ''}`}
+                onClick={() => {
+                  setOpenMenu(null);
+                  openSettingsModal('all');
+                }}
+                className="w95-top-btn"
+                aria-label={t.header.settingsAria}
               >
-                <span>{item.label}</span>
-                {showUnread && <span className="w95-unread">!</span>}
+                {t.win95.menuOptions}
               </button>
-            );
-          })}
-        </nav>
+              <ThemeMenuButton
+                compact
+                open={openMenu === 'theme'}
+                onToggle={() => setOpenMenu((m) => (m === 'theme' ? null : 'theme'))}
+                onClose={() => setOpenMenu(null)}
+              />
+              <LanguageMenuButton
+                compact
+                shortOnNarrow
+                open={openMenu === 'lang'}
+                onToggle={() => setOpenMenu((m) => (m === 'lang' ? null : 'lang'))}
+                onClose={() => setOpenMenu(null)}
+              />
+            </div>
+          </header>
+
+          <AudioAlertBanners audioState={audioState} onResumeAudio={onResumeAudio} />
+
+          <nav aria-label={t.header.modeNavAria} className="w95m-nav">
+            {modeLabels.map((item) => {
+              const active = workspaceMode === item.id;
+              const showUnread = item.id === 'adjust' && hasUnreadAdjust && !active;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onChangeMode(item.id)}
+                  className={`w95m-nav-btn ${active ? 'is-active' : ''}`}
+                >
+                  <span>{item.label}</span>
+                  {showUnread && <span className="w95-unread">!</span>}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
 
         <main className="w95m-body">{children}</main>
 
