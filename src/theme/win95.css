@@ -166,6 +166,11 @@
 
 @media (max-width: 1023px) {
   .w95-confirm-box,
+  .w95-about-box {
+    font-family: "Pixelated MS Sans Serif", "Cubic 11", "MS Sans Serif", "Tahoma", "PMingLiU", "Noto Sans TC", sans-serif;
+  }
+
+  .w95-confirm-box,
   .w95-about-box,
   .w95-confirm-titlebar,
   .w95-confirm-msg,
@@ -314,6 +319,16 @@ html[data-theme="win95"] {
   html[data-theme="win95"] {
     --w95-fs: 13px;
     --w95-lh: 18px;
+    --backdrop-scrim: rgba(0, 0, 0, 0.58);
+    --backdrop-scrim-soft: rgba(0, 0, 0, 0.52);
+    --font-serif: "Pixelated MS Sans Serif", "Cubic 11", "MS Sans Serif", "Tahoma", "PMingLiU", "Noto Sans TC", sans-serif;
+    --font-sans: "Pixelated MS Sans Serif", "Cubic 11", "MS Sans Serif", "Tahoma", "PMingLiU", "Noto Sans TC", sans-serif;
+    --font-mono: "Pixelated MS Sans Serif", "Cubic 11", "Fixedsys", "Courier New", "Consolas", "Noto Sans TC", ui-monospace, monospace;
+  }
+
+  html[data-theme="win95"][data-win95-tone="dark"] {
+    --backdrop-scrim: rgba(0, 0, 0, 0.74);
+    --backdrop-scrim-soft: rgba(0, 0, 0, 0.66);
   }
 }
 
@@ -349,8 +364,6 @@ html[data-theme="win95"][data-win95-tone="dark"] {
   --accent-terracotta: #CC3333;
   --accent-terracotta-text: #FF7878;
   --border-hairline: #141517;
-  --backdrop-scrim: transparent;
-  --backdrop-scrim-soft: transparent;
 }
 
 /* IMPORTANT: Never change html root font-size (keep 1rem = 16px so Tailwind layout spacing stays intact).
@@ -483,7 +496,7 @@ html[data-theme="win95"] [data-w95-hsplit="true"] * {
 }
 
 html[data-theme="win95"] .w95-confirm-backdrop {
-  background: transparent;
+  background: var(--backdrop-scrim);
 }
 
 html[data-theme="win95"] .w95-confirm-box,
