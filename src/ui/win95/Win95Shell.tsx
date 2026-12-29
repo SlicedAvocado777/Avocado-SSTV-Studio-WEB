@@ -100,6 +100,35 @@ function Win95AboutDialog({ open, onClose }: Win95AboutDialogProps) {
   );
 }
 
+/**
+ * Renders authentic Windows 95 menubar labels:
+ * - Alphabetic locales (EN/DE/ES/FR/RU) underline the mnemonic letter directly inside the word
+ *   (no parenthesized "(F)" suffix), matching genuine Windows 95.
+ * - CJK locales (zh-TW/zh-CN/ja/ko) show clean labels without "(F)" suffixes per user preference.
+ */
+const ALPHABETIC_MENU_LOCALES: ReadonlySet<string> = new Set(['en', 'de', 'es', 'fr', 'ru']);
+
+function renderWin95MenuLabel(
+  label: string,
+  locale: string,
+  usedKeys: Set<string>,
+): ReactNode {
+  if (!ALPHABETIC_MENU_LOCALES.has(locale) || label.length === 0) {
+    return label;
+  }
+  const chars = Array.from(label);
+  let idx = chars.findIndex((ch) => /\p{L}/u.test(ch) && !usedKeys.has(ch.toLowerCase()));
+  if (idx < 0) idx = 0;
+  usedKeys.add(chars[idx].toLowerCase());
+  return (
+    <>
+      {chars.slice(0, idx).join('')}
+      <u>{chars[idx]}</u>
+      {chars.slice(idx + 1).join('')}
+    </>
+  );
+}
+
 function formatClock(): string {
   const d = new Date();
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -150,7 +179,7 @@ export function Win95Shell({
   onToast,
   children,
 }: Win95ChromeProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const { setPreference } = useTheme();
   const { openSettingsModal } = useWatermarkSettings();
 
@@ -252,6 +281,18 @@ export function Win95Shell({
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [openMenu]);
+
+  const menuLabels = (() => {
+    const used = new Set<string>();
+    return {
+      file: renderWin95MenuLabel(t.win95.menuFile, locale, used),
+      encode: renderWin95MenuLabel(t.win95.menuEncode, locale, used),
+      decode: renderWin95MenuLabel(t.win95.menuDecode, locale, used),
+      adjust: renderWin95MenuLabel(t.win95.menuAdjust, locale, used),
+      options: renderWin95MenuLabel(t.win95.menuOptions, locale, used),
+      help: renderWin95MenuLabel(t.win95.menuHelp, locale, used),
+    };
+  })();
 
   const status = getHeaderStatusInfo(audioState, receiving, t);
   const ledClass =
@@ -520,7 +561,7 @@ export function Win95Shell({
               className={`w95-menu-item ${openMenu === 'file' ? 'is-open' : ''}`}
               onClick={() => setOpenMenu((m) => (m === 'file' ? null : 'file'))}
             >
-              {t.win95.menuFile}(<u>F</u>)
+              {menuLabels.file}
             </button>
 
             {openMenu === 'file' && (
@@ -586,7 +627,7 @@ export function Win95Shell({
               onChangeMode('encode');
             }}
           >
-            {t.win95.menuEncode}(<u>E</u>)
+            {menuLabels.encode}
           </button>
           <button
             type="button"
@@ -596,7 +637,7 @@ export function Win95Shell({
               onChangeMode('decode');
             }}
           >
-            {t.win95.menuDecode}(<u>D</u>)
+            {menuLabels.decode}
           </button>
           <button
             type="button"
@@ -606,7 +647,7 @@ export function Win95Shell({
               onChangeMode('adjust');
             }}
           >
-            {t.win95.menuAdjust}(<u>A</u>)
+            {menuLabels.adjust}
           </button>
           <button
             type="button"
@@ -616,7 +657,7 @@ export function Win95Shell({
               openSettingsModal('all');
             }}
           >
-            {t.win95.menuOptions}(<u>O</u>)
+            {menuLabels.options}
           </button>
           <button
             type="button"
@@ -626,7 +667,7 @@ export function Win95Shell({
               setAboutOpen(true);
             }}
           >
-            {t.win95.menuHelp}(<u>H</u>)
+            {menuLabels.help}
           </button>
         </div>
 

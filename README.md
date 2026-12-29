@@ -2,7 +2,7 @@
 
 **English** | [繁體中文](./README.zh-TW.md)
 
-Heads-up: this is a little project vibe-coded by a total outsider with some pointers from people who actually know their stuff. It started out purely for fun with two of the world's super smart AI models—Gemini handled the initial UI, functionality, and the AvocadoSSTV 95 theme, and Claude built Avoxa mod. As the features kept piling up, I sank more time and burned more tokens than planned, so I figured I might as well deploy it and share it around. If you try it and have feedback, don't be shy.
+Heads-up: this is a little project vibe-coded by a total outsider with some pointers from people who actually know their stuff. It started out purely for fun with two of the world's super smart AI models—Gemini handled the initial UI, functionality, and the AvocadoSSTV 95 theme, and Claude built Avoxa mode. As the features kept piling up, I sank more time and burned more tokens than planned, so I figured I might as well deploy it and share it around. If you try it and have feedback, don't be shy.
 
 **Live demo (PWA)**: https://slicedavocado777.github.io/Avocado-SSTV-Studio-WEB/
 
@@ -10,7 +10,7 @@ A browser app for sending and receiving pictures as sound. It supports **SSTV**,
 
 It runs on desktop and mobile browsers, without a server. It can be added to the home screen and then works offline.
 
-Includes an optional **AvocadoSSTV 95** theme (switchable from the theme menu) styled after Windows 95, with classic gray and dark variants. On desktop it runs inside a window with desktop icons, a taskbar, and a Start menu; on mobile it switches to a full-screen window without the desktop chrome.
+Includes an optional **AvocadoSSTV 95** theme (switchable from the theme menu) styled after Windows 95, it looks super great, and it also supports both desktop and mobile UI, just go try it.
 
 ![AvocadoSSTV 95 — Encode](./docs/screenshots/en-desktop-win95-encode.webp)
 

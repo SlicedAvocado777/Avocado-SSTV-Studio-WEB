@@ -162,20 +162,140 @@ export function Win95SpeakerIcon() {
 }
 
 export function Win95PcIcon({ size = 32 }: { readonly size?: 14 | 32 }) {
+  if (size === 32) {
+    return (
+      <svg
+        width="32"
+        height="32"
+        viewBox="0 0 32 32"
+        shapeRendering="crispEdges"
+        aria-hidden="true"
+        className="shrink-0"
+      >
+        {/* 3D CRT Monitor (beige/silver Win95 chassis with top-left highlight & right depth) */}
+        <path d="M7 2h17v1h2v13h-1v1H7v-1H6V3h1z" fill="#000" />
+        <rect x="7" y="3" width="16" height="13" fill="#C0C0C0" />
+        <rect x="7" y="3" width="16" height="1" fill="#FFF" />
+        <rect x="7" y="4" width="1" height="12" fill="#FFF" />
+        <rect x="8" y="4" width="14" height="1" fill="#DFDFDF" />
+        <rect x="23" y="3" width="2" height="13" fill="#808080" />
+        <rect x="23" y="4" width="1" height="11" fill="#C0C0C0" />
+        <rect x="8" y="15" width="15" height="1" fill="#808080" />
+
+        {/* Recessed 3D CRT screen (teal desktop glass + cyan reflection glare) */}
+        <rect x="9" y="5" width="12" height="9" fill="#808080" />
+        <rect x="10" y="6" width="11" height="8" fill="#000" />
+        <rect x="10" y="6" width="10" height="7" fill="#008080" />
+        <rect x="10" y="13" width="11" height="1" fill="#FFF" />
+        <rect x="20" y="6" width="1" height="8" fill="#FFF" />
+        <path d="M11 7h3v1h-2v2h-1zM15 7h1v1h-1zM11 11h1v1h-1z" fill="#00FFFF" />
+        <rect x="11" y="7" width="1" height="1" fill="#FFF" />
+        {/* Monitor green power LED */}
+        <rect x="19" y="15" width="2" height="1" fill="#00A800" />
+
+        {/* Monitor swivel neck & pedestal */}
+        <rect x="11" y="17" width="9" height="2" fill="#000" />
+        <rect x="12" y="17" width="7" height="1" fill="#808080" />
+        <rect x="12" y="18" width="6" height="1" fill="#C0C0C0" />
+
+        {/* Horizontal Desktop PC Case (wide Win95 box with 3.5" floppy drive & vents) */}
+        <path d="M4 19h23v1h2v6h-1v1H4v-1H3v-6h1z" fill="#000" />
+        <rect x="4" y="20" width="22" height="6" fill="#DFDFDF" />
+        <rect x="4" y="20" width="22" height="1" fill="#FFF" />
+        <rect x="4" y="21" width="1" height="5" fill="#FFF" />
+        <rect x="26" y="20" width="2" height="6" fill="#808080" />
+        <rect x="26" y="21" width="1" height="4" fill="#C0C0C0" />
+        <rect x="5" y="25" width="21" height="1" fill="#808080" />
+        {/* Left cooling vents & power switch */}
+        <rect x="6" y="22" width="5" height="1" fill="#808080" />
+        <rect x="6" y="24" width="5" height="1" fill="#808080" />
+        <rect x="12" y="22" width="2" height="2" fill="#C0C0C0" />
+        <rect x="12" y="22" width="1" height="1" fill="#FFF" />
+        {/* 3.5" Floppy drive bay + dark slot + green LED */}
+        <rect x="16" y="21" width="8" height="3" fill="#C0C0C0" />
+        <rect x="16" y="21" width="8" height="1" fill="#808080" />
+        <rect x="17" y="22" width="6" height="1" fill="#000" />
+        <rect x="19" y="23" width="2" height="1" fill="#808080" />
+        <rect x="22" y="24" width="2" height="1" fill="#00A800" />
+
+        {/* Classic 3D Win95 Keyboard in front */}
+        <path d="M2 27h21v1h1v2h-1v1H2v-1H1v-2h1z" fill="#000" />
+        <rect x="2" y="28" width="20" height="2" fill="#DFDFDF" />
+        <rect x="2" y="28" width="20" height="1" fill="#FFF" />
+        <rect x="22" y="28" width="1" height="2" fill="#808080" />
+        <path d="M3 29h2v1H3zM6 29h2v1H6zM9 29h2v1H9zM12 29h2v1h-2zM15 29h2v1h-2zM18 29h3v1h-3z" fill="#808080" />
+      </svg>
+    );
+  }
+
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true">
-      <rect x="2" y="1" width="12" height="9" fill="#000" />
-      <rect x="3" y="2" width="10" height="7" fill="#C0C0C0" />
-      <rect x="4" y="3" width="8" height="5" fill="#008080" />
-      <rect x="5" y="10" width="6" height="2" fill="#808080" />
-      <rect x="1" y="12" width="14" height="3" fill="#000" />
-      <rect x="2" y="13" width="12" height="1" fill="#DFDFDF" />
-      <rect x="10" y="13" width="2" height="1" fill="#00A800" />
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 14 14"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <rect x="2" y="1" width="10" height="8" fill="#000" />
+      <rect x="3" y="2" width="8" height="6" fill="#C0C0C0" />
+      <rect x="3" y="2" width="8" height="1" fill="#FFF" />
+      <rect x="4" y="3" width="6" height="4" fill="#008080" />
+      <rect x="5" y="4" width="1" height="1" fill="#00FFFF" />
+      <rect x="5" y="9" width="4" height="1" fill="#808080" />
+      <rect x="1" y="10" width="12" height="3" fill="#000" />
+      <rect x="2" y="11" width="10" height="1" fill="#DFDFDF" />
+      <rect x="8" y="11" width="3" height="1" fill="#808080" />
+      <rect x="9" y="12" width="2" height="1" fill="#00A800" />
     </svg>
   );
 }
 
 export function Win95SettingsIcon({ size = 32 }: { readonly size?: 20 | 32 }) {
+  if (size === 32) {
+    return (
+      <svg
+        width="32"
+        height="32"
+        viewBox="0 0 32 32"
+        shapeRendering="crispEdges"
+        aria-hidden="true"
+        className="shrink-0"
+      >
+        {/* Classic Win95 Control Panel Yellow Folder */}
+        <path d="M3 5h9v1h1v1h15v1h1v19h-1v1H3v-1H2V6h1z" fill="#000" />
+        <path d="M3 6h9v1h1v1h15v19H3z" fill="#E6C200" />
+        <rect x="3" y="6" width="9" height="1" fill="#FFFF80" />
+        <rect x="3" y="7" width="1" height="20" fill="#FFFF80" />
+        <rect x="4" y="8" width="24" height="1" fill="#FFFF80" />
+        <rect x="4" y="9" width="24" height="1" fill="#C0A000" />
+        <rect x="3" y="26" width="25" height="1" fill="#808000" />
+        <rect x="27" y="8" width="1" height="19" fill="#808000" />
+        {/* Inner front folder highlight */}
+        <rect x="4" y="10" width="23" height="16" fill="#F0D858" />
+        <rect x="4" y="10" width="23" height="1" fill="#FFFFA8" />
+
+        {/* Left Tool: Win95 Hammer (authentic Control Panel folder emblem) */}
+        <path d="M7 11h8v1h1v3h-1v1h-2v9h-3v-9H7v-1H6v-3h1z" fill="#000" />
+        <rect x="7" y="12" width="8" height="3" fill="#C0C0C0" />
+        <rect x="7" y="12" width="8" height="1" fill="#FFF" />
+        <rect x="13" y="12" width="2" height="3" fill="#808080" />
+        <rect x="7" y="14" width="8" height="1" fill="#808080" />
+        <rect x="11" y="16" width="1" height="8" fill="#FFFF80" />
+        <rect x="12" y="16" width="1" height="8" fill="#808000" />
+
+        {/* Right Tool: Win95 Screwdriver (teal/blue handle + silver shaft) */}
+        <path d="M19 11h4v1h1v5h-1v1h-1v7h-2v-7h-1v-1h-1v-5h1z" fill="#000" />
+        <rect x="19" y="12" width="4" height="5" fill="#008080" />
+        <rect x="19" y="12" width="2" height="5" fill="#00C0C0" />
+        <rect x="20" y="12" width="1" height="4" fill="#00FFFF" />
+        <rect x="22" y="12" width="1" height="5" fill="#004040" />
+        <rect x="20" y="18" width="2" height="6" fill="#DFDFDF" />
+        <rect x="21" y="18" width="1" height="6" fill="#808080" />
+      </svg>
+    );
+  }
+
   return (
     <svg
       width={size}
@@ -185,30 +305,70 @@ export function Win95SettingsIcon({ size = 32 }: { readonly size?: 20 | 32 }) {
       aria-hidden="true"
       className="shrink-0"
     >
-      <rect x="2" y="2" width="16" height="16" fill="#000" />
-      <rect x="3" y="3" width="14" height="3" fill="#000080" />
-      <rect x="3" y="6" width="14" height="11" fill="#C0C0C0" />
-      <rect x="5" y="9" width="10" height="1" fill="#808080" />
-      <rect x="5" y="10" width="10" height="1" fill="#FFF" />
-      <rect x="7" y="8" width="3" height="4" fill="#000" />
-      <rect x="5" y="14" width="10" height="1" fill="#808080" />
-      <rect x="5" y="15" width="10" height="1" fill="#FFF" />
-      <rect x="11" y="13" width="3" height="4" fill="#000" />
+      {/* Compact 20x20 Start Menu Win95 Settings Folder + Tools */}
+      <path d="M2 3h6v1h1v1h9v12H2z" fill="#000" />
+      <path d="M3 4h5v1h1v1h8v10H3z" fill="#E6C200" />
+      <rect x="3" y="4" width="5" height="1" fill="#FFFF80" />
+      <rect x="3" y="6" width="14" height="1" fill="#FFFFA8" />
+      <rect x="3" y="15" width="14" height="1" fill="#808000" />
+      {/* Mini hammer */}
+      <path d="M5 7h5v3H8v5H6v-5H5z" fill="#000" />
+      <rect x="5" y="8" width="4" height="1" fill="#FFF" />
+      <rect x="7" y="10" width="1" height="4" fill="#808000" />
+      {/* Mini screwdriver */}
+      <path d="M12 7h3v4h-1v4h-1v-4h-1z" fill="#000" />
+      <rect x="12" y="8" width="2" height="2" fill="#00C0C0" />
+      <rect x="13" y="11" width="1" height="3" fill="#DFDFDF" />
     </svg>
   );
 }
 
 export function Win95TrashIcon() {
   return (
-    <svg width="32" height="32" viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true">
-      <rect x="4" y="1" width="8" height="2" fill="#000" />
-      <rect x="2" y="3" width="12" height="2" fill="#000" />
-      <rect x="3" y="3" width="10" height="1" fill="#DFDFDF" />
-      <rect x="3" y="5" width="10" height="10" fill="#000" />
-      <rect x="4" y="6" width="8" height="8" fill="#C0C0C0" />
-      <rect x="5" y="7" width="1" height="6" fill="#808080" />
-      <rect x="7" y="7" width="2" height="6" fill="#808080" />
-      <rect x="10" y="7" width="1" height="6" fill="#808080" />
+    <svg
+      width="32"
+      height="32"
+      viewBox="0 0 32 32"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      {/* Classic Win95 Recycle Bin: 3D tapered light-gray basket with open rim & green recycling emblem */}
+      <path
+        d="M8 3h16v1h2v1h1v4h-1v6h-1v6h-1v6h-1v2h-2v1H11v-1H9v-2H8v-6H7v-6H6V9H5V5h1V4h2z"
+        fill="#000"
+      />
+      {/* Open oval rim & recessed dark interior */}
+      <path d="M8 4h16v1h2v2h-2v1H8V7H6V5h2z" fill="#DFDFDF" />
+      <rect x="8" y="4" width="16" height="1" fill="#FFF" />
+      <path d="M8 5h16v2H8z" fill="#808080" />
+      <rect x="10" y="5" width="12" height="1" fill="#404040" />
+      <rect x="7" y="7" width="18" height="1" fill="#FFF" />
+
+      {/* Tapered cylindrical metallic/wire basket body */}
+      <path d="M6 8h20v1h-1v6h-1v6h-1v6h-2v2H11v-2H9v-6H8v-6H7V9H6z" fill="#C0C0C0" />
+      {/* Left specular highlight & right cylindrical shading */}
+      <path d="M7 9h3v6H8v-6zM8 15h2v6H9v-6zM9 21h2v6h-1v-6z" fill="#FFF" />
+      <path d="M10 9h2v19h-1v-1h-1z" fill="#DFDFDF" />
+      <path d="M22 9h3v6h-1v6h-1v6h-2v1h-1V9z" fill="#808080" />
+      <path d="M20 9h2v19h-2z" fill="#A0A0A0" />
+
+      {/* Subtle vertical basket ribs */}
+      <rect x="9" y="9" width="1" height="18" fill="#808080" />
+      <rect x="22" y="9" width="1" height="17" fill="#404040" />
+      <rect x="10" y="27" width="12" height="1" fill="#808080" />
+      <rect x="11" y="28" width="10" height="1" fill="#DFDFDF" />
+
+      {/* Iconic Win95 Green Recycling 3-Arrow Emblem on front */}
+      {/* Top arrow */}
+      <path d="M14 12h4v1h1v2h-2v-1h-3z" fill="#008000" />
+      <path d="M15 12h2v1h1v1h-1v-1h-2z" fill="#00C800" />
+      {/* Left upward arrow */}
+      <path d="M11 16h2v-1h1v2h-1v2h1v2h-2v-1h-1z" fill="#008000" />
+      <path d="M12 16h1v3h-1z" fill="#00C800" />
+      {/* Right downward-to-left arrow */}
+      <path d="M19 16h2v4h-1v1h-5v-2h4z" fill="#008000" />
+      <path d="M19 17h1v2h-4v1h3v-1h1z" fill="#00C800" />
     </svg>
   );
 }

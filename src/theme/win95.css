@@ -61,8 +61,7 @@
     inset 1px 1px 0 #DFDFDF,
     inset -1px -1px 0 #000000,
     inset 2px 2px 0 #FFFFFF,
-    inset -2px -2px 0 #808080,
-    4px 4px 0 rgba(0, 0, 0, 0.35);
+    inset -2px -2px 0 #808080;
 }
 
 .w95-about-box {
@@ -303,8 +302,8 @@ html[data-theme="win95"] {
   --accent-terracotta-text: #CC0000;
   --accent-on-solid: #FFFFFF;
   --border-hairline: #808080;
-  --backdrop-scrim: rgba(0, 0, 0, 0.38);
-  --backdrop-scrim-soft: rgba(0, 0, 0, 0.32);
+  --backdrop-scrim: transparent;
+  --backdrop-scrim-soft: transparent;
 
   --font-serif: "Pixelated MS Sans Serif", "MS Sans Serif", "Tahoma", "PMingLiU", "Noto Sans TC", sans-serif;
   --font-sans: "Pixelated MS Sans Serif", "MS Sans Serif", "Tahoma", "PMingLiU", "Noto Sans TC", sans-serif;
@@ -350,7 +349,8 @@ html[data-theme="win95"][data-win95-tone="dark"] {
   --accent-terracotta: #CC3333;
   --accent-terracotta-text: #FF7878;
   --border-hairline: #141517;
-  --backdrop-scrim: rgba(0, 0, 0, 0.62);
+  --backdrop-scrim: transparent;
+  --backdrop-scrim-soft: transparent;
 }
 
 /* IMPORTANT: Never change html root font-size (keep 1rem = 16px so Tailwind layout spacing stays intact).
@@ -482,6 +482,10 @@ html[data-theme="win95"] [data-w95-hsplit="true"] * {
   cursor: row-resize !important;
 }
 
+html[data-theme="win95"] .w95-confirm-backdrop {
+  background: transparent;
+}
+
 html[data-theme="win95"] .w95-confirm-box,
 html[data-theme="win95"] .w95-about-box {
   background: var(--w95-face);
@@ -490,8 +494,7 @@ html[data-theme="win95"] .w95-about-box {
     inset 1px 1px 0 var(--w95-hi-soft),
     inset -1px -1px 0 var(--w95-sh-dark),
     inset 2px 2px 0 var(--w95-hi),
-    inset -2px -2px 0 var(--w95-sh),
-    4px 4px 0 rgba(0, 0, 0, 0.35);
+    inset -2px -2px 0 var(--w95-sh);
 }
 
 html[data-theme="win95"] .w95-confirm-btn {
@@ -595,8 +598,7 @@ html[data-theme="win95"] .w95-confirm-btn {
     inset 1px 1px 0 var(--w95-hi-soft),
     inset -1px -1px 0 var(--w95-sh-dark),
     inset 2px 2px 0 var(--w95-hi),
-    inset -2px -2px 0 var(--w95-sh),
-    4px 4px 0 rgba(0, 0, 0, 0.25);
+    inset -2px -2px 0 var(--w95-sh);
 }
 
 .w95-window.is-maximized {
@@ -947,8 +949,7 @@ html[data-theme="win95"] .w95-confirm-btn {
     inset 1px 1px 0 var(--w95-hi-soft),
     inset -1px -1px 0 var(--w95-sh-dark),
     inset 2px 2px 0 var(--w95-hi),
-    inset -2px -2px 0 var(--w95-sh),
-    3px 3px 0 rgba(0, 0, 0, 0.35);
+    inset -2px -2px 0 var(--w95-sh);
 }
 
 .w95-start-banner {
@@ -1185,8 +1186,7 @@ html[data-theme="win95"] .w95-confirm-btn {
     inset 1px 1px 0 var(--w95-hi-soft),
     inset -1px -1px 0 var(--w95-sh-dark),
     inset 2px 2px 0 var(--w95-hi),
-    inset -2px -2px 0 var(--w95-sh),
-    5px 5px 0 rgba(0, 0, 0, 0.35);
+    inset -2px -2px 0 var(--w95-sh);
 }
 
 .w95-mc-bar-row {
@@ -2156,8 +2156,7 @@ html[data-theme="win95"] [data-w95-popover="true"] {
     inset 1px 1px 0 var(--w95-hi-soft),
     inset -1px -1px 0 var(--w95-sh-dark),
     inset 2px 2px 0 var(--w95-hi),
-    inset -2px -2px 0 var(--w95-sh),
-    3px 3px 0 rgba(0, 0, 0, 0.35);
+    inset -2px -2px 0 var(--w95-sh);
 }
 
 html[data-theme="win95"] [data-w95-menu="true"] {
@@ -2252,8 +2251,7 @@ html[data-theme="win95"] [data-w95-sheet="true"] {
     inset 1px 1px 0 var(--w95-hi-soft),
     inset -1px -1px 0 var(--w95-sh-dark),
     inset 2px 2px 0 var(--w95-hi),
-    inset -2px -2px 0 var(--w95-sh),
-    5px 5px 0 rgba(0, 0, 0, 0.38);
+    inset -2px -2px 0 var(--w95-sh);
 }
 
 html[data-theme="win95"] [data-w95-modal-head="true"] {
@@ -2357,7 +2355,7 @@ html[data-theme="win95"] [data-w95-toast="true"] {
   border: 1px solid #000000 !important;
   background: #FFFFE1 !important;
   color: #000000 !important;
-  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.3);
+  box-shadow: none !important;
 }
 
 @media (max-width: 1023px) {

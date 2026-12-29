@@ -113,7 +113,9 @@ export function SettingsModal() {
       onClick={(e) => {
         if (e.target === e.currentTarget) closeSettingsModal();
       }}
-      className="fixed inset-0 z-[60] flex items-center justify-center overflow-hidden overscroll-contain bg-[var(--backdrop-scrim)] p-4 fade-in-subtle"
+      className={`fixed inset-0 z-[60] flex items-center justify-center overflow-hidden overscroll-contain bg-[var(--backdrop-scrim)] p-4 ${
+        isWin95 ? '' : 'fade-in-subtle'
+      }`}
     >
       <div
         ref={dialogRef}
