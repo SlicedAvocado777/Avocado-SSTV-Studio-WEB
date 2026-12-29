@@ -272,6 +272,8 @@ export const WefaxLiveCanvas = forwardRef<WefaxLiveCanvasHandle, WefaxLiveCanvas
           : 'border-[var(--border-hairline)] text-[var(--ink-secondary)]';
 
     const progressPct = Math.min(100, (currentLine / WEFAX_MAX_LINES) * 100);
+    const displayProgressPct =
+      offlineProgress !== null ? Math.round(offlineProgress * 100) : progressPct;
 
     return (
       <div className="space-y-1.5">
@@ -311,20 +313,14 @@ export const WefaxLiveCanvas = forwardRef<WefaxLiveCanvasHandle, WefaxLiveCanvas
 
           {offlineProgress !== null && (
             <div className="absolute inset-0 flex flex-col items-center justify-center bg-[var(--ink-deep-canvas)]/85 px-6 text-[var(--accent-on-solid)]">
-              <div className="mb-2 text-xs tracking-wider tabular-nums">
+              <div className="text-xs tracking-wider tabular-nums">
                 {offlineProgressText}
-              </div>
-              <div className="h-[2px] w-48 bg-[var(--ink-secondary)]">
-                <div
-                  className="h-full bg-[var(--accent-on-solid)]"
-                  style={{ width: `${Math.round(offlineProgress * 100)}%` }}
-                />
               </div>
             </div>
           )}
         </div>
 
-        {/* Hairline Long-Chart Capacity Bar */}
+        {/* Hairline Long-Chart Capacity Bar (shared with offline fast decode progress) */}
         <div
           data-w95-progress-track="true"
           className="h-[2px] w-full bg-[var(--border-hairline)]"
@@ -332,7 +328,7 @@ export const WefaxLiveCanvas = forwardRef<WefaxLiveCanvasHandle, WefaxLiveCanvas
           <div
             data-w95-progress-fill="true"
             className="h-full bg-[var(--accent-moss)] transition-all duration-150"
-            style={{ width: `${progressPct}%` }}
+            style={{ width: `${displayProgressPct}%` }}
           />
         </div>
       </div>

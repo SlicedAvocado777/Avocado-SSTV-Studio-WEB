@@ -60,6 +60,8 @@ import { buildAvoxaDisplayMode } from '../../hooks/useSstvSession';
 import { formatMessage, useI18n } from '../../i18n';
 import { buildExportFilename, useWatermarkSettings } from '../../settings';
 import { useTheme } from '../../theme';
+import { HorizontalResizeHandle } from '../HorizontalResizeHandle';
+import { TxVolumePopover } from '../TxVolumePopover';
 import { WorkspaceHeader } from '../WorkspaceHeader';
 import { Win95CloseIcon } from '../win95/Win95Icons';
 import { AvoxaModeControls, isAvoxaTextTooSmall } from './AvoxaModeControls';
@@ -86,6 +88,8 @@ interface ComposerWorkspaceProps {
   readonly wefaxLpm: WefaxLpm;
   readonly onChangeWefaxLpm: (lpm: WefaxLpm) => void;
   readonly isMobile: boolean;
+  readonly txVolume: number;
+  readonly onChangeTxVolume: (volume: number) => void;
   readonly txProgress: TxPlaybackState;
   readonly replyImageUrl: string | null;
   readonly onConsumeReplyImage: () => void;
@@ -97,6 +101,28 @@ type MobileDrawerTab = 'layers' | 'text' | 'output' | null;
 const WEFAX_LOGICAL_WIDTH = 1809;
 const WEFAX_MIN_LOGICAL_HEIGHT = 100;
 const WEFAX_MAX_LOGICAL_HEIGHT = 2400;
+const WIN95_ENCODE_STAGE_H_KEY = 'sstv-studio-win95-encode-stage-h';
+
+function getDefaultWin95EncodeStageH(): number {
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
+  return Math.max(320, Math.min(600, Math.round(vh * 0.64)));
+}
+
+function loadSavedWin95EncodeStageH(): number {
+  const fallback = getDefaultWin95EncodeStageH();
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(WIN95_ENCODE_STAGE_H_KEY);
+    if (!raw) return fallback;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 220 && parsed <= 1600) {
+      return Math.round(parsed);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return fallback;
+}
 
 interface ComposerSnapshot {
   readonly layers: ComposerLayer[];
@@ -118,6 +144,8 @@ export function ComposerWorkspace({
   wefaxLpm,
   onChangeWefaxLpm,
   isMobile,
+  txVolume,
+  onChangeTxVolume,
   txProgress,
   replyImageUrl,
   onConsumeReplyImage,
@@ -196,13 +224,8 @@ export function ComposerWorkspace({
 
   const [backgroundColor, setBackgroundColor] = useState('#232220');
   const [grayscalePreview, setGrayscalePreview] = useState(false);
-  const [txVolume, setTxVolume] = useState(0.5);
   const [txVolumeOpen, setTxVolumeOpen] = useState(false);
   const txVolumeRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    engine.setTxVolume(txVolume);
-  }, [engine, txVolume]);
 
   useEffect(() => {
     if (!txVolumeOpen) return;
@@ -239,6 +262,20 @@ export function ComposerWorkspace({
   // Desktop Inspector tab & Mobile Bottom Sheet tab
   const [desktopTab, setDesktopTab] = useState<'layers' | 'text' | 'sharpen'>('layers');
   const [mobileSheet, setMobileSheet] = useState<MobileDrawerTab>(null);
+  const [win95StageH, setWin95StageH] = useState<number>(loadSavedWin95EncodeStageH);
+  const [viewportH, setViewportH] = useState<number>(
+    typeof window !== 'undefined' ? window.innerHeight : 900,
+  );
+
+  useEffect(() => {
+    const onResize = () => setViewportH(window.innerHeight);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const win95StageMinH = 220;
+  const win95StageMaxH = Math.max(420, Math.round(viewportH * 0.78));
+  const clampedWin95StageH = Math.max(win95StageMinH, Math.min(win95StageMaxH, win95StageH));
 
   const stageRef = useRef<ComposerStageHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1692,38 +1729,11 @@ export function ComposerWorkspace({
             </button>
 
             {txVolumeOpen && (
-              <div
-                data-w95-popover="true"
-                className={`absolute bottom-full z-40 mb-1.5 w-56 max-w-[calc(100vw-2rem)] rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] p-3 fade-in-subtle ${
-                  isMobile ? 'left-0' : 'right-0'
-                }`}
-              >
-                <div className="mb-1.5 flex items-center justify-between gap-2 text-xs tabular-nums">
-                  <span className="text-[var(--ink-secondary)]">{t.composer.txVolumeLabel}</span>
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-[var(--ink-primary)]">
-                      {Math.round(txVolume * 100)}%
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setTxVolume((v) => (v > 0.001 ? 0 : 0.5))}
-                      className="text-[11px] text-[var(--ink-secondary)] underline hover:text-[var(--ink-primary)]"
-                    >
-                      {txVolume > 0.001 ? t.composer.txVolumeMute : '50%'}
-                    </button>
-                  </div>
-                </div>
-                <input
-                  type="range"
-                  aria-label={t.composer.txVolumeAria}
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={Math.round(txVolume * 100)}
-                  onChange={(e) => setTxVolume(Number(e.target.value) / 100)}
-                  className="w-full"
-                />
-              </div>
+              <TxVolumePopover
+                txVolume={txVolume}
+                onChangeTxVolume={onChangeTxVolume}
+                align={isMobile ? 'left' : 'right'}
+              />
             )}
           </div>
 
@@ -1903,9 +1913,29 @@ export function ComposerWorkspace({
             }
             txTotalLines={txProgress.isPlaying ? txProgress.totalLines : outputSize.height}
             isMobile={isMobile}
+            maxDisplayHeightPx={isWin95 && !isMobile ? clampedWin95StageH : undefined}
+            allowFullWidth={isWin95 && !isMobile}
             onSelect={setSelectedId}
             onUpdateLayer={updateLayer}
           />
+
+          {isWin95 && !isMobile && (
+            <HorizontalResizeHandle
+              value={clampedWin95StageH}
+              min={win95StageMinH}
+              max={win95StageMaxH}
+              defaultValue={getDefaultWin95EncodeStageH()}
+              ariaLabel="Resize composer canvas height"
+              onChange={setWin95StageH}
+              onCommit={(px) => {
+                try {
+                  window.localStorage.setItem(WIN95_ENCODE_STAGE_H_KEY, String(Math.round(px)));
+                } catch {
+                  // Ignore storage access errors
+                }
+              }}
+            />
+          )}
 
           {renderTxControls()}
         </div>
@@ -2033,15 +2063,19 @@ export function ComposerWorkspace({
           {mobileSheet && (
             <div
               data-w95-sheet-backdrop="true"
+              data-w95-sheet-kind={mobileSheet}
               className="fixed inset-0 z-40 flex flex-col justify-end bg-[var(--backdrop-scrim-soft)] fade-in-subtle"
             >
-              <div
-                className="flex-1"
-                onClick={() => setMobileSheet(null)}
-                aria-hidden="true"
-              />
+              {!(isWin95 && mobileSheet === 'output') && (
+                <div
+                  className="flex-1"
+                  onClick={() => setMobileSheet(null)}
+                  aria-hidden="true"
+                />
+              )}
               <div
                 data-w95-sheet="true"
+                data-w95-sheet-kind={mobileSheet}
                 className="flex max-h-[75dvh] flex-col overflow-hidden border-t border-[var(--border-hairline)] bg-[var(--bg-paper)] safe-bottom"
               >
                 <div
@@ -2104,6 +2138,17 @@ export function ComposerWorkspace({
                   />
                 )}
                 </div>
+                {isWin95 && mobileSheet === 'output' && (
+                  <div className="w95m-sheet-footer shrink-0 px-3 py-2">
+                    <button
+                      type="button"
+                      onClick={() => setMobileSheet(null)}
+                      className="touch-target flex w-full items-center justify-center bg-[var(--accent-moss)] font-bold text-[var(--accent-on-solid)]"
+                    >
+                      {t.settings.doneBtn}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}

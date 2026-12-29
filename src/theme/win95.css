@@ -347,16 +347,19 @@ html[data-theme="win95"][data-win95-tone="dark"] {
   --backdrop-scrim: rgba(0, 0, 0, 0.62);
 }
 
-/* IMPORTANT: Never change html root font-size (keep 1rem = 16px so Tailwind layout spacing stays intact) */
+/* IMPORTANT: Never change html root font-size (keep 1rem = 16px so Tailwind layout spacing stays intact).
+ * Use height: 100% (not 100dvh) so iOS standalone PWA cold-launch never freezes to a shorter viewport. */
 html[data-theme="win95"] {
-  height: 100dvh;
+  height: 100%;
+  min-height: 0;
   overflow: hidden;
   scrollbar-gutter: auto;
   background-color: var(--w95-desktop);
 }
 
 html[data-theme="win95"] body {
-  height: 100dvh;
+  height: 100%;
+  min-height: 0;
   overflow: hidden;
   background-color: var(--w95-desktop);
   color: var(--w95-ink);
@@ -371,6 +374,12 @@ html[data-theme="win95"] body {
   text-rendering: optimizeSpeed;
   font-kerning: none;
   font-synthesis: none;
+}
+
+html[data-theme="win95"] #root {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 
 @media (max-width: 1023px) {
@@ -407,6 +416,12 @@ html[data-theme="win95"] .cursor-col-resize {
   cursor: col-resize !important;
 }
 
+html[data-theme="win95"] .cursor-row-resize,
+html[data-theme="win95"] [data-w95-hsplit="true"],
+html[data-theme="win95"] [data-w95-hsplit="true"] * {
+  cursor: row-resize !important;
+}
+
 html[data-theme="win95"] .w95-confirm-box,
 html[data-theme="win95"] .w95-about-box {
   background: var(--w95-face);
@@ -429,7 +444,7 @@ html[data-theme="win95"] .w95-confirm-btn {
  * ============================================================================ */
 .w95-desktop {
   position: relative;
-  height: calc(100dvh - 34px);
+  height: calc(100% - 34px);
   padding: 0 16px;
   background: var(--w95-desktop);
   display: flex;
@@ -690,7 +705,12 @@ html[data-theme="win95"] .w95-confirm-btn {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: 10px 12px;
+  padding: 10px;
+}
+
+/* Remove standard-theme 4px right scrollbar offset on desktop Adjust controls so left/right/bottom margins match 10px identically */
+.w95-body.w95-body-locked [data-w95-modal-body="true"] > div {
+  padding-right: 0;
 }
 
 .w95-statusbar {
@@ -824,6 +844,28 @@ html[data-theme="win95"] .w95-confirm-btn {
   box-shadow: inset 1px 1px 0 var(--w95-sh), inset -1px -1px 0 var(--w95-hi);
 }
 
+.w95-tray-vol-btn {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.w95-tray-vol-btn:active,
+.w95-tray-vol-btn.is-open {
+  box-shadow: inset 1px 1px 0 var(--w95-sh), inset -1px -1px 0 var(--w95-hi);
+}
+
+.w95-tray-popover {
+  font-family: var(--font-sans);
+  font-size: var(--w95-fs);
+  line-height: var(--w95-lh);
+}
+
 .w95-start-menu {
   position: fixed;
   left: 3px;
@@ -895,8 +937,10 @@ html[data-theme="win95"] .w95-confirm-btn {
  * 4. Mobile Win95 App Shell (No Desktop, No Taskbar, Hidden Main Scrollbar)
  * ============================================================================ */
 .w95m-app {
-  height: 100dvh;
+  position: fixed;
+  inset: 0;
   width: 100%;
+  height: 100%;
   display: flex;
   flex-direction: column;
   background: var(--w95-face);
@@ -1503,6 +1547,10 @@ html[data-theme="win95"] [data-w95-telemetry="true"] > div {
 }
 
 /* Sunken 3D Dark CRT Canvas Frames */
+html[data-theme="win95"] [data-w95-stage-outer="true"] {
+  background: var(--w95-face) !important;
+}
+
 html[data-theme="win95"] [data-w95-canvas-frame="true"] {
   background: #000000 !important;
   border: 0 !important;
@@ -1511,6 +1559,97 @@ html[data-theme="win95"] [data-w95-canvas-frame="true"] {
     inset 1px 1px 0 var(--w95-sh),
     inset -1px -1px 0 var(--w95-hi),
     inset 2px 2px 0 var(--w95-sh-dark);
+}
+
+/* Win95 Horizontal Resize Splitter Handle */
+html[data-theme="win95"] [data-w95-hsplit="true"] {
+  height: 10px;
+  padding: 2px 0;
+}
+
+html[data-theme="win95"] [data-w95-hsplit="true"] > span {
+  height: 2px !important;
+  background: var(--w95-sh) !important;
+  box-shadow: 0 1px 0 var(--w95-hi);
+}
+
+html[data-theme="win95"] [data-w95-hsplit="true"] > span > span {
+  width: 34px !important;
+  height: 4px !important;
+  border-radius: 0 !important;
+  opacity: 1 !important;
+  background: var(--w95-face) !important;
+  box-shadow:
+    inset 1px 1px 0 var(--w95-hi),
+    inset -1px -1px 0 var(--w95-sh-dark),
+    inset -2px -2px 0 var(--w95-sh);
+}
+
+html[data-theme="win95"] [data-w95-hsplit="true"][data-dragging="true"] > span > span {
+  background: var(--w95-sel-bg) !important;
+}
+
+/* Native Windows 95 Vertical Volume Mixer Popup (sndvol32 style) */
+html[data-theme="win95"] .w95-vol-popup {
+  min-width: 96px;
+  max-width: 132px;
+  font-family: var(--font-sans);
+  font-size: var(--w95-fs);
+  line-height: var(--w95-lh);
+}
+
+html[data-theme="win95"] .w95-vol-slider-stage {
+  height: 112px;
+  width: 68px;
+  position: relative;
+}
+
+html[data-theme="win95"] .w95-vol-ticks {
+  height: 98px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding: 1px 0;
+}
+
+html[data-theme="win95"] .w95-vol-ticks-right {
+  align-items: flex-start;
+}
+
+html[data-theme="win95"] .w95-vol-ticks > span {
+  display: block;
+  width: 5px;
+  height: 1px;
+  background: var(--w95-sh);
+  box-shadow: 0 1px 0 var(--w95-hi);
+}
+
+html[data-theme="win95"] .w95-vol-ticks > span:first-child,
+html[data-theme="win95"] .w95-vol-ticks > span:last-child {
+  width: 7px;
+}
+
+html[data-theme="win95"] .w95-vol-rot-box {
+  width: 30px;
+  height: 110px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+html[data-theme="win95"] .w95-vol-rot-range {
+  width: 108px !important;
+  height: 24px !important;
+  margin: 0;
+  flex-shrink: 0;
+  transform: rotate(-90deg);
+}
+
+html[data-theme="win95"] .w95-vol-foot {
+  border-top: 1px solid var(--w95-sh);
+  box-shadow: inset 0 1px 0 var(--w95-hi);
 }
 
 /* Authentic Win95 Segmented Progress Bar & Green LED VU Meter */
@@ -1565,15 +1704,21 @@ html[data-theme="win95"] [data-w95-inspector="true"] {
 }
 
 html[data-theme="win95"] [data-w95-desktop-tabs="true"] {
+  position: relative;
+  z-index: 2;
   border: 0 !important;
-  margin-bottom: -1px !important;
-  padding: 0 2px;
-  gap: 2px;
+  margin-bottom: 0 !important;
+  padding: 0;
+  gap: 0;
   align-items: flex-end;
 }
 
 html[data-theme="win95"] [data-w95-tab-btn="true"] {
+  position: relative;
+  z-index: 1;
   min-height: 24px !important;
+  margin-top: 2px;
+  margin-bottom: 0;
   padding: 3px 8px !important;
   background: var(--w95-face) !important;
   color: var(--w95-ink) !important;
@@ -1590,11 +1735,21 @@ html[data-theme="win95"] [data-w95-tab-btn="true"] > span {
 }
 
 html[data-theme="win95"] [data-w95-tab-btn="true"][data-active="true"] {
-  position: relative;
-  z-index: 2;
+  z-index: 3;
+  margin-top: 0;
+  margin-bottom: -2px;
   padding-top: 5px !important;
-  padding-bottom: 4px !important;
+  padding-bottom: 5px !important;
   font-weight: 700 !important;
+}
+
+/* Native Windows 9x Property Sheet tabs have no sunken :active press animation */
+html[data-theme="win95"] [data-w95-tab-btn="true"]:active {
+  box-shadow:
+    inset 1px 1px 0 var(--w95-hi),
+    inset -1px 0 0 var(--w95-sh-dark),
+    inset 2px 2px 0 var(--w95-hi-soft),
+    inset -2px 0 0 var(--w95-sh) !important;
 }
 
 html[data-theme="win95"] [data-w95-inspector-body="true"] {
@@ -1698,7 +1853,7 @@ html[data-theme="win95"] [data-w95-drawer="true"] button:not(.w95-caption-btn):n
     inset -2px -2px 0 var(--w95-sh);
 }
 
-html[data-theme="win95"] main button:not(.underline):not([data-w95-plain="true"]):not(:disabled):active,
+html[data-theme="win95"] main button:not(.underline):not([data-w95-plain="true"]):not([data-w95-tab-btn="true"]):not(:disabled):active,
 html[data-theme="win95"] [data-w95-modal="true"] button:not(.w95-caption-btn):not(.underline):not(:disabled):active,
 html[data-theme="win95"] [data-w95-drawer="true"] button:not(.w95-caption-btn):not(.underline):not(:disabled):active {
   box-shadow:
@@ -1887,8 +2042,26 @@ html[data-theme="win95"] [data-w95-modal-head="true"] span {
   }
 
   html[data-theme="win95"] [data-w95-sheet="true"] {
-    max-height: 70dvh;
+    max-height: 70%;
     padding-bottom: 3px !important;
+  }
+
+  /* Mobile Win95 Sharpen Sheet: full-screen height with pinned full-width Done footer */
+  html[data-theme="win95"] [data-w95-sheet-backdrop="true"][data-w95-sheet-kind="output"] {
+    padding: 0;
+  }
+
+  html[data-theme="win95"] [data-w95-sheet="true"][data-w95-sheet-kind="output"] {
+    width: 100%;
+    height: 100%;
+    max-height: 100%;
+    padding: calc(3px + env(safe-area-inset-top, 0px)) 3px calc(3px + env(safe-area-inset-bottom, 0px)) 3px !important;
+  }
+
+  html[data-theme="win95"] .w95m-sheet-footer {
+    border-top: 1px solid var(--w95-sh);
+    box-shadow: inset 0 1px 0 var(--w95-hi);
+    background: var(--w95-face);
   }
 
   html[data-theme="win95"] [data-w95-sheet="true"] [data-w95-modal-head="true"] {

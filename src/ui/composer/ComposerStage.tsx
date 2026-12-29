@@ -34,6 +34,8 @@ interface ComposerStageProps {
   readonly txScanLine: number | null;
   readonly txTotalLines?: number;
   readonly isMobile?: boolean;
+  readonly maxDisplayHeightPx?: number;
+  readonly allowFullWidth?: boolean;
   readonly onSelect: (id: string | null) => void;
   readonly onUpdateLayer: (
     id: string,
@@ -83,6 +85,8 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
       txScanLine,
       txTotalLines,
       isMobile = false,
+      maxDisplayHeightPx,
+      allowFullWidth = false,
       onSelect,
       onUpdateLayer,
     },
@@ -113,10 +117,13 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
     // Uniform fit-to-frame scaling constrained by both container width and viewport height:
     // keeps even tall 1809x2400 WEFAX charts 100% visible with zero inner scrollbars that
     // conflict with mobile touch dragging / pinch-zoom gestures.
-    const maxDisplayW = Math.max(180, Math.min(containerWidth - 16, 640));
-    const maxDisplayH = isMobile
+    const maxDisplayW = allowFullWidth
+      ? Math.max(180, containerWidth - 16)
+      : Math.max(180, Math.min(containerWidth - 16, 640));
+    const defaultMaxDisplayH = isMobile
       ? Math.max(240, Math.min(460, Math.round(viewportHeight * 0.54)))
       : Math.max(320, Math.min(600, Math.round(viewportHeight * 0.64)));
+    const maxDisplayH = maxDisplayHeightPx ?? defaultMaxDisplayH;
     const fitScale = Math.min(
       maxDisplayW / Math.max(1, logical.width),
       maxDisplayH / Math.max(1, logical.height),
@@ -790,11 +797,12 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
     return (
       <div ref={wrapperRef} className="w-full">
         <div
-          data-w95-canvas-frame="true"
-          className="flex w-full justify-center border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)] p-2"
+          data-w95-stage-outer="true"
+          className="flex w-full justify-center bg-[var(--bg-paper)] p-1"
         >
           <div
-            className="relative overflow-hidden border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)]"
+            data-w95-canvas-frame="true"
+            className="relative box-content overflow-hidden border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)]"
             style={{
               width: displayW,
               height: displayH,

@@ -25,15 +25,35 @@
       (function () {
         try {
           var pref = localStorage.getItem('sstv-studio-theme');
-          var dark =
-            pref === 'dark' ||
-            (pref !== 'light' &&
-              window.matchMedia &&
-              window.matchMedia('(prefers-color-scheme: dark)').matches);
-          var resolved = dark ? 'dark' : 'light';
-          document.documentElement.dataset.theme = resolved;
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', dark ? '#1C1B19' : '#FAF9F6');
+          if (pref === 'win95') {
+            var tone =
+              localStorage.getItem('sstv-studio-win95-tone') === 'dark' ? 'dark' : 'classic';
+            document.documentElement.dataset.theme = 'win95';
+            document.documentElement.dataset.win95Tone = tone;
+            if (meta) {
+              var narrow = window.innerWidth < 1024;
+              meta.setAttribute(
+                'content',
+                narrow
+                  ? tone === 'dark'
+                    ? '#001B5E'
+                    : '#000080'
+                  : tone === 'dark'
+                    ? '#0E2B2B'
+                    : '#008080',
+              );
+            }
+          } else {
+            var dark =
+              pref === 'dark' ||
+              (pref !== 'light' &&
+                window.matchMedia &&
+                window.matchMedia('(prefers-color-scheme: dark)').matches);
+            var resolved = dark ? 'dark' : 'light';
+            document.documentElement.dataset.theme = resolved;
+            if (meta) meta.setAttribute('content', dark ? '#1C1B19' : '#FAF9F6');
+          }
         } catch (_) {}
       })();
     </script>

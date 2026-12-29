@@ -2,7 +2,7 @@
 
 [English](./README.md) | **繁體中文**
 
-使用須知：本專案是一個超級外行靠著內行指點vibe出來的神奇小項目，本來也是出於娛樂目的聯合兩個世界前三大super smart智慧體做出來的，不過後面功能越加越多，投入的時間也越來越多，Token也越燒越多就想說乾脆丟上來部署著玩，所以如果你用了有什麼意見可以提出來，別害羞
+使用須知：本專案是一個超級外行靠著內行指點vibe出來的神奇小項目，本來也是出於娛樂目的，聯合了兩個世界前三大super smart智慧體做出來的，不過後面功能越加越多，投入的時間也越來越多，Token也越燒越多就想說乾脆丟上來部署著玩，所以如果你用了有什麼意見可以提出來，別害羞
 
 **線上體驗（PWA）**：https://slicedavocado777.github.io/Avocado-SSTV-Studio-WEB/
 
@@ -10,11 +10,11 @@
 
 電腦和手機瀏覽器都能使用，不需要伺服器；加到主畫面後可以離線執行。
 
-內建可選的 **AvocadoSSTV 95** 主題（可從主題選單切換），採用 Windows 95 風格並提供經典灰與深色兩種配色。電腦端包含視窗、桌面圖示、工作列與開始選單；手機端則省去桌面與工作列，以全螢幕視窗排版呈現。
+內建可選的 **AvocadoSSTV 95** 主題（可從主題選單切換），採用 Windows 95 風格並提供經典灰與深色兩種配色。超級好看，快去玩玩，桌面端和移動端都有做適配
 
-![AvocadoSSTV 95 — 編碼頁（1080p）](./docs/screenshots/zh-tw-desktop-win95-encode.webp)
+![AvocadoSSTV 95 — 編碼頁](./docs/screenshots/zh-tw-desktop-win95-encode.webp)
 
-![AvocadoSSTV 95 — 即時解碼頁（1080p）](./docs/screenshots/zh-tw-desktop-win95-decode.webp)
+![AvocadoSSTV 95 — 即時解碼頁](./docs/screenshots/zh-tw-desktop-win95-decode.webp)
 
 <p align="center">
   <img src="./docs/screenshots/zh-tw-mobile-win95-decode.webp" alt="手機版 AvocadoSSTV 95 即時解碼" width="320" />

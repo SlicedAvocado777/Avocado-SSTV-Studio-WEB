@@ -10,8 +10,10 @@ import {
   computeWatermarkLayout,
   formatLocalFilenameTimestamp,
   formatWatermarkTimestamp,
+  normalizeRotationDeg,
   resolveSafeUpscaleFactor,
   resetWatermarkOptions,
+  rotateImageBuffer,
   sanitizeWatermarkSettings,
   wrapWatermarkLines,
 } from '../src/settings/watermark';
@@ -332,5 +334,42 @@ describe('Decoded Image Watermark & Settings', () => {
     } as const;
     const changed = { ...DEFAULT_WATERMARK_SETTINGS, ...general, fontSize: 'xl', pixelScale: 4, theme: 'light', customNote: 'QTH' } as const;
     expect(resetWatermarkOptions(changed)).toEqual({ ...DEFAULT_WATERMARK_SETTINGS, ...general });
+  });
+
+  it('rotates ImageBuffers losslessly in 90-degree clockwise steps and normalizes angles', () => {
+    expect(normalizeRotationDeg(-90)).toBe(270);
+    expect(normalizeRotationDeg(360)).toBe(0);
+    expect(normalizeRotationDeg(450)).toBe(90);
+
+    // 2x3 image with distinct pixel red channels 1..6
+    const src = {
+      width: 2,
+      height: 3,
+      data: new Uint8ClampedArray([
+        1, 0, 0, 255, 2, 0, 0, 255,
+        3, 0, 0, 255, 4, 0, 0, 255,
+        5, 0, 0, 255, 6, 0, 0, 255,
+      ]),
+    };
+
+    const cw90 = rotateImageBuffer(src, 90);
+    expect(cw90.width).toBe(3);
+    expect(cw90.height).toBe(2);
+    // Row 0 after 90° CW: [5, 3, 1], Row 1: [6, 4, 2]
+    const reds90 = Array.from({ length: 6 }, (_, i) => cw90.data[i * 4]);
+    expect(reds90).toEqual([5, 3, 1, 6, 4, 2]);
+
+    const ccw90 = rotateImageBuffer(src, 270);
+    expect(ccw90.width).toBe(3);
+    expect(ccw90.height).toBe(2);
+    // Row 0 after 90° CCW (270° CW): [2, 4, 6], Row 1: [1, 3, 5]
+    const reds270 = Array.from({ length: 6 }, (_, i) => ccw90.data[i * 4]);
+    expect(reds270).toEqual([2, 4, 6, 1, 3, 5]);
+
+    // 90° CW followed by 90° CCW round-trips bit-identically
+    const roundtrip = rotateImageBuffer(cw90, 270);
+    expect(roundtrip.width).toBe(src.width);
+    expect(roundtrip.height).toBe(src.height);
+    expect(Array.from(roundtrip.data)).toEqual(Array.from(src.data));
   });
 });

@@ -2,7 +2,7 @@
 
 **English** | [繁體中文](./README.zh-TW.md)
 
-Heads-up: this is a little project vibe-coded by a total outsider with some pointers from people who actually know their stuff. It started out purely for fun, made by two of the world's top three super smart intelligences. Then the features kept piling up, more and more time went in and more and more tokens got burned, so I figured I might as well deploy it and play around with it. If you use it and have any feedback, go ahead and share it, don't be shy!
+Heads-up: this is a little project vibe-coded by a total outsider with some pointers from people who actually know their stuff. It started out purely for fun with two of the world's super smart AI models—Gemini handled the initial UI, functionality, and the AvocadoSSTV 95 theme, and Claude built Avoxa mod. As the features kept piling up, I sank more time and burned more tokens than planned, so I figured I might as well deploy it and share it around. If you try it and have feedback, don't be shy.
 
 **Live demo (PWA)**: https://slicedavocado777.github.io/Avocado-SSTV-Studio-WEB/
 
@@ -12,9 +12,9 @@ It runs on desktop and mobile browsers, without a server. It can be added to the
 
 Includes an optional **AvocadoSSTV 95** theme (switchable from the theme menu) styled after Windows 95, with classic gray and dark variants. On desktop it runs inside a window with desktop icons, a taskbar, and a Start menu; on mobile it switches to a full-screen window without the desktop chrome.
 
-![AvocadoSSTV 95 — Encode (1080p)](./docs/screenshots/en-desktop-win95-encode.webp)
+![AvocadoSSTV 95 — Encode](./docs/screenshots/en-desktop-win95-encode.webp)
 
-![AvocadoSSTV 95 — Live Decode (1080p)](./docs/screenshots/en-desktop-win95-decode.webp)
+![AvocadoSSTV 95 — Live Decode](./docs/screenshots/en-desktop-win95-decode.webp)
 
 <p align="center">
   <img src="./docs/screenshots/en-mobile-win95-decode.webp" alt="AvocadoSSTV 95 on mobile" width="320" />

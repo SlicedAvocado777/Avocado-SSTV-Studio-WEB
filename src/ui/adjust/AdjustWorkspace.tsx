@@ -12,6 +12,7 @@ import {
   Images,
   Radio,
   RotateCcw,
+  RotateCw,
   Scissors,
   Send,
   Settings,
@@ -45,6 +46,7 @@ import {
   EXPORT_UPSCALE_FACTORS,
   buildExportFilename,
   ensureWatermarkFontLoaded,
+  normalizeRotationDeg,
   renderExportDataUrl,
   renderImageWithWatermarkToCanvas,
   resolveSafeUpscaleFactor,
@@ -52,6 +54,7 @@ import {
 } from '../../settings';
 import type {
   ExportUpscaleFactor,
+  ImageRotationDeg,
   WatermarkRenderResult,
   WatermarkSettings,
 } from '../../settings';
@@ -85,6 +88,7 @@ interface AdjustWorkspaceProps {
     image: CapturedGalleryItem['image'],
     adjustments: AvoxaAdjustments,
   ) => void;
+  readonly onUpdateRotation: (frameId: string, rotationDeg: ImageRotationDeg) => void;
   readonly onSendToComposer: (item: CapturedGalleryItem) => void;
   readonly onDiscard: (frameId: string) => void;
   readonly onGoToDecode: () => void;
@@ -157,6 +161,7 @@ function paintPreviewCanvas(
   img: ImageBuffer,
   options: {
     readonly forceAspect43: boolean;
+    readonly rotationDeg: ImageRotationDeg;
     readonly upscaleFactor: number;
     readonly referenceImageWidth: number;
     readonly referenceImageHeight: number;
@@ -168,6 +173,7 @@ function paintPreviewCanvas(
   if (!canvas || img.width <= 0 || img.height <= 0) return null;
   return renderImageWithWatermarkToCanvas(canvas, img, {
     forceAspect43: options.forceAspect43,
+    rotationDeg: options.rotationDeg,
     upscaleFactor: options.upscaleFactor,
     // 1280x960 at 2x and 640x480 at 4x still fit: small watermark text is only legible at full resolution
     maxPreviewPixels: 5_000_000,
@@ -192,6 +198,7 @@ export function AdjustWorkspace({
   onImportImage,
   onUpdateItem,
   onUpdateAvoxaItem,
+  onUpdateRotation,
   onSendToComposer,
   onDiscard,
   onGoToDecode,
@@ -273,9 +280,11 @@ export function AdjustWorkspace({
   const latestCommittedImageRef = useRef<ImageBuffer | null>(item?.image ?? null);
   const latestPaintedImageRef = useRef<ImageBuffer | null>(item?.image ?? null);
   const activeUpscaleFactor = resolveProtocolUpscaleFactor(item?.protocol, watermarkSettings);
+  const rotationDeg: ImageRotationDeg = normalizeRotationDeg(item?.rotationDeg);
 
   const renderConfigRef = useRef({
     forceAspect43: !isWefax && !isAvoxa && forceAspect43,
+    rotationDeg,
     upscaleFactor: activeUpscaleFactor,
     referenceImageWidth: item?.image.width ?? 320,
     referenceImageHeight: item?.image.height ?? 240,
@@ -285,6 +294,7 @@ export function AdjustWorkspace({
   });
   renderConfigRef.current = {
     forceAspect43: !isWefax && !isAvoxa && forceAspect43,
+    rotationDeg,
     upscaleFactor: activeUpscaleFactor,
     referenceImageWidth: item?.image.width ?? 320,
     referenceImageHeight: item?.image.height ?? 240,
@@ -566,11 +576,19 @@ export function AdjustWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item?.image]);
 
-  // Repaint preview canvas immediately when watermark settings, pixel font, or 4:3 aspect changes
+  // Repaint preview canvas immediately when watermark settings, pixel font, 4:3 aspect, or rotation changes
   useEffect(() => {
     if (!item) return;
     renderPreviewRef.current(latestPaintedImageRef.current ?? item.image);
-  }, [watermarkSettings, watermarkFontReady, forceAspect43, item?.mode.name, item?.timestamp, item?.frameId]);
+  }, [
+    watermarkSettings,
+    watermarkFontReady,
+    forceAspect43,
+    rotationDeg,
+    item?.mode.name,
+    item?.timestamp,
+    item?.frameId,
+  ]);
 
   const handleFileImport = async (file: File | null | undefined) => {
     if (!file) return;
@@ -586,6 +604,39 @@ export function AdjustWorkspace({
       void handleFileImport(file);
     }
   };
+
+  const handleRotate = (deltaDeg: -90 | 90) => {
+    if (!item) return;
+    onUpdateRotation(item.frameId, normalizeRotationDeg(rotationDeg + deltaDeg));
+  };
+
+  const renderRotateButtons = () => (
+    <div
+      role="group"
+      aria-label={`${t.adjust.rotateCcwAria} / ${t.adjust.rotateCwAria}`}
+      data-w95-seg="true"
+      className="inline-flex shrink-0 rounded-[2px] border border-[var(--border-hairline)] text-[11px]"
+    >
+      <button
+        type="button"
+        aria-label={t.adjust.rotateCcwAria}
+        title={t.adjust.rotateCcwAria}
+        onClick={() => handleRotate(-90)}
+        className="flex min-h-[30px] items-center justify-center bg-[var(--bg-paper)] px-2 text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-linen)] hover:text-[var(--ink-primary)]"
+      >
+        <RotateCcw size={13} strokeWidth={1.6} />
+      </button>
+      <button
+        type="button"
+        aria-label={t.adjust.rotateCwAria}
+        title={t.adjust.rotateCwAria}
+        onClick={() => handleRotate(90)}
+        className="flex min-h-[30px] items-center justify-center bg-[var(--bg-paper)] px-2 text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-linen)] hover:text-[var(--ink-primary)]"
+      >
+        <RotateCw size={13} strokeWidth={1.6} />
+      </button>
+    </div>
+  );
 
   const renderZoomSwitch = () => (
     <div
@@ -974,11 +1025,24 @@ export function AdjustWorkspace({
       return;
     }
 
+    const u = mappedFull.x / Math.max(1, previewLayout.imageWidth);
+    const v =
+      (mappedFull.y - previewLayout.imageOffsetY) / Math.max(1, previewLayout.imageHeight);
+    let origU = u;
+    let origV = v;
+    if (rotationDeg === 90) {
+      origU = v;
+      origV = 1 - u;
+    } else if (rotationDeg === 180) {
+      origU = 1 - u;
+      origV = 1 - v;
+    } else if (rotationDeg === 270) {
+      origU = 1 - v;
+      origV = u;
+    }
     const mapped = {
-      x: (mappedFull.x / Math.max(1, previewLayout.imageWidth)) * item.image.width,
-      y:
-        ((mappedFull.y - previewLayout.imageOffsetY) / Math.max(1, previewLayout.imageHeight)) *
-        item.image.height,
+      x: origU * item.image.width,
+      y: origV * item.image.height,
     };
 
     if (previewPickMode === 'tear') {
@@ -1125,12 +1189,16 @@ export function AdjustWorkspace({
 
   const activeUpscaleKey = PROTOCOL_UPSCALE_KEYS[item.protocol];
   const activeUpscale = watermarkSettings[activeUpscaleKey];
-  const baseExportImageH =
+  const unrotExportW = item.image.width;
+  const unrotExportH =
     !isWefax && !isAvoxa && forceAspect43
       ? Math.max(1, Math.round((item.image.width * 3) / 4))
       : item.image.height;
+  const isRotatedQuarter = rotationDeg === 90 || rotationDeg === 270;
+  const baseExportImageW = isRotatedQuarter ? unrotExportH : unrotExportW;
+  const baseExportImageH = isRotatedQuarter ? unrotExportW : unrotExportH;
   const effectiveUpscalePreview = activeUpscale.enabled
-    ? resolveSafeUpscaleFactor(item.image.width, baseExportImageH, activeUpscale.factor)
+    ? resolveSafeUpscaleFactor(baseExportImageW, baseExportImageH, activeUpscale.factor)
     : null;
 
   const notifyExportUpscaleClamp = (
@@ -1152,7 +1220,7 @@ export function AdjustWorkspace({
     if (watermarkSettings.enabled) await ensureWatermarkFontLoaded(watermarkSettings);
     const fullImage = await ensureLatestFullImage();
     const res = triggerImageDownload(
-      { ...item, image: fullImage },
+      { ...item, image: fullImage, rotationDeg },
       format,
       !isWefax && !isAvoxa && forceAspect43,
       watermarkSettings,
@@ -1171,6 +1239,7 @@ export function AdjustWorkspace({
       const exported = renderExportDataUrl(fullImage, {
         format: 'image/png',
         forceAspect43: !isWefax && !isAvoxa && forceAspect43,
+        rotationDeg,
         upscaleFactor: resolveProtocolUpscaleFactor(item.protocol, watermarkSettings),
         watermark: {
           settings: watermarkSettings,
@@ -1212,6 +1281,7 @@ export function AdjustWorkspace({
       const exported = renderExportDataUrl(fullImage, {
         format: 'image/png',
         forceAspect43: !isWefax && !isAvoxa && forceAspect43,
+        rotationDeg,
         upscaleFactor: resolveProtocolUpscaleFactor(item.protocol, watermarkSettings),
         watermark: {
           settings: watermarkSettings,
@@ -1236,13 +1306,13 @@ export function AdjustWorkspace({
 
   const handleSendToComposer = async () => {
     const fullImage = await ensureLatestFullImage();
-    onSendToComposer({ ...item, image: fullImage });
+    onSendToComposer({ ...item, image: fullImage, rotationDeg });
   };
 
   const previewAspect = previewLayout.totalWidth / Math.max(1, previewLayout.totalHeight);
   const exportImageWidth = effectiveUpscalePreview
     ? effectiveUpscalePreview.width
-    : item.image.width;
+    : baseExportImageW;
   const actualCssWidth = Math.max(1, Math.round(exportImageWidth));
   const actualCssHeight = Math.max(
     1,
@@ -1352,6 +1422,7 @@ export function AdjustWorkspace({
               </span>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {renderRotateButtons()}
               {renderZoomSwitch()}
               {renderScalingSwitch()}
             </div>
@@ -1386,22 +1457,48 @@ export function AdjustWorkspace({
                 }}
               />
               {isWefax && splitPhase && item.image.height > 0 && previewLayout.totalHeight > 0 && (
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 h-[1px] bg-[var(--accent-terracotta)]"
-                  style={{
-                    top: `${Math.min(
-                      100,
-                      Math.max(
-                        0,
-                        ((previewLayout.imageOffsetY +
-                          (splitPhase.startRow / item.image.height) * previewLayout.imageHeight) /
-                          previewLayout.totalHeight) *
-                          100,
-                      ),
-                    )}%`,
-                  }}
-                />
+                rotationDeg === 0 || rotationDeg === 180 ? (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 h-[1px] bg-[var(--accent-terracotta)]"
+                    style={{
+                      top: `${Math.min(
+                        100,
+                        Math.max(
+                          0,
+                          ((previewLayout.imageOffsetY +
+                            ((rotationDeg === 0
+                              ? splitPhase.startRow
+                              : item.image.height - splitPhase.startRow) /
+                              item.image.height) *
+                              previewLayout.imageHeight) /
+                            previewLayout.totalHeight) *
+                            100,
+                        ),
+                      )}%`,
+                    }}
+                  />
+                ) : (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute w-[1px] bg-[var(--accent-terracotta)]"
+                    style={{
+                      top: `${(previewLayout.imageOffsetY / previewLayout.totalHeight) * 100}%`,
+                      height: `${(previewLayout.imageHeight / previewLayout.totalHeight) * 100}%`,
+                      left: `${Math.min(
+                        100,
+                        Math.max(
+                          0,
+                          ((rotationDeg === 90
+                            ? item.image.height - splitPhase.startRow
+                            : splitPhase.startRow) /
+                            item.image.height) *
+                            100,
+                        ),
+                      )}%`,
+                    }}
+                  />
+                )
               )}
             </div>
           </div>
@@ -2125,7 +2222,7 @@ export function AdjustWorkspace({
                     openSettingsModal('watermark', {
                       modeName: item.mode.name,
                       timestamp: item.timestamp,
-                      previewWidth: item.image.width,
+                      previewWidth: baseExportImageW,
                       previewHeight: baseExportImageH,
                       protocol: item.protocol,
                     })

@@ -327,6 +327,8 @@ export interface Messages {
     readonly zoomFit: string;
     readonly zoomFill: string;
     readonly zoomActual: string;
+    readonly rotateCcwAria: string;
+    readonly rotateCwAria: string;
     readonly toastImageImported: string;
     readonly toastImageImportFailed: string;
     readonly toastNewFrameInQueue: string;

@@ -4,6 +4,28 @@ import type { RadioProtocol, SpectrumFrame } from '../../audio';
 import { formatMessage, useI18n } from '../../i18n';
 import { useTheme } from '../../theme';
 import type { ResolvedTheme } from '../../theme';
+import { HorizontalResizeHandle } from '../HorizontalResizeHandle';
+
+const SPECTRUM_HEIGHT_KEY = 'sstv-studio-spectrum-h';
+const COMPACT_MIN_SPEC_H = 50;
+const COMPACT_MIN_WF_H = 64;
+const COMPACT_MIN_TOTAL_H = COMPACT_MIN_SPEC_H + COMPACT_MIN_WF_H; // 114px
+const COMPACT_MAX_TOTAL_H = 360;
+
+function loadSavedSpectrumTotalH(): number {
+  if (typeof window === 'undefined') return COMPACT_MIN_TOTAL_H;
+  try {
+    const raw = window.localStorage.getItem(SPECTRUM_HEIGHT_KEY);
+    if (!raw) return COMPACT_MIN_TOTAL_H;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= COMPACT_MIN_TOTAL_H && parsed <= COMPACT_MAX_TOTAL_H) {
+      return Math.round(parsed);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return COMPACT_MIN_TOTAL_H;
+}
 
 interface SpectrumWaterfallProps {
   readonly subscribeSpectrum: (listener: (frame: SpectrumFrame) => void) => () => void;
@@ -11,6 +33,7 @@ interface SpectrumWaterfallProps {
   readonly active: boolean;
   readonly sampleRate: number;
   readonly compact?: boolean;
+  readonly resizable?: boolean;
 }
 
 interface SpectrumPalette {
@@ -107,9 +130,23 @@ export function SpectrumWaterfall({
   active,
   sampleRate,
   compact = false,
+  resizable = false,
 }: SpectrumWaterfallProps) {
   const { t } = useI18n();
   const { resolvedTheme } = useTheme();
+  const [totalHeightPx, setTotalHeightPx] = useState<number>(loadSavedSpectrumTotalH);
+  const clampedTotalH = Math.max(COMPACT_MIN_TOTAL_H, Math.min(COMPACT_MAX_TOTAL_H, totalHeightPx));
+  const extraH = clampedTotalH - COMPACT_MIN_TOTAL_H;
+  const specHeight = resizable
+    ? COMPACT_MIN_SPEC_H + Math.round(extraH * 0.25)
+    : compact
+      ? 50
+      : 62;
+  const wfHeight = resizable
+    ? clampedTotalH - specHeight
+    : compact
+      ? 64
+      : 84;
   const palette = getSpectrumPalette(resolvedTheme);
   const paletteRef = useRef<SpectrumPalette>(palette);
   paletteRef.current = palette;
@@ -148,6 +185,7 @@ export function SpectrumWaterfall({
 
   const specCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const wfCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const wfInitializedRef = useRef(false);
   const [vu, setVu] = useState<{ rmsDb: number; peakDb: number; clipping: boolean; peakHz: number }>({
     rmsDb: -90,
     peakDb: -90,
@@ -156,11 +194,14 @@ export function SpectrumWaterfall({
   });
   const lastVuUpdateRef = useRef(0);
 
-  // Initialize / repaint blank spectrum canvas on mount or theme switch
+  // Initialize / repaint blank spectrum canvas on mount, theme switch, or resize
   useEffect(() => {
     const p = paletteRef.current;
     const spec = specCanvasRef.current;
     if (spec) {
+      if (spec.height !== specHeight) {
+        spec.height = specHeight;
+      }
       const ctx = spec.getContext('2d');
       if (ctx) {
         ctx.fillStyle = p.specBg;
@@ -168,19 +209,48 @@ export function SpectrumWaterfall({
         drawGuidesRef.current(ctx, spec.width, spec.height);
       }
     }
-  }, [resolvedTheme, protocol]);
+  }, [resolvedTheme, protocol, specHeight]);
 
-  // Initialize waterfall dark canvas once on mount
+  // Initialize or resize waterfall canvas while preserving live scrolling history!
   useEffect(() => {
     const wf = wfCanvasRef.current;
-    if (wf) {
+    if (!wf) return;
+    if (!wfInitializedRef.current) {
+      wf.height = wfHeight;
       const ctx = wf.getContext('2d');
       if (ctx) {
         ctx.fillStyle = paletteRef.current.wfBg;
         ctx.fillRect(0, 0, wf.width, wf.height);
       }
+      wfInitializedRef.current = true;
+      return;
     }
-  }, []);
+    if (wf.height === wfHeight) return;
+
+    const prevW = wf.width;
+    const prevH = wf.height;
+    let snapshot: HTMLCanvasElement | null = null;
+    if (prevW > 0 && prevH > 0) {
+      snapshot = document.createElement('canvas');
+      snapshot.width = prevW;
+      snapshot.height = prevH;
+      const sctx = snapshot.getContext('2d');
+      if (sctx) {
+        sctx.drawImage(wf, 0, 0);
+      }
+    }
+
+    wf.height = wfHeight;
+    const ctx = wf.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = paletteRef.current.wfBg;
+      ctx.fillRect(0, 0, wf.width, wf.height);
+      if (snapshot) {
+        const copyH = Math.min(prevH, wfHeight);
+        ctx.drawImage(snapshot, 0, 0, prevW, copyH, 0, 0, wf.width, copyH);
+      }
+    }
+  }, [wfHeight]);
 
   useEffect(() => {
     return subscribeSpectrum((frame) => {
@@ -318,9 +388,10 @@ export function SpectrumWaterfall({
       <canvas
         ref={specCanvasRef}
         width={480}
-        height={compact ? 50 : 62}
+        height={specHeight}
         data-w95-canvas-frame="true"
         className="block w-full border border-[var(--border-hairline)]"
+        style={{ height: `${specHeight}px` }}
       />
 
       {/* Scrolling Waterfall with Subtle Reference Overlays */}
@@ -331,8 +402,8 @@ export function SpectrumWaterfall({
         <canvas
           ref={wfCanvasRef}
           width={480}
-          height={compact ? 64 : 84}
           className="block w-full"
+          style={{ height: `${wfHeight}px` }}
         />
         {marks.map((ref) => {
           const leftPct = ((ref.hz - minHz) / (maxHz - minHz)) * 100;
@@ -359,6 +430,24 @@ export function SpectrumWaterfall({
           </span>
         ))}
       </div>
+
+      {resizable && (
+        <HorizontalResizeHandle
+          value={clampedTotalH}
+          min={COMPACT_MIN_TOTAL_H}
+          max={COMPACT_MAX_TOTAL_H}
+          defaultValue={COMPACT_MIN_TOTAL_H}
+          ariaLabel="Resize spectrum and waterfall height"
+          onChange={setTotalHeightPx}
+          onCommit={(px) => {
+            try {
+              window.localStorage.setItem(SPECTRUM_HEIGHT_KEY, String(Math.round(px)));
+            } catch {
+              // Ignore storage access errors
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

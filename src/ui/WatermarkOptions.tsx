@@ -210,7 +210,10 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
   return (
     <>
       {/* Master Toggle */}
-      <div className="mt-4 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-3.5">
+      <div
+        data-w95-panel="true"
+        className="mt-4 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-3.5"
+      >
         <label className="flex cursor-pointer items-start gap-3">
           <input
             type="checkbox"
@@ -329,11 +332,15 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
               {t.settings.timestampLabel}
             </label>
 
-            <div className="flex rounded-[2px] border border-[var(--border-hairline)] text-[11px]">
+            <div
+              data-w95-seg="true"
+              className="flex rounded-[2px] border border-[var(--border-hairline)] text-[11px]"
+            >
               {tzOptions.map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
+                  aria-pressed={settings.timezone === opt.id}
                   disabled={!settings.showTimestamp}
                   onClick={() => updateSettings({ timezone: opt.id })}
                   className={`min-h-[32px] px-2.5 disabled:opacity-45 ${
@@ -421,11 +428,15 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
         {/* Position (Top vs Bottom) */}
         <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-center">
           <span className="text-xs text-[var(--ink-primary)]">{t.settings.positionLabel}</span>
-          <div className="grid grid-cols-2 rounded-[2px] border border-[var(--border-hairline)] text-xs">
+          <div
+            data-w95-seg="true"
+            className="grid grid-cols-2 rounded-[2px] border border-[var(--border-hairline)] text-xs"
+          >
             {positionOptions.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
+                aria-pressed={settings.position === opt.id}
                 onClick={() => updateSettings({ position: opt.id })}
                 className={`min-h-[38px] px-2.5 ${
                   settings.position === opt.id
@@ -442,11 +453,15 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
         {/* Font Style */}
         <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-center">
           <span className="text-xs text-[var(--ink-primary)]">{t.settings.fontStyleLabel}</span>
-          <div className="grid grid-cols-2 rounded-[2px] border border-[var(--border-hairline)] text-xs">
+          <div
+            data-w95-seg="true"
+            className="grid grid-cols-2 rounded-[2px] border border-[var(--border-hairline)] text-xs"
+          >
             {fontStyleOptions.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
+                aria-pressed={settings.fontStyle === opt.id}
                 onClick={() => updateSettings({ fontStyle: opt.id })}
                 className={`min-h-[38px] px-2.5 ${
                   settings.fontStyle === opt.id
@@ -464,11 +479,15 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
         {settings.fontStyle === 'pixel' && (
           <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-center">
             <span className="text-xs text-[var(--ink-primary)]">{t.settings.pixelFontLabel}</span>
-            <div className="grid grid-cols-3 rounded-[2px] border border-[var(--border-hairline)] text-xs">
+            <div
+              data-w95-seg="true"
+              className="grid grid-cols-3 rounded-[2px] border border-[var(--border-hairline)] text-xs"
+            >
               {WATERMARK_PIXEL_FONTS.map((font) => (
                 <button
                   key={font}
                   type="button"
+                  aria-pressed={settings.pixelFont === font}
                   onClick={() => updateSettings({ pixelFont: font })}
                   className={`min-h-[38px] px-2.5 ${
                     settings.pixelFont === font
@@ -487,11 +506,15 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
         <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-center">
           <span className="text-xs text-[var(--ink-primary)]">{t.settings.separatorLabel}</span>
           <div className="flex flex-wrap items-center gap-1.5">
-            <div className="flex rounded-[2px] border border-[var(--border-hairline)] font-mono text-xs">
+            <div
+              data-w95-seg="true"
+              className="flex rounded-[2px] border border-[var(--border-hairline)] font-mono text-xs"
+            >
               {WATERMARK_SEPARATOR_PRESETS.map((sep) => (
                 <button
                   key={sep}
                   type="button"
+                  aria-pressed={settings.separator === sep}
                   onClick={() => updateSettings({ separator: sep })}
                   className={`min-h-[36px] min-w-[36px] px-2 ${
                     settings.separator === sep
@@ -528,13 +551,17 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
         {/* Alignment */}
         <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-center">
           <span className="text-xs text-[var(--ink-primary)]">{t.settings.alignmentLabel}</span>
-          <div className="grid grid-cols-3 rounded-[2px] border border-[var(--border-hairline)] text-xs">
+          <div
+            data-w95-seg="true"
+            className="grid grid-cols-3 rounded-[2px] border border-[var(--border-hairline)] text-xs"
+          >
             {alignOptions.map((opt) => {
               const Icon = opt.icon;
               return (
                 <button
                   key={opt.id}
                   type="button"
+                  aria-pressed={settings.alignment === opt.id}
                   onClick={() => updateSettings({ alignment: opt.id })}
                   className={`flex min-h-[38px] items-center justify-center gap-1.5 px-2 ${
                     settings.alignment === opt.id
@@ -553,11 +580,15 @@ export function WatermarkOptions({ meta }: WatermarkOptionsProps) {
         {/* Color Scheme */}
         <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-center">
           <span className="text-xs text-[var(--ink-primary)]">{t.settings.themeLabel}</span>
-          <div className="grid grid-cols-2 rounded-[2px] border border-[var(--border-hairline)] text-xs">
+          <div
+            data-w95-seg="true"
+            className="grid grid-cols-2 rounded-[2px] border border-[var(--border-hairline)] text-xs"
+          >
             {themeOptions.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
+                aria-pressed={settings.theme === opt.id}
                 onClick={() => updateSettings({ theme: opt.id })}
                 className={`flex min-h-[38px] items-center justify-center gap-2 px-2.5 ${
                   settings.theme === opt.id

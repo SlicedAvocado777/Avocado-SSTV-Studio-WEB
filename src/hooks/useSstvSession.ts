@@ -40,10 +40,17 @@ import {
   PROTOCOL_UPSCALE_KEYS,
   buildExportFilename,
   ensureWatermarkFontLoaded,
+  normalizeRotationDeg,
   renderExportDataUrl,
+  rotateImageBuffer,
   useWatermarkSettings,
 } from '../settings';
-import type { ExportCanvasResult, WatermarkMetadata, WatermarkSettings } from '../settings';
+import type {
+  ExportCanvasResult,
+  ImageRotationDeg,
+  WatermarkMetadata,
+  WatermarkSettings,
+} from '../settings';
 
 export interface WefaxCaptureMeta {
   readonly ioc: WefaxIoc;
@@ -93,6 +100,7 @@ export interface CapturedGalleryItem {
   readonly phaseMs: number;
   readonly horizontalShiftPx?: number;
   readonly verticalShiftRows: number;
+  readonly rotationDeg?: ImageRotationDeg;
   readonly splitPhase?: WefaxSplitPhase | null;
   readonly colorLineShift?: WefaxColorLineShift;
   readonly frequencyOffsetHz: number;
@@ -328,6 +336,7 @@ export function imageBufferToDataUrl(
     format?: 'image/png' | 'image/jpeg';
     quality?: number;
     forceAspect43?: boolean;
+    rotationDeg?: ImageRotationDeg;
     upscaleFactor?: number;
     watermark?: {
       readonly settings: WatermarkSettings;
@@ -344,6 +353,7 @@ export function triggerImageDownload(
     protocol?: RadioProtocol;
     mode: SstvModeSpec;
     image: ImageBuffer;
+    rotationDeg?: ImageRotationDeg;
     timestamp: number;
   },
   format: 'png' | 'jpg' = 'png',
@@ -356,6 +366,7 @@ export function triggerImageDownload(
     format: mime,
     quality: format === 'jpg' ? 0.92 : undefined,
     forceAspect43: (item.protocol ?? 'sstv') === 'sstv' && forceAspect43,
+    rotationDeg: item.rotationDeg,
     upscaleFactor,
     watermark: watermarkSettings
       ? {
@@ -448,6 +459,7 @@ export function useSstvSession() {
   const [wefaxAutoApt, setWefaxAutoAptState] = useState(true);
   const [autoVis, setAutoVisState] = useState(true);
   const [inputGain, setInputGainState] = useState(1.0);
+  const [txVolume, setTxVolumeState] = useState(0.5);
   const [autoSave, setAutoSave] = useState(false);
   const [avoxaRestoreProgress, setAvoxaRestoreProgress] = useState<AvoxaRestoreProgress | null>(null);
   const [avoxaAutoRestore, setAvoxaAutoRestoreState] = useState(loadAvoxaAutoRestore);
@@ -645,10 +657,14 @@ export function useSstvSession() {
       }
       const nextTimer = window.setTimeout(() => {
         thumbTimersRef.current.delete(frameId);
-        const previewUrl = imageBufferToThumbnailUrl(image);
-        if (!previewUrl) return;
         setGallery((prev) =>
-          prev.map((item) => (item.frameId === frameId ? { ...item, previewUrl } : item)),
+          prev.map((item) => {
+            if (item.frameId !== frameId) return item;
+            const rot = normalizeRotationDeg(item.rotationDeg);
+            const thumbBuf = rot === 0 ? item.image : rotateImageBuffer(item.image, rot);
+            const previewUrl = imageBufferToThumbnailUrl(thumbBuf);
+            return previewUrl ? { ...item, previewUrl } : item;
+          }),
         );
       }, 180);
       thumbTimersRef.current.set(frameId, nextTimer);
@@ -788,6 +804,16 @@ export function useSstvSession() {
     setInputGainState(gain);
     engineRef.current?.setInputGain(gain);
   }, []);
+
+  const setTxVolume = useCallback((volume: number) => {
+    const clamped = Math.max(0, Math.min(1, volume));
+    setTxVolumeState(clamped);
+    engineRef.current?.setTxVolume(clamped);
+  }, []);
+
+  useEffect(() => {
+    engineRef.current?.setTxVolume(txVolume);
+  }, [txVolume]);
 
   const subscribeSpectrum = useCallback((listener: (frame: SpectrumFrame) => void) => {
     spectrumListenersRef.current.add(listener);
@@ -937,6 +963,21 @@ export function useSstvSession() {
     [replaceCapturedImage],
   );
 
+  const updateCapturedItemRotation = useCallback(
+    (frameId: string, rotationDeg: ImageRotationDeg) => {
+      const rot = normalizeRotationDeg(rotationDeg);
+      setGallery((prev) =>
+        prev.map((item) => {
+          if (item.frameId !== frameId) return item;
+          const thumbBuf = rot === 0 ? item.image : rotateImageBuffer(item.image, rot);
+          const previewUrl = imageBufferToThumbnailUrl(thumbBuf) || item.previewUrl;
+          return { ...item, rotationDeg: rot, previewUrl };
+        }),
+      );
+    },
+    [],
+  );
+
   const openOrRegisterCapture = useCallback(
     (item: CapturedGalleryItem, options?: { respectAutoSwitch?: boolean }) => {
       if (options?.respectAutoSwitch) {
@@ -1037,7 +1078,7 @@ export function useSstvSession() {
 
   const sendToComposerReply = useCallback(
     (item: CapturedGalleryItem) => {
-      setReplyImageUrl(imageBufferToDataUrl(item.image));
+      setReplyImageUrl(imageBufferToDataUrl(item.image, { rotationDeg: item.rotationDeg }));
       setWorkspaceMode('encode');
       showToast(t.session.toastSentToComposer);
     },
@@ -1079,6 +1120,8 @@ export function useSstvSession() {
     setAutoVis,
     inputGain,
     setInputGain,
+    txVolume,
+    setTxVolume,
     autoSave,
     avoxaRestoreProgress,
     avoxaAutoRestore,
@@ -1097,6 +1140,7 @@ export function useSstvSession() {
     manualCaptureCurrent,
     updateCapturedItemImage,
     updateAvoxaItemImage,
+    updateCapturedItemRotation,
     discardCapturedItem,
     sendToComposerReply,
     replyImageUrl,

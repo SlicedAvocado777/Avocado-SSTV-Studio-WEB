@@ -61,6 +61,8 @@ import {
   ensureWatermarkFontLoaded,
   useWatermarkSettings,
 } from '../../settings';
+import { useTheme } from '../../theme';
+import { HorizontalResizeHandle } from '../HorizontalResizeHandle';
 import { WorkspaceHeader } from '../WorkspaceHeader';
 import { AvoxaLiveCanvas, isAvoxaReceiving } from './AvoxaLiveCanvas';
 import { AvoxaReceiveControls, AvoxaTelemetryStrip } from './AvoxaReceivePanels';
@@ -138,6 +140,29 @@ interface InlineRedrawParams {
   readonly colorLineShift: WefaxColorLineShift;
 }
 
+const WIN95_DECODE_CANVAS_H_KEY = 'sstv-studio-win95-decode-canvas-h';
+
+function getDefaultWin95DecodeCanvasH(): number {
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
+  return Math.max(260, Math.round(vh * 0.54));
+}
+
+function loadSavedWin95DecodeCanvasH(): number {
+  const fallback = getDefaultWin95DecodeCanvasH();
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(WIN95_DECODE_CANVAS_H_KEY);
+    if (!raw) return fallback;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 220 && parsed <= 1600) {
+      return Math.round(parsed);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return fallback;
+}
+
 export function DecoderWorkspace({
   engine,
   protocol,
@@ -184,7 +209,22 @@ export function DecoderWorkspace({
   onToast,
 }: DecoderWorkspaceProps) {
   const { t } = useI18n();
+  const { isWin95 } = useTheme();
   const { settings: watermarkSettings } = useWatermarkSettings();
+  const [win95RxCanvasH, setWin95RxCanvasH] = useState<number>(loadSavedWin95DecodeCanvasH);
+  const [viewportH, setViewportH] = useState<number>(
+    typeof window !== 'undefined' ? window.innerHeight : 900,
+  );
+
+  useEffect(() => {
+    const onResize = () => setViewportH(window.innerHeight);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const win95RxMinH = 220;
+  const win95RxMaxH = Math.max(420, Math.round(viewportH * 0.8));
+  const clampedWin95RxH = Math.max(win95RxMinH, Math.min(win95RxMaxH, win95RxCanvasH));
   const isWefax = protocol === 'wefax';
   const isAvoxa = protocol === 'avoxa';
   const modeGroups = useMemo(() => groupModesByFamily(t.modeFamilies), [t.modeFamilies]);
@@ -871,7 +911,11 @@ export function DecoderWorkspace({
     activeRxDimensions.width > 0 && activeRxDimensions.height > 0
       ? activeRxDimensions.width / activeRxDimensions.height
       : 4 / 3;
-  const maxCanvasHeight = isMobile ? '50dvh' : '54dvh';
+  const maxCanvasHeight = isMobile
+    ? '50dvh'
+    : isWin95
+      ? `${clampedWin95RxH}px`
+      : '54dvh';
 
   const wefaxStateText =
     wefaxStatus.state === 'phasing'
@@ -966,22 +1010,16 @@ export function DecoderWorkspace({
 
         {offlineProgress !== null && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-[var(--ink-deep-canvas)]/85 px-6 text-[var(--accent-on-solid)]">
-            <div className="mb-2 text-xs tracking-wider tabular-nums">
+            <div className="text-xs tracking-wider tabular-nums">
               {formatMessage(t.decoder.offlineDecoding, {
                 pct: Math.round(offlineProgress * 100),
               })}
-            </div>
-            <div className="h-[2px] w-48 bg-[var(--ink-secondary)]">
-              <div
-                className="h-full bg-[var(--accent-on-solid)]"
-                style={{ width: `${Math.round(offlineProgress * 100)}%` }}
-              />
             </div>
           </div>
         )}
       </div>
 
-      {/* Hairline Scan Progress Bar */}
+      {/* Hairline Scan Progress Bar (shared with offline fast decode progress) */}
       <div
         data-w95-progress-track="true"
         className="h-[2px] w-full bg-[var(--border-hairline)]"
@@ -990,8 +1028,13 @@ export function DecoderWorkspace({
           data-w95-progress-fill="true"
           className="h-full transition-all duration-150"
           style={{
-            width: `${progressPct}%`,
-            backgroundColor: isFreeRun ? 'var(--ink-secondary)' : 'var(--accent-moss)',
+            width: `${offlineProgress !== null ? Math.round(offlineProgress * 100) : progressPct}%`,
+            backgroundColor:
+              offlineProgress !== null
+                ? 'var(--accent-moss)'
+                : isFreeRun
+                  ? 'var(--ink-secondary)'
+                  : 'var(--accent-moss)',
           }}
         />
       </div>
@@ -1870,6 +1913,23 @@ export function DecoderWorkspace({
           {/* Left Column (60%): Live SSTV Scan Canvas + Telemetry + Mode Controls */}
           <div className="flex min-w-0 flex-col gap-3">
             {renderLiveCanvasBlock()}
+            {isWin95 && (
+              <HorizontalResizeHandle
+                value={clampedWin95RxH}
+                min={win95RxMinH}
+                max={win95RxMaxH}
+                defaultValue={getDefaultWin95DecodeCanvasH()}
+                ariaLabel="Resize live preview height"
+                onChange={setWin95RxCanvasH}
+                onCommit={(px) => {
+                  try {
+                    window.localStorage.setItem(WIN95_DECODE_CANVAS_H_KEY, String(Math.round(px)));
+                  } catch {
+                    // Ignore storage access errors
+                  }
+                }}
+              />
+            )}
             {renderTelemetryStrip()}
             {renderDecoderModeControls()}
           </div>
@@ -1885,6 +1945,7 @@ export function DecoderWorkspace({
               active={audioState.micActive || audioState.realtimeFileActive}
               sampleRate={audioState.sampleRate}
               compact={true}
+              resizable={true}
             />
             {renderInputGainAndFileBlock()}
             {renderGalleryBlock()}

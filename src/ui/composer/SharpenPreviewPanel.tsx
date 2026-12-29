@@ -238,6 +238,7 @@ export function SharpenPreviewPanel({
       {/* Hold to Compare Original */}
       <button
         type="button"
+        aria-pressed={holdingOriginal}
         onPointerDown={() => setHoldingOriginal(true)}
         onPointerUp={() => setHoldingOriginal(false)}
         onPointerLeave={() => setHoldingOriginal(false)}

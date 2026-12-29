@@ -63,6 +63,8 @@ export function App() {
             wefaxLpm={session.wefaxLpm}
             onChangeWefaxLpm={session.setWefaxLpm}
             isMobile={isMobile}
+            txVolume={session.txVolume}
+            onChangeTxVolume={session.setTxVolume}
             txProgress={session.txProgress}
             replyImageUrl={session.replyImageUrl}
             onConsumeReplyImage={session.consumeReplyImageUrl}
@@ -138,6 +140,7 @@ export function App() {
             onImportImage={session.importExternalImage}
             onUpdateItem={session.updateCapturedItemImage}
             onUpdateAvoxaItem={session.updateAvoxaItemImage}
+            onUpdateRotation={session.updateCapturedItemRotation}
             onSendToComposer={session.sendToComposerReply}
             onDiscard={session.discardCapturedItem}
             onGoToDecode={() => session.setWorkspaceMode('decode')}
@@ -160,6 +163,8 @@ export function App() {
           audioState={session.audioState}
           receiving={receiving}
           galleryCount={session.gallery.length}
+          txVolume={session.txVolume}
+          onChangeTxVolume={session.setTxVolume}
           lockBodyScroll={isDesktopAdjustSingleScreen}
           onResumeAudio={() => session.engine.resumeFromUserGesture()}
           onToast={session.showToast}

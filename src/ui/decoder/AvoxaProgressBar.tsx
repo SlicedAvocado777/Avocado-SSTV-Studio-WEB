@@ -17,8 +17,12 @@ export function AvoxaProgressBar({ label, value, animated = false }: AvoxaProgre
       aria-valuenow={pct}
       className="text-[10px] tracking-wider text-[var(--ink-secondary)]"
     >
-      <div className="h-[3px] bg-[var(--border-hairline)]">
+      <div
+        data-w95-progress-track="true"
+        className="h-[3px] bg-[var(--border-hairline)]"
+      >
         <div
+          data-w95-progress-fill="true"
           className={`h-full bg-[var(--accent-moss)] ${
             animated ? 'transition-[width] duration-300 motion-reduce:transition-none' : ''
           }`}

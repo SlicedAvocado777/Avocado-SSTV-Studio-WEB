@@ -134,7 +134,9 @@ export function AvoxaLiveCanvas({
       {/* Below the picture, never on it: callsigns are often in the corners */}
       <p className="min-h-4 text-[11px] tracking-wider tabular-nums text-[var(--accent-moss-text)]">{caption}</p>
 
-      {restoreProgress !== null && !receiving ? (
+      {offlineProgress !== null ? (
+        <AvoxaProgressBar key="offline" label={t.avoxa.stepPicture} value={offlineProgress} />
+      ) : restoreProgress !== null && !receiving ? (
         <AvoxaProgressBar key="restore" label={t.avoxa.restoring} value={restoreProgress} />
       ) : (
         <AvoxaProgressBar key="receive" label={t.avoxa.stepPicture} value={status.pictureProgress} animated />

@@ -925,10 +925,72 @@ export function renderWatermarkFooterPreviewToCanvas(
   return layout;
 }
 
+export type ImageRotationDeg = 0 | 90 | 180 | 270;
+
+export function normalizeRotationDeg(deg: number | undefined): ImageRotationDeg {
+  if (!deg) return 0;
+  const norm = ((Math.round(deg / 90) * 90) % 360 + 360) % 360;
+  return norm === 90 || norm === 180 || norm === 270 ? norm : 0;
+}
+
+/** Pure lossless 90-degree-step clockwise rotation of an RGBA ImageBuffer. */
+export function rotateImageBuffer(image: ImageBuffer, deg: ImageRotationDeg): ImageBuffer {
+  const rot = normalizeRotationDeg(deg);
+  if (rot === 0 || image.width <= 0 || image.height <= 0) return image;
+  const srcW = image.width;
+  const srcH = image.height;
+  const dstW = rot === 90 || rot === 270 ? srcH : srcW;
+  const dstH = rot === 90 || rot === 270 ? srcW : srcH;
+  const src = image.data;
+  const dst = new Uint8ClampedArray(dstW * dstH * 4);
+  for (let y = 0; y < srcH; y++) {
+    for (let x = 0; x < srcW; x++) {
+      let dx: number;
+      let dy: number;
+      if (rot === 90) {
+        dx = srcH - 1 - y;
+        dy = x;
+      } else if (rot === 180) {
+        dx = srcW - 1 - x;
+        dy = srcH - 1 - y;
+      } else {
+        dx = y;
+        dy = srcW - 1 - x;
+      }
+      const si = (y * srcW + x) * 4;
+      const di = (dy * dstW + dx) * 4;
+      dst[di] = src[si];
+      dst[di + 1] = src[si + 1];
+      dst[di + 2] = src[si + 2];
+      dst[di + 3] = src[si + 3];
+    }
+  }
+  return { width: dstW, height: dstH, data: dst };
+}
+
+function rotateCanvasRightAngle(
+  source: HTMLCanvasElement,
+  deg: ImageRotationDeg,
+): HTMLCanvasElement {
+  const rot = normalizeRotationDeg(deg);
+  if (rot === 0) return source;
+  const swap = rot === 90 || rot === 270;
+  const dst = document.createElement('canvas');
+  dst.width = swap ? source.height : source.width;
+  dst.height = swap ? source.width : source.height;
+  const ctx = dst.getContext('2d');
+  if (!ctx) return source;
+  ctx.imageSmoothingEnabled = false;
+  ctx.translate(dst.width / 2, dst.height / 2);
+  ctx.rotate((rot * Math.PI) / 180);
+  ctx.drawImage(source, -source.width / 2, -source.height / 2);
+  return dst;
+}
+
 /**
  * Non-destructively renders an ImageBuffer (with optional 4:3 SSTV aspect correction),
- * optional Nearest-Neighbor integer upscaling, and an RX-SSTV style top/bottom watermark bar
- * directly onto `targetCanvas`.
+ * optional 90-degree clockwise rotation, optional Nearest-Neighbor integer upscaling,
+ * and an RX-SSTV style top/bottom watermark bar directly onto `targetCanvas`.
  *
  * When `maxPreviewPixels` is provided (modal live preview):
  * - If the upscaled frame fits within `maxPreviewPixels`, renders
@@ -942,6 +1004,7 @@ export function renderImageWithWatermarkToCanvas(
   image: ImageBuffer,
   options?: {
     readonly forceAspect43?: boolean;
+    readonly rotationDeg?: ImageRotationDeg;
     readonly upscaleFactor?: number;
     readonly maxPreviewPixels?: number;
     readonly referenceImageWidth?: number;
@@ -954,16 +1017,23 @@ export function renderImageWithWatermarkToCanvas(
 ): WatermarkRenderResult {
   const srcW = Math.max(1, image.width);
   const srcH = Math.max(1, image.height);
-  const baseDrawW = srcW;
-  const baseDrawH = options?.forceAspect43 ? Math.max(1, Math.round((srcW * 3) / 4)) : srcH;
+  const rot = normalizeRotationDeg(options?.rotationDeg);
+  const swap = rot === 90 || rot === 270;
 
-  const refBaseW = Math.max(1, options?.referenceImageWidth ?? baseDrawW);
-  const refBaseH = Math.max(
+  const unrotDrawW = srcW;
+  const unrotDrawH = options?.forceAspect43 ? Math.max(1, Math.round((srcW * 3) / 4)) : srcH;
+  const baseDrawW = swap ? unrotDrawH : unrotDrawW;
+  const baseDrawH = swap ? unrotDrawW : unrotDrawH;
+
+  const unrotRefW = Math.max(1, options?.referenceImageWidth ?? unrotDrawW);
+  const unrotRefH = Math.max(
     1,
     options?.forceAspect43
-      ? Math.round((refBaseW * 3) / 4)
-      : (options?.referenceImageHeight ?? baseDrawH),
+      ? Math.round((unrotRefW * 3) / 4)
+      : (options?.referenceImageHeight ?? unrotDrawH),
   );
+  const refBaseW = swap ? unrotRefH : unrotRefW;
+  const refBaseH = swap ? unrotRefW : unrotRefH;
 
   const requestedFactor = Math.max(1, Math.round(options?.upscaleFactor ?? 1));
   const safeExport = resolveSafeUpscaleFactor(refBaseW, refBaseH, requestedFactor);
@@ -994,7 +1064,7 @@ export function renderImageWithWatermarkToCanvas(
     };
   }
 
-  // Always lay out the watermark at the true export width so Preview line wraps match Export 1:1
+  // Always lay out the watermark at the true export width (post-rotation!) so Preview wraps match Export 1:1
   const layoutWidth = exportTargetW;
   const layout = wm
     ? measureLayoutForCanvas(ctx, layoutWidth, caption, wm.settings)
@@ -1019,7 +1089,7 @@ export function renderImageWithWatermarkToCanvas(
   }
 
   // Paint decoded image pixels untouched at (0, imageOffsetY)
-  if (drawW === srcW && drawH === srcH) {
+  if (rot === 0 && drawW === srcW && drawH === srcH) {
     ctx.putImageData(
       new ImageData(new Uint8ClampedArray(image.data), srcW, srcH),
       0,
@@ -1037,21 +1107,24 @@ export function renderImageWithWatermarkToCanvas(
     if (sctx) {
       sctx.putImageData(new ImageData(new Uint8ClampedArray(image.data), srcW, srcH), 0, 0);
       let drawSource: HTMLCanvasElement = sharedScratchImageCanvas;
-      if (baseDrawH !== srcH) {
-        // Apply 4:3 SSTV aspect correction first, then nearest-neighbor integer upscale if needed
+      if (unrotDrawH !== srcH) {
+        // Apply 4:3 SSTV aspect correction first (in transmitted orientation), then rotate & upscale
         const aspectCanvas = document.createElement('canvas');
-        aspectCanvas.width = baseDrawW;
-        aspectCanvas.height = baseDrawH;
+        aspectCanvas.width = unrotDrawW;
+        aspectCanvas.height = unrotDrawH;
         const actx = aspectCanvas.getContext('2d');
         if (actx) {
           actx.imageSmoothingEnabled = true;
           actx.imageSmoothingQuality = 'high';
-          actx.drawImage(sharedScratchImageCanvas, 0, 0, baseDrawW, baseDrawH);
+          actx.drawImage(sharedScratchImageCanvas, 0, 0, unrotDrawW, unrotDrawH);
           drawSource = aspectCanvas;
         }
       }
-      ctx.imageSmoothingEnabled = !canDirectUpscale;
-      if (!canDirectUpscale) {
+      if (rot !== 0) {
+        drawSource = rotateCanvasRightAngle(drawSource, rot);
+      }
+      ctx.imageSmoothingEnabled = !canDirectUpscale && rot === 0;
+      if (ctx.imageSmoothingEnabled) {
         ctx.imageSmoothingQuality = 'high';
       }
       ctx.drawImage(drawSource, 0, imageOffsetY, drawW, drawH);
@@ -1171,6 +1244,7 @@ export function renderExportDataUrl(
     readonly format?: 'image/png' | 'image/jpeg';
     readonly quality?: number;
     readonly forceAspect43?: boolean;
+    readonly rotationDeg?: ImageRotationDeg;
     readonly upscaleFactor?: number;
     readonly watermark?: {
       readonly settings: WatermarkSettings;
@@ -1180,15 +1254,19 @@ export function renderExportDataUrl(
 ): ExportCanvasResult {
   const srcW = Math.max(1, image.width);
   const srcH = Math.max(1, image.height);
-  const baseDrawW = srcW;
-  const baseDrawH = options?.forceAspect43 ? Math.max(1, Math.round((srcW * 3) / 4)) : srcH;
+  const rot = normalizeRotationDeg(options?.rotationDeg);
+  const swap = rot === 90 || rot === 270;
+  const unrotDrawW = srcW;
+  const unrotDrawH = options?.forceAspect43 ? Math.max(1, Math.round((srcW * 3) / 4)) : srcH;
+  const baseDrawW = swap ? unrotDrawH : unrotDrawW;
+  const baseDrawH = swap ? unrotDrawW : unrotDrawH;
 
   const requestedFactor = Math.max(1, Math.round(options?.upscaleFactor ?? 1));
   const safe = resolveSafeUpscaleFactor(baseDrawW, baseDrawH, requestedFactor);
   const mime = options?.format ?? 'image/png';
   const quality = options?.quality;
 
-  // Step 1: Paint raw decoded image (at baseDrawW x baseDrawH)
+  // Step 1: Paint raw decoded image (at unrotDrawW x unrotDrawH), then rotate right-angle before upscale/watermark
   const srcCanvas = document.createElement('canvas');
   srcCanvas.width = srcW;
   srcCanvas.height = srcH;
@@ -1206,17 +1284,20 @@ export function renderExportDataUrl(
   srcCtx.putImageData(new ImageData(new Uint8ClampedArray(image.data), srcW, srcH), 0, 0);
 
   let aspectCanvas: HTMLCanvasElement = srcCanvas;
-  if (baseDrawH !== srcH) {
+  if (unrotDrawH !== srcH) {
     const corrected = document.createElement('canvas');
-    corrected.width = baseDrawW;
-    corrected.height = baseDrawH;
+    corrected.width = unrotDrawW;
+    corrected.height = unrotDrawH;
     const cctx = corrected.getContext('2d');
     if (cctx) {
       cctx.imageSmoothingEnabled = true;
       cctx.imageSmoothingQuality = 'high';
-      cctx.drawImage(srcCanvas, 0, 0, baseDrawW, baseDrawH);
+      cctx.drawImage(srcCanvas, 0, 0, unrotDrawW, unrotDrawH);
       aspectCanvas = corrected;
     }
+  }
+  if (rot !== 0) {
+    aspectCanvas = rotateCanvasRightAngle(aspectCanvas, rot);
   }
 
   // Step 2: Compute the footer layout at the upscaled image width

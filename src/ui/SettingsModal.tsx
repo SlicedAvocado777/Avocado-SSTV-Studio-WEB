@@ -168,7 +168,10 @@ export function SettingsModal() {
         {!watermarkOnly && (
           <>
             {/* 1. Export Filename Ordering (applies to both decoded images and encoded WAV exports) */}
-            <div className="mt-4 space-y-2 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-3.5">
+            <div
+              data-w95-panel="true"
+              className="mt-4 space-y-2 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-3.5"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium tracking-wider text-[var(--ink-primary)]">
                   {t.settings.filenameOrderLabel}
@@ -177,11 +180,15 @@ export function SettingsModal() {
                   {sampleFilename}
                 </span>
               </div>
-              <div className="grid grid-cols-2 rounded-[2px] border border-[var(--border-hairline)] text-xs">
+              <div
+                data-w95-seg="true"
+                className="grid grid-cols-2 rounded-[2px] border border-[var(--border-hairline)] text-xs"
+              >
                 {filenameOrderOptions.map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
+                    aria-pressed={settings.filenameOrder === opt.id}
                     onClick={() => updateSettings({ filenameOrder: opt.id })}
                     className={`min-h-[38px] px-2.5 ${
                       settings.filenameOrder === opt.id
@@ -196,7 +203,10 @@ export function SettingsModal() {
             </div>
 
             {/* 2. Live Decode Preview Mode (Scanline / Waterfall Up / Waterfall Down) */}
-            <div className="mt-3.5 space-y-2 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-3.5">
+            <div
+              data-w95-panel="true"
+              className="mt-3.5 space-y-2 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-3.5"
+            >
               <div>
                 <span className="block text-xs font-medium tracking-wider text-[var(--ink-primary)]">
                   {t.settings.livePreviewModeLabel}
@@ -205,11 +215,15 @@ export function SettingsModal() {
                   {t.settings.livePreviewModeHint}
                 </span>
               </div>
-              <div className="grid grid-cols-2 rounded-[2px] border border-[var(--border-hairline)] text-xs">
+              <div
+                data-w95-seg="true"
+                className="grid grid-cols-2 rounded-[2px] border border-[var(--border-hairline)] text-xs"
+              >
                 {livePreviewModeOptions.map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
+                    aria-pressed={settings.livePreviewMode === opt.id}
                     onClick={() => updateSettings({ livePreviewMode: opt.id })}
                     className={`min-h-[38px] px-2 ${
                       settings.livePreviewMode === opt.id
@@ -224,7 +238,10 @@ export function SettingsModal() {
             </div>
 
             {/* 2.2. Cross-fade of the live AVOXA picture */}
-            <div className="mt-3.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-3.5">
+            <div
+              data-w95-panel="true"
+              className="mt-3.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-3.5"
+            >
               <label className="flex cursor-pointer items-start gap-3">
                 <input
                   type="checkbox"
@@ -244,7 +261,10 @@ export function SettingsModal() {
             </div>
 
             {/* 2.5. Post-Decode Navigation (Auto-switch to Adjust Tab) */}
-            <div className="mt-3.5 space-y-2 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-3.5">
+            <div
+              data-w95-panel="true"
+              className="mt-3.5 space-y-2 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-3.5"
+            >
               <div>
                 <span className="block text-xs font-medium tracking-wider text-[var(--ink-primary)]">
                   {t.settings.postDecodeSwitchLabel}
@@ -253,11 +273,15 @@ export function SettingsModal() {
                   {t.settings.postDecodeSwitchHint}
                 </span>
               </div>
-              <div className="grid grid-cols-3 rounded-[2px] border border-[var(--border-hairline)] text-xs">
+              <div
+                data-w95-seg="true"
+                className="grid grid-cols-3 rounded-[2px] border border-[var(--border-hairline)] text-xs"
+              >
                 {postDecodeSwitchOptions.map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
+                    aria-pressed={settings.postDecodeAutoSwitch === opt.id}
                     onClick={() => updateSettings({ postDecodeAutoSwitch: opt.id })}
                     className={`min-h-[38px] px-1.5 leading-tight ${
                       settings.postDecodeAutoSwitch === opt.id
@@ -272,7 +296,10 @@ export function SettingsModal() {
             </div>
 
             {/* 3. Export Integer Upscale (Nearest-Neighbor, Export Only, Separate Settings per Protocol) */}
-            <div className="mt-3.5 space-y-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-3.5">
+            <div
+              data-w95-panel="true"
+              className="mt-3.5 space-y-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-3.5"
+            >
               <div>
                 <span className="block text-xs font-medium tracking-wider text-[var(--ink-primary)]">
                   {t.settings.exportUpscaleTitle}
@@ -319,6 +346,7 @@ export function SettingsModal() {
                     <span>{label}</span>
                   </label>
                   <div
+                    data-w95-seg="true"
                     className={`grid grid-cols-3 rounded-[2px] border border-[var(--border-hairline)] font-mono text-xs transition-opacity ${
                       cfg.enabled ? 'opacity-100' : 'opacity-40'
                     }`}
@@ -327,6 +355,7 @@ export function SettingsModal() {
                       <button
                         key={factor}
                         type="button"
+                        aria-pressed={cfg.enabled && cfg.factor === factor}
                         disabled={!cfg.enabled}
                         onClick={() =>
                           updateSettings({

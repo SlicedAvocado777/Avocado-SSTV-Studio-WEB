@@ -10,6 +10,7 @@ import {
   ThemeMenuButton,
   getHeaderStatusInfo,
 } from '../HeaderControls';
+import { TxVolumePopover } from '../TxVolumePopover';
 import {
   Win95AppIcon,
   Win95AvocadoIcon,
@@ -111,6 +112,8 @@ export interface Win95ChromeProps {
   readonly audioState: AudioLifecycleState;
   readonly receiving: boolean;
   readonly galleryCount: number;
+  readonly txVolume: number;
+  readonly onChangeTxVolume: (volume: number) => void;
   readonly lockBodyScroll?: boolean;
   readonly onResumeAudio: () => void;
   readonly onToast: (msg: string) => void;
@@ -132,6 +135,8 @@ export function Win95Shell({
   audioState,
   receiving,
   galleryCount,
+  txVolume,
+  onChangeTxVolume,
   lockBodyScroll = false,
   onResumeAudio,
   onToast,
@@ -148,15 +153,26 @@ export function Win95Shell({
   const [myComputerOpen, setMyComputerOpen] = useState(false);
   const [selectedDeskIcon, setSelectedDeskIcon] = useState<DeskIconId | null>(null);
   const [openMenu, setOpenMenu] = useState<'theme' | 'lang' | null>(null);
+  const [trayVolOpen, setTrayVolOpen] = useState(false);
   const [clock, setClock] = useState<string>(formatClock);
 
   const startMenuRef = useRef<HTMLDivElement | null>(null);
   const startBtnRef = useRef<HTMLButtonElement | null>(null);
+  const trayVolRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const id = window.setInterval(() => setClock(formatClock()), 30_000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Ensure iOS standalone PWA cold-launch starts with zero stale page scroll offset
+  useEffect(() => {
+    if (!isMobile || typeof window === 'undefined') return;
+    const resetScroll = () => window.scrollTo(0, 0);
+    resetScroll();
+    window.addEventListener('pageshow', resetScroll);
+    return () => window.removeEventListener('pageshow', resetScroll);
+  }, [isMobile]);
 
   useEffect(() => {
     if (!startOpen) return;
@@ -181,6 +197,24 @@ export function Win95Shell({
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [startOpen]);
+
+  useEffect(() => {
+    if (!trayVolOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (trayVolRef.current && !trayVolRef.current.contains(e.target as Node)) {
+        setTrayVolOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTrayVolOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [trayVolOpen]);
 
   const status = getHeaderStatusInfo(audioState, receiving, t);
   const ledClass =
@@ -345,14 +379,14 @@ export function Win95Shell({
       <div
         className={`w95-window ${maximized ? 'is-maximized' : ''} ${minimized ? 'is-minimized' : ''}`}
       >
-        <div className="w95-titlebar">
+        <div className="w95-titlebar" onDoubleClick={() => setMaximized((m) => !m)}>
           <div className="w95-title-left">
             <Win95AppIcon size={14} />
             <span className="w95-title-text">
               Avocado SSTV Studio 95 - [{wsTitle} / {protocol.toUpperCase()}]
             </span>
           </div>
-          <div className="w95-win-btns">
+          <div className="w95-win-btns" onDoubleClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               aria-label={t.win95.minimizeAria}
@@ -456,13 +490,6 @@ export function Win95Shell({
             >
               {t.settings.title}
             </button>
-            <button
-              type="button"
-              onClick={() => openSettingsModal('watermark')}
-              className="w95-top-btn"
-            >
-              {t.modal.watermarkSettingsBtn}
-            </button>
           </nav>
 
           <div className="w95-tool-group">
@@ -490,10 +517,8 @@ export function Win95Shell({
           <div
             className={
               lockBodyScroll
-                ? `mx-auto flex h-full min-h-0 w-full flex-col overflow-hidden ${
-                    maximized ? 'max-w-none' : 'max-w-[1120px]'
-                  }`
-                : `mx-auto w-full ${maximized ? 'max-w-none' : 'max-w-[1120px]'}`
+                ? 'flex h-full min-h-0 w-full flex-col overflow-hidden'
+                : 'w-full'
             }
           >
             {children}
@@ -542,7 +567,27 @@ export function Win95Shell({
         </div>
         <div className="w95-tray font-mono">
           <span className={`w95-led ${ledClass}`} title={status.label} />
-          <Win95SpeakerIcon />
+          <div ref={trayVolRef} className="relative flex items-center">
+            <button
+              type="button"
+              aria-label={t.composer.txVolumeAria}
+              aria-expanded={trayVolOpen}
+              title={`${t.composer.txVolumeLabel}: ${Math.round(txVolume * 100)}%`}
+              onClick={() => setTrayVolOpen((open) => !open)}
+              className={`w95-tray-vol-btn ${trayVolOpen ? 'is-open' : ''}`}
+            >
+              <Win95SpeakerIcon />
+            </button>
+
+            {trayVolOpen && (
+              <TxVolumePopover
+                txVolume={txVolume}
+                onChangeTxVolume={onChangeTxVolume}
+                align="right"
+                extraClass="mb-2"
+              />
+            )}
+          </div>
           <span>{clock}</span>
         </div>
       </div>
