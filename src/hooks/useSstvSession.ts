@@ -512,7 +512,7 @@ export function useSstvSession() {
   }, [toastMessage]);
 
   const registerDecodedCapture = useCallback(
-    (item: CapturedGalleryItem) => {
+    (item: CapturedGalleryItem, options?: { isLoopback?: boolean }) => {
       setGallery((prev) =>
         prev.some((existing) => existing.frameId === item.frameId)
           ? prev
@@ -525,9 +525,15 @@ export function useSstvSession() {
       const curMode = workspaceModeRef.current;
       const curActiveId = activeAdjustItemIdRef.current;
 
-      // If user is already in the Adjust tab actively editing another image, keep their work
-      // undisturbed — append the newly decoded frame to the queue with an indicator & toast.
-      if (curMode === 'adjust' && curActiveId !== null) {
+      // Never interrupt active editing in Encode (from background RX) or Adjust —
+      // queue the newly decoded frame, prime Adjust if empty, and notify via badge + toast.
+      if (
+        (curMode === 'encode' && !options?.isLoopback) ||
+        (curMode === 'adjust' && curActiveId !== null)
+      ) {
+        if (!curActiveId) {
+          setActiveAdjustItemId(item.frameId);
+        }
         setHasUnreadAdjust(true);
         showToast(toastNewFrameMsgRef.current);
         return;
@@ -571,68 +577,77 @@ export function useSstvSession() {
   }, [showToast, t.modal.toastUpscaleClamped]);
 
   /** Adds a received picture to the gallery and saves it if Auto-Save is on. */
-  const storeCapture = useCallback((item: CapturedGalleryItem) => {
-    registerDecodedCapture(item);
-    if (!autoSaveRef.current) return;
-    if (item.avoxaRestoring) avoxaPendingSavesRef.current.set(item.frameId, item);
-    else autoSaveItem(item);
-  }, [autoSaveItem, registerDecodedCapture]);
+  const storeCapture = useCallback(
+    (item: CapturedGalleryItem, options?: { isLoopback?: boolean }) => {
+      registerDecodedCapture(item, options);
+      if (!autoSaveRef.current) return;
+      if (item.avoxaRestoring) avoxaPendingSavesRef.current.set(item.frameId, item);
+      else autoSaveItem(item);
+    },
+    [autoSaveItem, registerDecodedCapture],
+  );
 
-  const handleCompletedCapture = useCallback((event: CompletedCaptureEvent) => {
-    const { frame, timestamp } = event;
-    const previewUrl = imageBufferToThumbnailUrl(frame.image);
-    const item: CapturedGalleryItem = {
-      frameId: frame.frameId,
-      sourceKind: 'decoded',
-      protocol: 'sstv',
-      mode: frame.mode,
-      image: frame.image,
-      previewUrl,
-      timestamp,
-      syncQuality: frame.syncQuality,
-      slantPpm: frame.slantPpm,
-      phaseMs: frame.phaseMs,
-      verticalShiftRows: 0,
-      frequencyOffsetHz: frame.frequencyOffsetHz,
-      visDetected: frame.visDetected,
-      visParityOk: frame.visParityOk,
-    };
+  const handleCompletedCapture = useCallback(
+    (event: CompletedCaptureEvent) => {
+      const { frame, timestamp, isLoopback } = event;
+      const previewUrl = imageBufferToThumbnailUrl(frame.image);
+      const item: CapturedGalleryItem = {
+        frameId: frame.frameId,
+        sourceKind: 'decoded',
+        protocol: 'sstv',
+        mode: frame.mode,
+        image: frame.image,
+        previewUrl,
+        timestamp,
+        syncQuality: frame.syncQuality,
+        slantPpm: frame.slantPpm,
+        phaseMs: frame.phaseMs,
+        verticalShiftRows: 0,
+        frequencyOffsetHz: frame.frequencyOffsetHz,
+        visDetected: frame.visDetected,
+        visParityOk: frame.visParityOk,
+      };
 
-    storeCapture(item);
-  }, [storeCapture]);
+      storeCapture(item, { isLoopback });
+    },
+    [storeCapture],
+  );
 
-  const handleCompletedWefaxCapture = useCallback((event: CompletedWefaxCaptureEvent) => {
-    const { frame, timestamp } = event;
-    const previewUrl = imageBufferToThumbnailUrl(frame.image);
-    const item: CapturedGalleryItem = {
-      frameId: frame.frameId,
-      sourceKind: 'decoded',
-      protocol: 'wefax',
-      mode: buildWefaxDisplayMode(frame.ioc, frame.lpm, frame.image.height, frame.color),
-      wefaxMeta: {
-        ioc: frame.ioc,
-        lpm: frame.lpm,
-        color: frame.color,
-        aptStartDetected: frame.aptStartDetected,
-        aptStopDetected: frame.aptStopDetected,
-        phasingLocked: frame.phasingLocked,
-        phasingInverted: frame.phasingInverted,
-      },
-      image: frame.image,
-      previewUrl,
-      timestamp,
-      syncQuality: frame.phasingLocked ? 1 : 0,
-      slantPpm: frame.slantPpm,
-      phaseMs: frame.phaseMs,
-      verticalShiftRows: 0,
-      colorLineShift: 0,
-      frequencyOffsetHz: 0,
-      visDetected: frame.aptStartDetected,
-      visParityOk: frame.aptStartDetected ? true : null,
-    };
+  const handleCompletedWefaxCapture = useCallback(
+    (event: CompletedWefaxCaptureEvent) => {
+      const { frame, timestamp, isLoopback } = event;
+      const previewUrl = imageBufferToThumbnailUrl(frame.image);
+      const item: CapturedGalleryItem = {
+        frameId: frame.frameId,
+        sourceKind: 'decoded',
+        protocol: 'wefax',
+        mode: buildWefaxDisplayMode(frame.ioc, frame.lpm, frame.image.height, frame.color),
+        wefaxMeta: {
+          ioc: frame.ioc,
+          lpm: frame.lpm,
+          color: frame.color,
+          aptStartDetected: frame.aptStartDetected,
+          aptStopDetected: frame.aptStopDetected,
+          phasingLocked: frame.phasingLocked,
+          phasingInverted: frame.phasingInverted,
+        },
+        image: frame.image,
+        previewUrl,
+        timestamp,
+        syncQuality: frame.phasingLocked ? 1 : 0,
+        slantPpm: frame.slantPpm,
+        phaseMs: frame.phaseMs,
+        verticalShiftRows: 0,
+        colorLineShift: 0,
+        frequencyOffsetHz: 0,
+        visDetected: frame.aptStartDetected,
+        visParityOk: frame.aptStartDetected ? true : null,
+      };
 
-    storeCapture(item);
-  }, [storeCapture]);
+      storeCapture(item, { isLoopback });
+    },
+    [storeCapture],
+  );
 
   const publishAvoxaPicture = useCallback((picture: AvoxaLivePicture | null) => {
     avoxaPictureRef.current = picture;
@@ -640,8 +655,8 @@ export function useSstvSession() {
   }, []);
 
   const handleCompletedAvoxaCapture = useCallback(
-    ({ frame, timestamp }: CompletedAvoxaCaptureEvent) =>
-      storeCapture(buildAvoxaGalleryItem(frame, timestamp)),
+    ({ frame, timestamp, isLoopback }: CompletedAvoxaCaptureEvent) =>
+      storeCapture(buildAvoxaGalleryItem(frame, timestamp), { isLoopback }),
     [storeCapture],
   );
 
@@ -1089,6 +1104,22 @@ export function useSstvSession() {
     setReplyImageUrl(null);
   }, []);
 
+  const toggleLiveRx = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (engine.getLifecycleState().micActive) {
+      engine.stopMicCapture();
+      return;
+    }
+    engine.ensureAudioContextSync();
+    try {
+      await engine.startMicCapture(selectedDeviceId || undefined);
+      await refreshDevices();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t.decoder.toastMicFailed);
+    }
+  }, [refreshDevices, selectedDeviceId, showToast, t.decoder.toastMicFailed]);
+
   const activeAdjustItem =
     (activeAdjustItemId ? gallery.find((i) => i.frameId === activeAdjustItemId) : null) ??
     gallery[0] ??
@@ -1101,6 +1132,7 @@ export function useSstvSession() {
     workspaceMode,
     setWorkspaceMode,
     audioState,
+    toggleLiveRx,
     txProgress,
     rxStatus,
     wefaxStatus,

@@ -10,7 +10,7 @@ import { applyOklabGrayscaleRgba } from '../../dsp';
 import type { ImageBuffer, SstvModeSpec } from '../../dsp';
 import { formatMessage, useI18n } from '../../i18n';
 import { getExportPixelRatio, getLogicalArtboardSize } from './types';
-import type { ComposerLayer, TextLayer } from './types';
+import type { ComposerLayer, ImageLayer, TextLayer } from './types';
 
 export interface ComposerStageHandle {
   /**
@@ -59,6 +59,59 @@ function getTouchCenter(t1: Touch, t2: Touch): { x: number; y: number } {
     x: (t1.clientX + t2.clientX) * 0.5,
     y: (t1.clientY + t2.clientY) * 0.5,
   };
+}
+
+interface PixelPerfectMatch {
+  readonly layer: ImageLayer;
+  readonly rightAngle: 0 | 90 | 180 | 270;
+}
+
+/**
+ * Detects when the composition is a single un-cropped, axis-aligned (0/90/180/270 deg)
+ * image layer whose natural pixel dimensions exactly match the target output resolution
+ * (`outW x outH`). In that case we bypass Konva's 960x720 canvas upscaling + downstream
+ * downscaling round-trip and export bit-exact 1:1 source pixels directly.
+ */
+function getPixelPerfectMatch(
+  layers: readonly ComposerLayer[],
+  logicalW: number,
+  logicalH: number,
+  outW: number,
+  outH: number,
+): PixelPerfectMatch | null {
+  let activeLayer: ImageLayer | null = null;
+  for (const l of layers) {
+    if (!l.visible) continue;
+    if (l.type !== 'image' || activeLayer !== null) return null;
+    activeLayer = l;
+  }
+  if (!activeLayer || activeLayer.naturalWidth <= 0 || activeLayer.naturalHeight <= 0) {
+    return null;
+  }
+
+  const normRot = ((activeLayer.rotation % 360) + 360) % 360;
+  const rightAngle = ((Math.round(normRot / 90) * 90) % 360) as 0 | 90 | 180 | 270;
+  const isRightAngle =
+    Math.abs(normRot - rightAngle) < 0.05 || Math.abs(normRot - 360) < 0.05;
+  if (!isRightAngle) return null;
+
+  const swapped = rightAngle === 90 || rightAngle === 270;
+  const effNaturalW = swapped ? activeLayer.naturalHeight : activeLayer.naturalWidth;
+  const effNaturalH = swapped ? activeLayer.naturalWidth : activeLayer.naturalHeight;
+  if (effNaturalW !== outW || effNaturalH !== outH) return null;
+
+  const visW = swapped ? activeLayer.height : activeLayer.width;
+  const visH = swapped ? activeLayer.width : activeLayer.height;
+  if (
+    Math.abs(activeLayer.x - logicalW / 2) > 0.75 ||
+    Math.abs(activeLayer.y - logicalH / 2) > 0.75 ||
+    Math.abs(visW - logicalW) > 0.75 ||
+    Math.abs(visH - logicalH) > 0.75
+  ) {
+    return null;
+  }
+
+  return { layer: activeLayer, rightAngle };
 }
 
 /**
@@ -137,6 +190,7 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
       onSelect,
       onUpdateLayer,
       layers,
+      backgroundColor,
       selectedId,
       logicalW: logical.width,
       logicalH: logical.height,
@@ -147,6 +201,7 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
       onSelect,
       onUpdateLayer,
       layers,
+      backgroundColor,
       selectedId,
       logicalW: logical.width,
       logicalH: logical.height,
@@ -742,11 +797,81 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
       contentLayerRef.current?.draw();
     }, [grayscalePreview]);
 
-    // Expose crisp high-resolution logical artboard export (downscaled downstream by resampleImage)
+    // Expose crisp high-resolution logical artboard export (downscaled downstream by resampleImage),
+    // with an automatic 1:1 pixel-perfect fast path when a single image layer matches outW x outH.
     useImperativeHandle(
       ref,
       () => ({
         exportHighResBuffer(): ImageBuffer | null {
+          const { layers: curLayers, backgroundColor: curBg } = stateRef.current;
+
+          // Automatic 1:1 pixel-perfect pass-through (zero upscaling/downscaling round-trip)
+          const pp = getPixelPerfectMatch(curLayers, logical.width, logical.height, outW, outH);
+          if (pp) {
+            const { layer, rightAngle } = pp;
+            const htmlImg = imageCacheRef.current.get(layer.src);
+            if (htmlImg) {
+              const nw = htmlImg.naturalWidth || layer.naturalWidth;
+              const nh = htmlImg.naturalHeight || layer.naturalHeight;
+              let imageSource: HTMLImageElement | HTMLCanvasElement = htmlImg;
+              if (layer.grayscale) {
+                const cachedGray = grayscaleImageCacheRef.current.get(layer.src);
+                if (cachedGray) {
+                  imageSource = cachedGray;
+                } else if (nw > 0 && nh > 0) {
+                  const off = document.createElement('canvas');
+                  off.width = nw;
+                  off.height = nh;
+                  const octx = off.getContext('2d');
+                  if (octx) {
+                    octx.imageSmoothingEnabled = false;
+                    octx.drawImage(htmlImg, 0, 0, nw, nh);
+                    const grayData = octx.getImageData(0, 0, nw, nh);
+                    applyOklabGrayscaleRgba(grayData.data);
+                    octx.putImageData(grayData, 0, 0);
+                    grayscaleImageCacheRef.current.set(layer.src, off);
+                    imageSource = off;
+                  }
+                }
+              }
+
+              const canvas = document.createElement('canvas');
+              canvas.width = outW;
+              canvas.height = outH;
+              const ctx = canvas.getContext('2d');
+              if (ctx) {
+                ctx.imageSmoothingEnabled = false;
+                ctx.fillStyle = curBg;
+                ctx.fillRect(0, 0, outW, outH);
+                ctx.globalAlpha = layer.opacity;
+
+                // Exact integer affine matrix matching Konva:
+                // translate(outW/2, outH/2) * rotate(rightAngle) * scale(sx, sy) * translate(-nw/2, -nh/2)
+                const cos = rightAngle === 0 ? 1 : rightAngle === 180 ? -1 : 0;
+                const sin = rightAngle === 90 ? 1 : rightAngle === 270 ? -1 : 0;
+                const sx = layer.flipX ? -1 : 1;
+                const sy = layer.flipY ? -1 : 1;
+                const a = cos * sx;
+                const b = sin * sx;
+                const c = -sin * sy;
+                const d = cos * sy;
+                const e = (outW - a * nw - c * nh) / 2;
+                const f = (outH - b * nw - d * nh) / 2;
+
+                ctx.setTransform(a, b, c, d, e, f);
+                ctx.drawImage(imageSource, 0, 0, nw, nh);
+                ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+                const imgData = ctx.getImageData(0, 0, outW, outH);
+                return {
+                  width: imgData.width,
+                  height: imgData.height,
+                  data: new Uint8ClampedArray(imgData.data),
+                };
+              }
+            }
+          }
+
           const contentLayer = contentLayerRef.current;
           if (!contentLayer) return null;
 
@@ -780,8 +905,11 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
         },
       }),
       // The output can change alone: many modes share one logical artboard
-      [logical.width, logical.height, outH],
+      [logical.width, logical.height, outW, outH],
     );
+
+    const isPixelPerfect =
+      getPixelPerfectMatch(layers, logical.width, logical.height, outW, outH) !== null;
 
     const effectiveTxTotal = txTotalLines ?? outH;
     const scanPercent =
@@ -830,6 +958,7 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
               lw: logical.width,
               lh: logical.height,
             })}
+            {isPixelPerfect ? ' · 1:1' : ''}
             {grayscalePreview ? t.composer.stageGrayscaleTag : ''}
           </span>
           <span>{t.composer.stageGestureHint}</span>

@@ -40,6 +40,7 @@ import { useTheme } from '../../theme';
 import { AvoxaAdjustPanel, DEFAULT_AVOXA_ADJUSTMENTS } from './AvoxaAdjustPanel';
 import { WatermarkFontSizePicker } from '../WatermarkOptions';
 import { Win95CloseIcon } from '../win95/Win95Icons';
+import { Win95ScrollArea } from '../win95/Win95ScrollArea';
 import type { AvoxaAdjustments } from './AvoxaAdjustPanel';
 import {
   PROTOCOL_UPSCALE_KEYS,
@@ -796,10 +797,7 @@ export function AdjustWorkspace({
             )}
           </div>
 
-          <div
-            data-w95-modal-body="true"
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3"
-          >
+          <Win95ScrollArea className="p-3">
             {gallery.length === 0 ? (
               <div className="border border-[var(--border-hairline)] bg-[var(--bg-linen)] px-4 py-8 text-center text-xs text-[var(--ink-secondary)]">
                 {t.adjust.selectDecodedEmpty}
@@ -859,7 +857,7 @@ export function AdjustWorkspace({
                 })}
               </div>
             )}
-          </div>
+          </Win95ScrollArea>
         </aside>
       </>
     );

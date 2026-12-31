@@ -55,10 +55,18 @@ export interface Messages {
     readonly menuFileImportEncode: string;
     readonly menuFileImportDecode: string;
     readonly menuFileImportAdjust: string;
+    readonly menuView: string;
+    readonly menuMode: string;
+    readonly menuModeSstv: string;
+    readonly menuModeWefax: string;
+    readonly menuModeAvoxa: string;
     readonly menuEncode: string;
     readonly menuDecode: string;
     readonly menuAdjust: string;
     readonly menuOptions: string;
+    readonly menuOptionsTheme: string;
+    readonly menuOptionsLanguage: string;
+    readonly menuOptionsLiveRx: string;
     readonly menuHelp: string;
     readonly deskMyComputer: string;
     readonly deskControlPanel: string;
@@ -115,6 +123,8 @@ export interface Messages {
     readonly fitStretch: string;
     readonly flipHorizontal: string;
     readonly flipVertical: string;
+    readonly rotateCcw: string;
+    readonly rotateCw: string;
     readonly layerBwToggle: string;
     readonly opacity: string;
     readonly rotationAngle: string;

@@ -6,6 +6,7 @@ import { useTheme } from '../theme';
 import { useBodyScrollLock } from './useBodyScrollLock';
 import { WatermarkOptions } from './WatermarkOptions';
 import { Win95CloseIcon } from './win95/Win95Icons';
+import { Win95ScrollArea } from './win95/Win95ScrollArea';
 import { useDraggableDialog } from './win95/useDraggableDialog';
 import {
   PROTOCOL_UPSCALE_KEYS,
@@ -174,9 +175,9 @@ export function SettingsModal() {
           )}
         </div>
 
-        <div
-          data-w95-modal-body="true"
-          className={`min-h-0 flex-1 overflow-y-auto overscroll-contain ${isWin95 ? 'px-4 pb-3' : ''}`}
+        <Win95ScrollArea
+          resetKey={settingsView}
+          className={isWin95 ? 'px-4 pb-3' : ''}
         >
 
         {!watermarkOnly && (
@@ -394,7 +395,7 @@ export function SettingsModal() {
 
         {/* 4. Watermark (Always Last Section) */}
         <WatermarkOptions meta={effectiveMeta} />
-        </div>
+        </Win95ScrollArea>
 
         {/* Footer Actions */}
         <div

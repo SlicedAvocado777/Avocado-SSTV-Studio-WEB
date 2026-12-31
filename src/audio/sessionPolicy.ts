@@ -25,13 +25,14 @@ export interface WorkspaceTransitionPlan {
 }
 
 /**
- * Audio resources to release when entering a workspace mode: sending and receiving exclude each other.
- * Adjust keeps the microphone listening in the background.
+ * Audio resources to release when entering a workspace mode.
+ * Leaving Encode stops TX playback; Encode and Adjust both keep live microphone RX listening
+ * in the background (TX playback pauses the mic while transmitting and resumes it afterwards).
  */
 export function planWorkspaceTransition(nextMode: WorkspaceMode): WorkspaceTransitionPlan {
   return {
     stopTxPlayback: nextMode !== 'encode',
-    releaseMicrophone: nextMode === 'encode',
+    releaseMicrophone: false,
   };
 }
 

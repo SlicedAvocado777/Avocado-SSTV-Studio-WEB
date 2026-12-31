@@ -97,16 +97,19 @@ export interface AudioLifecycleState {
 export interface CompletedCaptureEvent {
   readonly frame: SerializedFrameSummary;
   readonly timestamp: number;
+  readonly isLoopback?: boolean;
 }
 
 export interface CompletedWefaxCaptureEvent {
   readonly frame: SerializedWefaxFrameSummary;
   readonly timestamp: number;
+  readonly isLoopback?: boolean;
 }
 
 export interface CompletedAvoxaCaptureEvent {
   readonly frame: AvoxaReceivedFrame;
   readonly timestamp: number;
+  readonly isLoopback?: boolean;
 }
 
 export interface AudioEngineCallbacks {
@@ -174,6 +177,7 @@ export class SstvAudioEngine {
   private rxWorkletNode: AudioWorkletNode | null = null;
   private rxSilentSink: GainNode | null = null;
   private micActive = false;
+  private resumeMicAfterTx = false;
   private inputGain = 1.0;
   private selectedDeviceId = '';
   private autoVis = true;
@@ -388,11 +392,34 @@ export class SstvAudioEngine {
   }
 
   /**
-   * Releases the iOS playback keepalive if encoding aborted or failed before audio started.
+   * Pauses an active background microphone capture while TX audio is encoding/playing,
+   * remembering to automatically restore it once transmission finishes or aborts.
+   */
+  pauseMicForTx(): void {
+    if (this.micActive) {
+      this.resumeMicAfterTx = true;
+      this.stopMicCapture({ keepResumeAfterTx: true });
+    }
+  }
+
+  private resumeMicIfPausedForTx(): void {
+    if (!this.resumeMicAfterTx || this.micActive || this.txPlaying || this.realtimeActive) {
+      return;
+    }
+    this.resumeMicAfterTx = false;
+    void this.startMicCapture(this.selectedDeviceId || undefined).catch(() => {
+      // Ignore if microphone permission/device became unavailable mid-transmission
+    });
+  }
+
+  /**
+   * Releases the iOS playback keepalive if encoding aborted or failed before audio started,
+   * and restores any background microphone capture paused for this transmission.
    */
   releasePendingTxAudioSession(): void {
     if (!this.txPlaying && !this.realtimeMonitorSource) {
       this.iosAudioSession.endPlayback();
+      this.resumeMicIfPausedForTx();
     }
   }
 
@@ -608,7 +635,11 @@ export class SstvAudioEngine {
     }
 
     // Stop any previous mic or 1x file playback cleanly
+    this.resumeMicAfterTx = false;
     this.stopRealtimeStream();
+    if (this.txPlaying) {
+      this.stopTxPlayback();
+    }
     if (this.micActive) {
       this.stopMicCapture();
     }
@@ -721,7 +752,10 @@ export class SstvAudioEngine {
     }
   }
 
-  stopMicCapture(): void {
+  stopMicCapture(options?: { keepResumeAfterTx?: boolean }): void {
+    if (!options?.keepResumeAfterTx) {
+      this.resumeMicAfterTx = false;
+    }
     this.micActive = false;
     this.worker.setFreeRunMode(null);
     if (this.rxWorkletNode) {
@@ -883,6 +917,7 @@ export class SstvAudioEngine {
       readonly segmented?: boolean;
     },
   ): void {
+    this.pauseMicForTx();
     const initialCtx = this.prepareTxPlaybackSync();
     this.stopTxPlayback({ preserveAudioSession: true });
 
@@ -1046,6 +1081,9 @@ export class SstvAudioEngine {
       totalLines: this.txTotalLines,
     });
     this.emitLifecycle();
+    if (!preserveAudioSession) {
+      this.resumeMicIfPausedForTx();
+    }
   }
 
   private startTxProgressLoop(): void {
@@ -1254,7 +1292,7 @@ export class SstvAudioEngine {
     });
 
     const frame = await this.worker.decodeOffline(encoded.samples, encoded.sampleRate);
-    if (frame) this.callbacks.onRxFrameComplete?.({ frame, timestamp: Date.now() });
+    if (frame) this.callbacks.onRxFrameComplete?.({ frame, timestamp: Date.now(), isLoopback: true });
     return frame;
   }
 
@@ -1353,7 +1391,7 @@ export class SstvAudioEngine {
       color: options.color ?? false,
       autoApt: true,
     });
-    if (frame) this.callbacks.onWefaxFrameComplete?.({ frame, timestamp: Date.now() });
+    if (frame) this.callbacks.onWefaxFrameComplete?.({ frame, timestamp: Date.now(), isLoopback: true });
     return frame;
   }
 
@@ -1433,7 +1471,7 @@ export class SstvAudioEngine {
     const { frames } = await this.avoxa.decodeOffline(encoded.samples, encoded.sampleRate);
     const frame = frames[0];
     if (!frame) return null;
-    this.callbacks.onAvoxaFrameComplete?.({ frame, timestamp: Date.now() });
+    this.callbacks.onAvoxaFrameComplete?.({ frame, timestamp: Date.now(), isLoopback: true });
     return frame;
   }
 

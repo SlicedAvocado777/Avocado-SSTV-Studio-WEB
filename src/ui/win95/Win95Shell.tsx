@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { Monitor, Moon, Sun } from 'lucide-react';
 import type { AudioLifecycleState, RadioProtocol, WorkspaceMode } from '../../audio';
-import { formatMessage, useI18n } from '../../i18n';
+import { LOCALE_OPTIONS, formatMessage, useI18n } from '../../i18n';
 import { useWatermarkSettings } from '../../settings';
 import { useTheme } from '../../theme';
 import {
@@ -29,6 +30,8 @@ import {
   Win95SpeakerIcon,
   Win95TrashIcon,
 } from './Win95Icons';
+import { Win95MenuList } from './Win95Menu';
+import type { Win95MenuEntry } from './Win95Menu';
 import { Win95MyComputer } from './Win95MyComputer';
 import { useDraggableDialog } from './useDraggableDialog';
 import { getWin95LatchHandlers } from './win95PressLatch';
@@ -139,6 +142,7 @@ export interface Win95ChromeProps {
   readonly workspaceMode: WorkspaceMode;
   readonly onChangeMode: (mode: WorkspaceMode) => void;
   readonly protocol: RadioProtocol;
+  readonly onChangeProtocol: (protocol: RadioProtocol) => void;
   readonly hasUnreadAdjust: boolean;
   readonly audioState: AudioLifecycleState;
   readonly receiving: boolean;
@@ -147,6 +151,7 @@ export interface Win95ChromeProps {
   readonly onChangeTxVolume: (volume: number) => void;
   readonly lockBodyScroll?: boolean;
   readonly onResumeAudio: () => void;
+  readonly onToggleLiveRx: () => void;
   readonly onImportEncodeFiles: (files: File[]) => void;
   readonly onImportDecodeAudio: (file: File) => void;
   readonly onImportAdjustImage: (file: File) => void;
@@ -154,7 +159,11 @@ export interface Win95ChromeProps {
   readonly children: ReactNode;
 }
 
+const GITHUB_REPO_URL = 'https://github.com/SlicedAvocado777/Avocado-SSTV-Studio-WEB';
+
 type DeskIconId = 'pc' | 'app' | 'cfg' | 'trash';
+type MenubarDropdownId = 'file' | 'view' | 'mode' | 'options' | 'help';
+type OpenMenuId = MenubarDropdownId | 'theme' | 'lang' | null;
 
 /**
  * Unified Windows 95 Classic shell for both Desktop (full Win95 desktop + taskbar + Easter eggs)
@@ -165,6 +174,7 @@ export function Win95Shell({
   workspaceMode,
   onChangeMode,
   protocol,
+  onChangeProtocol,
   hasUnreadAdjust,
   audioState,
   receiving,
@@ -173,14 +183,15 @@ export function Win95Shell({
   onChangeTxVolume,
   lockBodyScroll = false,
   onResumeAudio,
+  onToggleLiveRx,
   onImportEncodeFiles,
   onImportDecodeAudio,
   onImportAdjustImage,
   onToast,
   children,
 }: Win95ChromeProps) {
-  const { locale, t } = useI18n();
-  const { setPreference } = useTheme();
+  const { locale, setLocale, t } = useI18n();
+  const { preference, requestPreference, setPreference, win95Tone, toggleWin95Tone } = useTheme();
   const { openSettingsModal } = useWatermarkSettings();
 
   const [minimized, setMinimized] = useState(false);
@@ -189,13 +200,13 @@ export function Win95Shell({
   const [aboutOpen, setAboutOpen] = useState(false);
   const [myComputerOpen, setMyComputerOpen] = useState(false);
   const [selectedDeskIcon, setSelectedDeskIcon] = useState<DeskIconId | null>(null);
-  const [openMenu, setOpenMenu] = useState<'file' | 'theme' | 'lang' | null>(null);
+  const [openMenu, setOpenMenu] = useState<OpenMenuId>(null);
   const [trayVolOpen, setTrayVolOpen] = useState(false);
   const [clock, setClock] = useState<string>(formatClock);
 
   const startMenuRef = useRef<HTMLDivElement | null>(null);
   const startBtnRef = useRef<HTMLButtonElement | null>(null);
-  const fileMenuRef = useRef<HTMLDivElement | null>(null);
+  const menubarRef = useRef<HTMLDivElement | null>(null);
   const encodeFileInputRef = useRef<HTMLInputElement | null>(null);
   const decodeFileInputRef = useRef<HTMLInputElement | null>(null);
   const adjustFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -264,10 +275,17 @@ export function Win95Shell({
     };
   }, [trayVolOpen]);
 
+  const isMenubarOpen =
+    openMenu === 'file' ||
+    openMenu === 'view' ||
+    openMenu === 'mode' ||
+    openMenu === 'options' ||
+    openMenu === 'help';
+
   useEffect(() => {
-    if (openMenu !== 'file') return;
+    if (!isMenubarOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (fileMenuRef.current && !fileMenuRef.current.contains(e.target as Node)) {
+      if (menubarRef.current && !menubarRef.current.contains(e.target as Node)) {
         setOpenMenu(null);
       }
     };
@@ -280,19 +298,204 @@ export function Win95Shell({
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [openMenu]);
+  }, [isMenubarOpen]);
 
   const menuLabels = (() => {
     const used = new Set<string>();
     return {
       file: renderWin95MenuLabel(t.win95.menuFile, locale, used),
-      encode: renderWin95MenuLabel(t.win95.menuEncode, locale, used),
-      decode: renderWin95MenuLabel(t.win95.menuDecode, locale, used),
-      adjust: renderWin95MenuLabel(t.win95.menuAdjust, locale, used),
+      view: renderWin95MenuLabel(t.win95.menuView, locale, used),
+      mode: renderWin95MenuLabel(t.win95.menuMode, locale, used),
       options: renderWin95MenuLabel(t.win95.menuOptions, locale, used),
       help: renderWin95MenuLabel(t.win95.menuHelp, locale, used),
     };
   })();
+
+  const fileMenuItems: readonly Win95MenuEntry[] = [
+    {
+      kind: 'item',
+      id: 'import-encode',
+      label: t.win95.menuFileImportEncode,
+      onSelect: () => {
+        onChangeMode('encode');
+        encodeFileInputRef.current?.click();
+      },
+    },
+    {
+      kind: 'item',
+      id: 'import-decode',
+      label: t.win95.menuFileImportDecode,
+      onSelect: () => {
+        onChangeMode('decode');
+        decodeFileInputRef.current?.click();
+      },
+    },
+    {
+      kind: 'item',
+      id: 'import-adjust',
+      label: t.win95.menuFileImportAdjust,
+      onSelect: () => {
+        onChangeMode('adjust');
+        adjustFileInputRef.current?.click();
+      },
+    },
+  ];
+
+  const viewMenuItems: readonly Win95MenuEntry[] = [
+    {
+      kind: 'item',
+      id: 'view-encode',
+      label: t.win95.menuEncode,
+      marker: workspaceMode === 'encode' ? 'radio' : 'none',
+      onSelect: () => onChangeMode('encode'),
+    },
+    {
+      kind: 'item',
+      id: 'view-decode',
+      label: t.win95.menuDecode,
+      marker: workspaceMode === 'decode' ? 'radio' : 'none',
+      onSelect: () => onChangeMode('decode'),
+    },
+    {
+      kind: 'item',
+      id: 'view-adjust',
+      label: t.win95.menuAdjust,
+      marker: workspaceMode === 'adjust' ? 'radio' : 'none',
+      onSelect: () => onChangeMode('adjust'),
+    },
+  ];
+
+  const modeMenuItems: readonly Win95MenuEntry[] = [
+    {
+      kind: 'item',
+      id: 'mode-sstv',
+      label: t.win95.menuModeSstv,
+      marker: protocol === 'sstv' ? 'radio' : 'none',
+      onSelect: () => onChangeProtocol('sstv'),
+    },
+    {
+      kind: 'item',
+      id: 'mode-wefax',
+      label: t.win95.menuModeWefax,
+      marker: protocol === 'wefax' ? 'radio' : 'none',
+      onSelect: () => onChangeProtocol('wefax'),
+    },
+    {
+      kind: 'item',
+      id: 'mode-avoxa',
+      label: t.win95.menuModeAvoxa,
+      marker: protocol === 'avoxa' ? 'radio' : 'none',
+      onSelect: () => onChangeProtocol('avoxa'),
+    },
+  ];
+
+  const optionsMenuItems: readonly Win95MenuEntry[] = [
+    {
+      kind: 'item',
+      id: 'opt-settings',
+      label: t.settings.title,
+      onSelect: () => openSettingsModal('all'),
+    },
+    {
+      kind: 'item',
+      id: 'opt-theme',
+      label: t.win95.menuOptionsTheme,
+      children: [
+        {
+          kind: 'item',
+          id: 'theme-light',
+          label: t.header.themeLight,
+          marker: preference === 'light' ? 'check' : 'none',
+          icon: <Sun size={13} strokeWidth={1.5} />,
+          onSelect: () => requestPreference('light'),
+        },
+        {
+          kind: 'item',
+          id: 'theme-dark',
+          label: t.header.themeDark,
+          marker: preference === 'dark' ? 'check' : 'none',
+          icon: <Moon size={13} strokeWidth={1.5} />,
+          onSelect: () => requestPreference('dark'),
+        },
+        {
+          kind: 'item',
+          id: 'theme-system',
+          label: t.header.themeSystem,
+          marker: preference === 'system' ? 'check' : 'none',
+          icon: <Monitor size={13} strokeWidth={1.5} />,
+          onSelect: () => requestPreference('system'),
+        },
+        {
+          kind: 'item',
+          id: 'theme-win95',
+          label: t.header.themeWin95,
+          marker: preference === 'win95' ? 'check' : 'none',
+          icon: <Win95AvocadoIcon size={14} />,
+          onSelect: () => requestPreference('win95'),
+        },
+        { kind: 'separator', id: 'theme-sep' },
+        {
+          kind: 'item',
+          id: 'theme-tone-classic',
+          label: t.win95.toneClassic,
+          marker: win95Tone === 'classic' ? 'radio' : 'none',
+          icon: <Sun size={13} strokeWidth={1.5} />,
+          onSelect: () => {
+            if (win95Tone !== 'classic') toggleWin95Tone();
+          },
+        },
+        {
+          kind: 'item',
+          id: 'theme-tone-dark',
+          label: t.win95.toneDark,
+          marker: win95Tone === 'dark' ? 'radio' : 'none',
+          icon: <Moon size={13} strokeWidth={1.5} />,
+          onSelect: () => {
+            if (win95Tone !== 'dark') toggleWin95Tone();
+          },
+        },
+      ],
+    },
+    {
+      kind: 'item',
+      id: 'opt-lang',
+      label: t.win95.menuOptionsLanguage,
+      children: LOCALE_OPTIONS.map((opt) => ({
+        kind: 'item',
+        id: `lang-${opt.code}`,
+        label: opt.nativeName,
+        marker: opt.code === locale ? 'check' : 'none',
+        onSelect: () => setLocale(opt.code),
+      })),
+    },
+    { kind: 'separator', id: 'opt-sep-rx' },
+    {
+      kind: 'item',
+      id: 'opt-live-rx',
+      label: t.win95.menuOptionsLiveRx,
+      marker: audioState.micActive ? 'check' : 'none',
+      onSelect: onToggleLiveRx,
+    },
+  ];
+
+  const openGitHubRepo = () => {
+    window.open(GITHUB_REPO_URL, '_blank', 'noopener,noreferrer');
+  };
+
+  const helpMenuItems: readonly Win95MenuEntry[] = [
+    {
+      kind: 'item',
+      id: 'help-github',
+      label: t.win95.startGitHub,
+      onSelect: openGitHubRepo,
+    },
+    {
+      kind: 'item',
+      id: 'help-about',
+      label: t.win95.startAbout,
+      onSelect: () => setAboutOpen(true),
+    },
+  ];
 
   const status = getHeaderStatusInfo(audioState, receiving, t);
   const ledClass =
@@ -511,7 +714,7 @@ export function Win95Shell({
           </div>
         </div>
 
-        <div className="w95-menubar" role="menubar">
+        <div ref={menubarRef} className="w95-menubar" role="menubar">
           <input
             ref={encodeFileInputRef}
             type="file"
@@ -552,123 +755,44 @@ export function Win95Shell({
             }}
           />
 
-          <div ref={fileMenuRef} className="relative">
-            <button
-              type="button"
-              role="menuitem"
-              aria-haspopup="menu"
-              aria-expanded={openMenu === 'file'}
-              className={`w95-menu-item ${openMenu === 'file' ? 'is-open' : ''}`}
-              onClick={() => setOpenMenu((m) => (m === 'file' ? null : 'file'))}
-            >
-              {menuLabels.file}
-            </button>
+          {(
+            [
+              { id: 'file' as const, label: menuLabels.file, aria: t.win95.menuFile, items: fileMenuItems },
+              { id: 'view' as const, label: menuLabels.view, aria: t.win95.menuView, items: viewMenuItems },
+              { id: 'mode' as const, label: menuLabels.mode, aria: t.win95.menuMode, items: modeMenuItems },
+              { id: 'options' as const, label: menuLabels.options, aria: t.win95.menuOptions, items: optionsMenuItems },
+              { id: 'help' as const, label: menuLabels.help, aria: t.win95.menuHelp, items: helpMenuItems },
+            ] as const
+          ).map((menu) => {
+            const isOpen = openMenu === menu.id;
+            return (
+              <div key={menu.id} className="relative">
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-haspopup="menu"
+                  aria-expanded={isOpen}
+                  className={`w95-menu-item ${isOpen ? 'is-open' : ''}`}
+                  onClick={() => setOpenMenu((m) => (m === menu.id ? null : menu.id))}
+                  onMouseEnter={() => {
+                    if (isMenubarOpen && openMenu !== menu.id) {
+                      setOpenMenu(menu.id);
+                    }
+                  }}
+                >
+                  {menu.label}
+                </button>
 
-            {openMenu === 'file' && (
-              <ul
-                role="menu"
-                aria-label={t.win95.menuFile}
-                data-w95-menu="true"
-                className="absolute left-0 top-full z-50 min-w-[200px]"
-              >
-                <li role="none">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="w95-ctx-item"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      onChangeMode('encode');
-                      encodeFileInputRef.current?.click();
-                    }}
-                  >
-                    <span className="w95-ctx-gutter" aria-hidden="true" />
-                    <span className="w95-ctx-label">{t.win95.menuFileImportEncode}</span>
-                  </button>
-                </li>
-                <li role="none">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="w95-ctx-item"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      onChangeMode('decode');
-                      decodeFileInputRef.current?.click();
-                    }}
-                  >
-                    <span className="w95-ctx-gutter" aria-hidden="true" />
-                    <span className="w95-ctx-label">{t.win95.menuFileImportDecode}</span>
-                  </button>
-                </li>
-                <li role="none">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="w95-ctx-item"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      onChangeMode('adjust');
-                      adjustFileInputRef.current?.click();
-                    }}
-                  >
-                    <span className="w95-ctx-gutter" aria-hidden="true" />
-                    <span className="w95-ctx-label">{t.win95.menuFileImportAdjust}</span>
-                  </button>
-                </li>
-              </ul>
-            )}
-          </div>
-          <button
-            type="button"
-            className="w95-menu-item"
-            onClick={() => {
-              setOpenMenu(null);
-              onChangeMode('encode');
-            }}
-          >
-            {menuLabels.encode}
-          </button>
-          <button
-            type="button"
-            className="w95-menu-item"
-            onClick={() => {
-              setOpenMenu(null);
-              onChangeMode('decode');
-            }}
-          >
-            {menuLabels.decode}
-          </button>
-          <button
-            type="button"
-            className="w95-menu-item"
-            onClick={() => {
-              setOpenMenu(null);
-              onChangeMode('adjust');
-            }}
-          >
-            {menuLabels.adjust}
-          </button>
-          <button
-            type="button"
-            className="w95-menu-item"
-            onClick={() => {
-              setOpenMenu(null);
-              openSettingsModal('all');
-            }}
-          >
-            {menuLabels.options}
-          </button>
-          <button
-            type="button"
-            className="w95-menu-item"
-            onClick={() => {
-              setOpenMenu(null);
-              setAboutOpen(true);
-            }}
-          >
-            {menuLabels.help}
-          </button>
+                {isOpen && (
+                  <Win95MenuList
+                    items={menu.items}
+                    ariaLabel={menu.aria}
+                    onCloseAll={() => setOpenMenu(null)}
+                  />
+                )}
+              </div>
+            );
+          })}
         </div>
 
         <div className="w95-toolbar">
@@ -851,16 +975,17 @@ export function Win95Shell({
               <Win95MenuAboutIcon />
               <span>{t.win95.startAbout}</span>
             </button>
-            <a
-              href="https://github.com/SlicedAvocado777/Avocado-SSTV-Studio-WEB"
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
               className="w95-start-item"
-              onClick={() => setStartOpen(false)}
+              onClick={() => {
+                setStartOpen(false);
+                openGitHubRepo();
+              }}
             >
               <Win95MenuGitHubIcon />
               <span>{t.win95.startGitHub}</span>
-            </a>
+            </button>
             <div className="w95-start-div" />
             <button
               type="button"

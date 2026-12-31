@@ -25,12 +25,9 @@ describe('Cross-Device Workspace Policy & Resource Exclusion', () => {
     expect(isMobileWorkspace({ viewportWidth: 1440, pointerCoarse: false })).toBe(false);
   });
 
-  it('lets sending and receiving exclude each other', () => {
+  it('keeps background microphone RX alive across Encode/Decode/Adjust and stops TX outside Encode', () => {
     expect(planWorkspaceTransition('decode')).toEqual({ stopTxPlayback: true, releaseMicrophone: false });
-    expect(planWorkspaceTransition('encode')).toEqual({ stopTxPlayback: false, releaseMicrophone: true });
-  });
-
-  it('keeps the microphone listening in the background on the Adjust page', () => {
+    expect(planWorkspaceTransition('encode')).toEqual({ stopTxPlayback: false, releaseMicrophone: false });
     expect(planWorkspaceTransition('adjust')).toEqual({ stopTxPlayback: true, releaseMicrophone: false });
   });
 });

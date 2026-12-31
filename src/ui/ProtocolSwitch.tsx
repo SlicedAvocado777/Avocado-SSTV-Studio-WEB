@@ -15,7 +15,7 @@ export function ProtocolSwitch({ protocol, onChange }: ProtocolSwitchProps) {
       role="group"
       aria-label={t.wefax.protocolSwitchAria}
       data-w95-proto-switch="true"
-      className="flex shrink-0 rounded-[2px] border border-[var(--border-hairline)] text-xs"
+      className="grid shrink-0 grid-cols-[repeat(3,70px)] rounded-[2px] border border-[var(--border-hairline)] text-xs"
     >
       {RADIO_PROTOCOLS.map((id) => {
         const active = protocol === id;
@@ -26,7 +26,7 @@ export function ProtocolSwitch({ protocol, onChange }: ProtocolSwitchProps) {
             aria-pressed={active}
             {...getWin95LatchHandlers(active)}
             onClick={() => onChange(id)}
-            className={`touch-target px-3 tracking-wider ${
+            className={`touch-target flex items-center justify-center px-1 tracking-wider ${
               active
                 ? 'bg-[var(--ink-primary)] font-medium text-[var(--bg-paper)]'
                 : 'bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'

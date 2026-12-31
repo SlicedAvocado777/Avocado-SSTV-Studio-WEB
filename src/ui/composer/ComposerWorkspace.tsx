@@ -16,6 +16,8 @@ import {
   Play,
   Radio,
   Redo2,
+  RotateCcw,
+  RotateCw,
   SlidersHorizontal,
   Square,
   Trash2,
@@ -64,6 +66,7 @@ import { HorizontalResizeHandle } from '../HorizontalResizeHandle';
 import { TxVolumePopover } from '../TxVolumePopover';
 import { WorkspaceHeader } from '../WorkspaceHeader';
 import { Win95CloseIcon } from '../win95/Win95Icons';
+import { Win95ScrollArea } from '../win95/Win95ScrollArea';
 import { AvoxaModeControls, isAvoxaTextTooSmall } from './AvoxaModeControls';
 import type { AvoxaAspectChoice } from './AvoxaModeControls';
 import { ComposerStage } from './ComposerStage';
@@ -678,18 +681,35 @@ export function ComposerWorkspace({
     if (selectedId === id) setSelectedId(null);
   };
 
+  const rotateSelectedImage = (deltaDeg: -90 | 90) => {
+    if (!selectedLayer || selectedLayer.type !== 'image' || selectedLayer.locked) return;
+    const raw = (((selectedLayer.rotation + deltaDeg) % 360) + 360) % 360;
+    const nextRotation = Math.abs(raw) < 0.01 || Math.abs(raw - 360) < 0.01 ? 0 : raw;
+    updateLayer(selectedLayer.id, { rotation: nextRotation });
+  };
+
   const fitSelectedImage = (fit: 'cover' | 'contain' | 'stretch') => {
     if (!selectedLayer || selectedLayer.type !== 'image' || selectedLayer.locked) return;
+    const normRot = (((selectedLayer.rotation % 360) + 360) % 360);
+    const nearestRightAngle = (Math.round(normRot / 90) * 90) % 360;
+    const isRightAngle =
+      Math.abs(normRot - nearestRightAngle) < 0.1 || Math.abs(normRot - 360) < 0.1;
+    const keptRotation = isRightAngle ? nearestRightAngle : 0;
+    const swapped = keptRotation === 90 || keptRotation === 270;
     const nw = selectedLayer.naturalWidth;
     const nh = selectedLayer.naturalHeight;
-    let w = logical.width;
-    let h = logical.height;
+    let w = swapped ? logical.height : logical.width;
+    let h = swapped ? logical.width : logical.height;
     if (fit === 'cover') {
-      const s = Math.max(logical.width / nw, logical.height / nh);
+      const s = swapped
+        ? Math.max(logical.width / nh, logical.height / nw)
+        : Math.max(logical.width / nw, logical.height / nh);
       w = nw * s;
       h = nh * s;
     } else if (fit === 'contain') {
-      const s = Math.min(logical.width / nw, logical.height / nh);
+      const s = swapped
+        ? Math.min(logical.width / nh, logical.height / nw)
+        : Math.min(logical.width / nw, logical.height / nh);
       w = nw * s;
       h = nh * s;
     }
@@ -698,7 +718,7 @@ export function ComposerWorkspace({
       y: logical.height / 2,
       width: w,
       height: h,
-      rotation: 0,
+      rotation: keptRotation,
     });
   };
 
@@ -752,12 +772,13 @@ export function ComposerWorkspace({
     window.setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
 
-  // TX Playback: MUST prepare iOS Playback audio session + AudioContext synchronously BEFORE any await!
+  // TX Playback: MUST pause background mic RX & prepare iOS Playback audio session + AudioContext synchronously BEFORE any await!
   const handleToggleTransmit = async () => {
     if (txProgress.isPlaying) {
       engine.stopTxPlayback();
       return;
     }
+    engine.pauseMicForTx();
     const ctx = engine.prepareTxPlaybackSync();
 
     if (isAvoxa) {
@@ -1082,6 +1103,24 @@ export function ComposerWorkspace({
             >
               <FlipVertical2 size={14} strokeWidth={1.4} />
               {t.composer.flipVertical}
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => rotateSelectedImage(-90)}
+              className="touch-target flex items-center justify-center gap-1.5 rounded-[2px] border border-[var(--border-hairline)] text-xs hover:bg-[var(--bg-linen)]"
+            >
+              <RotateCcw size={14} strokeWidth={1.4} />
+              {t.composer.rotateCcw}
+            </button>
+            <button
+              type="button"
+              onClick={() => rotateSelectedImage(90)}
+              className="touch-target flex items-center justify-center gap-1.5 rounded-[2px] border border-[var(--border-hairline)] text-xs hover:bg-[var(--bg-linen)]"
+            >
+              <RotateCw size={14} strokeWidth={1.4} />
+              {t.composer.rotateCw}
             </button>
           </div>
           <button
@@ -2146,9 +2185,9 @@ export function ComposerWorkspace({
                     </button>
                   )}
                 </div>
-                <div
-                  data-w95-modal-body="true"
-                  className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-3"
+                <Win95ScrollArea
+                  resetKey={mobileSheet}
+                  className="px-4 pb-6 pt-3"
                 >
                 {mobileSheet === 'layers' && renderLayersPanel()}
                 {mobileSheet === 'text' && renderTextPanel()}
@@ -2172,7 +2211,7 @@ export function ComposerWorkspace({
                     revision={revision}
                   />
                 )}
-                </div>
+                </Win95ScrollArea>
                 {isWin95 && mobileSheet === 'output' && (
                   <div className="w95m-sheet-footer shrink-0 px-3 py-2">
                     <button

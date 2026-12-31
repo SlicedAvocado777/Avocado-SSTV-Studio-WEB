@@ -165,6 +165,7 @@ export function App() {
           workspaceMode={session.workspaceMode}
           onChangeMode={session.setWorkspaceMode}
           protocol={session.protocol}
+          onChangeProtocol={session.setProtocol}
           hasUnreadAdjust={session.hasUnreadAdjust}
           audioState={session.audioState}
           receiving={receiving}
@@ -173,6 +174,7 @@ export function App() {
           onChangeTxVolume={session.setTxVolume}
           lockBodyScroll={isDesktopAdjustSingleScreen}
           onResumeAudio={() => session.engine.resumeFromUserGesture()}
+          onToggleLiveRx={() => void session.toggleLiveRx()}
           onImportEncodeFiles={(files) => {
             session.setWorkspaceMode('encode');
             setPendingEncodeFiles(files);
