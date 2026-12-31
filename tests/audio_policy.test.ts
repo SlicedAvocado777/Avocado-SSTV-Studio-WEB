@@ -16,11 +16,12 @@ import type {
 } from '../src/audio/iosAudioSession';
 
 describe('Cross-Device Workspace Policy & Resource Exclusion', () => {
-  it('detects mobile strictly via (max-width: 1023px) or (pointer: coarse)', () => {
+  it('detects mobile strictly via (max-width: 599px) or (pointer: coarse)', () => {
     expect(isMobileWorkspace({ viewportWidth: 390, pointerCoarse: true })).toBe(true);
-    expect(isMobileWorkspace({ viewportWidth: 1023, pointerCoarse: false })).toBe(true);
+    expect(isMobileWorkspace({ viewportWidth: 599, pointerCoarse: false })).toBe(true);
     expect(isMobileWorkspace({ viewportWidth: 1280, pointerCoarse: true })).toBe(true);
     // Touch laptops (wide screen + fine mouse/trackpad primary pointer) keep the desktop layout
+    expect(isMobileWorkspace({ viewportWidth: 600, pointerCoarse: false })).toBe(false);
     expect(isMobileWorkspace({ viewportWidth: 1024, pointerCoarse: false })).toBe(false);
     expect(isMobileWorkspace({ viewportWidth: 1440, pointerCoarse: false })).toBe(false);
   });

@@ -228,7 +228,7 @@ export function ThemeProvider({ children }: { readonly children: ReactNode }) {
     }
     const metaThemeColor = document.querySelector('meta[name="theme-color"]');
     if (metaThemeColor) {
-      const isNarrow = typeof window !== 'undefined' && window.innerWidth < 1024;
+      const isNarrow = typeof window !== 'undefined' && window.innerWidth < 600;
       metaThemeColor.setAttribute(
         'content',
         resolvedTheme === 'win95'

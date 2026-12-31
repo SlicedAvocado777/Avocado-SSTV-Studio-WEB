@@ -209,15 +209,58 @@ export const ComposerStage = forwardRef<ComposerStageHandle, ComposerStageProps>
       scaleYToStage,
     };
 
+    const oscRef = useRef<{
+      lastW: number;
+      prevW: number;
+      lastAtMs: number;
+      lockedMaxW: number | null;
+    }>({ lastW: 0, prevW: 0, lastAtMs: 0, lockedMaxW: null });
+
+    // Release scrollbar-bounce width lock when artboard aspect or manual height changes
+    useEffect(() => {
+      oscRef.current.lockedMaxW = null;
+    }, [logical.width, logical.height, maxDisplayHeightPx]);
+
     useEffect(() => {
       const el = wrapperRef.current;
       if (!el) return;
       const update = () => {
         const w = el.clientWidth;
-        if (w > 0) setContainerWidth(w);
+        if (w <= 0) return;
+
+        const now = performance.now();
+        const st = oscRef.current;
+
+        if (w !== st.lastW) {
+          // Detect rapid 2-state A -> B -> A oscillation caused by a vertical scrollbar
+          // toggling on/off at borderline viewport heights, and latch to the narrower width.
+          const delta = Math.abs(w - st.lastW);
+          if (
+            w === st.prevW &&
+            delta >= 8 &&
+            delta <= 24 &&
+            now - st.lastAtMs < 300
+          ) {
+            st.lockedMaxW = Math.min(w, st.lastW);
+          } else if (
+            st.lockedMaxW !== null &&
+            (w < st.lockedMaxW || w > st.lockedMaxW + 24)
+          ) {
+            st.lockedMaxW = null;
+          }
+
+          st.prevW = st.lastW;
+          st.lastW = w;
+          st.lastAtMs = now;
+        }
+
+        const effectiveW = st.lockedMaxW !== null ? Math.min(w, st.lockedMaxW) : w;
+        setContainerWidth((prev) => (prev === effectiveW ? prev : effectiveW));
       };
       const onResize = () => {
+        oscRef.current.lockedMaxW = null;
         setViewportHeight(window.innerHeight);
+        update();
       };
       update();
       const ro = new ResizeObserver(update);

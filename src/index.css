@@ -1,6 +1,10 @@
 @import "tailwindcss";
 @import "./theme/win95.css";
 
+@theme {
+  --breakpoint-desk: 37.5rem;
+}
+
 @font-face {
   font-family: "Cubic 11";
   src: url("./assets/fonts/Cubic_11.woff2") format("woff2");

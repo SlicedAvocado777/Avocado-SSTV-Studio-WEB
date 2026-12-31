@@ -1729,30 +1729,30 @@ export function ComposerWorkspace({
       )}
 
       <div className={isMobile ? 'flex flex-col gap-2' : 'flex flex-wrap items-stretch gap-2'}>
-        <button
-          type="button"
-          disabled={isEncoding}
-          onClick={() => void handleToggleTransmit()}
-          className={`touch-target flex items-center justify-center gap-2 rounded-[2px] border px-4 text-xs tracking-[0.1em] transition-opacity duration-300 ${
-            isMobile ? 'w-full' : 'flex-1'
-          } ${
-            txProgress.isPlaying
-              ? 'border-[var(--accent-terracotta)] bg-[var(--accent-terracotta)] text-[var(--accent-on-solid)]'
-              : 'border-[var(--accent-moss)] bg-[var(--accent-moss)] text-[var(--accent-on-solid)] hover:opacity-90'
-          } disabled:opacity-50`}
-        >
-          {txProgress.isPlaying ? (
-            <>
-              <Square size={13} strokeWidth={1.6} />
-              {t.composer.stopPlayback}
-            </>
-          ) : (
-            <>
-              <Play size={13} strokeWidth={1.6} />
-              {isEncoding ? t.composer.encoding : t.composer.transmitNow}
-            </>
-          )}
-        </button>
+        {!isMobile && (
+          <button
+            type="button"
+            disabled={isEncoding}
+            onClick={() => void handleToggleTransmit()}
+            className={`touch-target flex flex-1 items-center justify-center gap-2 rounded-[2px] border px-4 text-xs tracking-[0.1em] transition-opacity duration-300 ${
+              txProgress.isPlaying
+                ? 'border-[var(--accent-terracotta)] bg-[var(--accent-terracotta)] text-[var(--accent-on-solid)]'
+                : 'border-[var(--accent-moss)] bg-[var(--accent-moss)] text-[var(--accent-on-solid)] hover:opacity-90'
+            } disabled:opacity-50`}
+          >
+            {txProgress.isPlaying ? (
+              <>
+                <Square size={13} strokeWidth={1.6} />
+                {t.composer.stopPlayback}
+              </>
+            ) : (
+              <>
+                <Play size={13} strokeWidth={1.6} />
+                {isEncoding ? t.composer.encoding : t.composer.transmitNow}
+              </>
+            )}
+          </button>
+        )}
 
         <div className={isMobile ? 'flex w-full items-stretch gap-2' : 'contents'}>
           {/* Live TX Speaker Playback Volume Button & Popover Slider (default 50% on every load) */}
@@ -1842,13 +1842,39 @@ export function ComposerWorkspace({
         }}
       />
 
-      {/* Protocol Switch + Title + Mode Selector + NTSC Quick Button + Undo/Redo */}
+      {/* Protocol Switch + Title + Quick TX Button + Mode Selector + NTSC Quick Button + Undo/Redo */}
       <WorkspaceHeader
         protocol={protocol}
         onChangeProtocol={onChangeProtocol}
         eyebrow={isAvoxa ? t.avoxa.txEyebrow : isWefax ? t.wefax.txEyebrow : t.composer.eyebrow}
         title={isAvoxa ? t.avoxa.txTitle : isWefax ? t.wefax.txTitle : t.composer.title}
       >
+        {!isMobile && (
+          <button
+            type="button"
+            disabled={isEncoding}
+            data-w95-primary-action="true"
+            onClick={() => void handleToggleTransmit()}
+            className={`touch-target flex items-center justify-center gap-1.5 rounded-[2px] border px-3 text-xs tracking-[0.08em] transition-opacity duration-300 ${
+              txProgress.isPlaying
+                ? 'border-[var(--accent-terracotta)] bg-[var(--accent-terracotta)] text-[var(--accent-on-solid)]'
+                : 'border-[var(--accent-moss)] bg-[var(--accent-moss)] text-[var(--accent-on-solid)] hover:opacity-90'
+            } disabled:opacity-50`}
+          >
+            {txProgress.isPlaying ? (
+              <>
+                <Square size={13} strokeWidth={1.6} />
+                {t.composer.stopPlayback}
+              </>
+            ) : (
+              <>
+                <Play size={13} strokeWidth={1.6} />
+                {isEncoding ? t.composer.encoding : t.composer.transmitNow}
+              </>
+            )}
+          </button>
+        )}
+
         {isAvoxa ? (
           <AvoxaModeControls
             modeId={avoxaModeId}
@@ -1941,8 +1967,8 @@ export function ComposerWorkspace({
       {/* Main Content Grid */}
       <div
         data-w95-encode-grid="true"
-        className={`grid gap-7 ${
-          isMobile ? 'grid-cols-1' : 'lg:grid-cols-[minmax(0,1fr)_340px]'
+        className={`grid gap-3 md:gap-5 lg:gap-7 ${
+          isMobile ? 'grid-cols-1' : 'desk:grid-cols-[minmax(0,1fr)_clamp(215px,37%,340px)]'
         }`}
       >
         <div className="space-y-4">
@@ -1994,7 +2020,7 @@ export function ComposerWorkspace({
         {!isMobile && (
           <aside
             data-w95-inspector="true"
-            className="border-t border-[var(--border-hairline)] pt-4 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0"
+            className="border-t border-[var(--border-hairline)] pt-4 desk:border-l desk:border-t-0 desk:pl-4 desk:pt-0 md:pl-5 lg:pl-6"
           >
             <div
               data-w95-desktop-tabs="true"
@@ -2062,12 +2088,43 @@ export function ComposerWorkspace({
       {/* Mobile Bottom Action Bar + Slide-up Bottom Sheet Drawer */}
       {isMobile && (
         <>
-          <div className="h-16" aria-hidden="true" />
+          <div className="h-[112px]" aria-hidden="true" />
           <div
             data-w95-encode-dock="true"
             className="fixed inset-x-0 bottom-0 z-20 border-t border-[var(--border-hairline)] bg-[var(--bg-paper)] safe-bottom"
           >
-            <div className="grid grid-cols-3 divide-x divide-[var(--border-hairline)]">
+            <div
+              data-w95-encode-dock-tx="true"
+              className="border-b border-[var(--border-hairline)] px-3 py-1.5"
+            >
+              <button
+                type="button"
+                disabled={isEncoding}
+                data-w95-dock-tx-btn="true"
+                onClick={() => void handleToggleTransmit()}
+                className={`touch-target flex w-full items-center justify-center gap-2 rounded-[2px] border px-4 text-xs tracking-[0.1em] transition-opacity duration-300 ${
+                  txProgress.isPlaying
+                    ? 'border-[var(--accent-terracotta)] bg-[var(--accent-terracotta)] text-[var(--accent-on-solid)]'
+                    : 'border-[var(--accent-moss)] bg-[var(--accent-moss)] text-[var(--accent-on-solid)] hover:opacity-90'
+                } disabled:opacity-50`}
+              >
+                {txProgress.isPlaying ? (
+                  <>
+                    <Square size={13} strokeWidth={1.6} />
+                    {t.composer.stopPlayback}
+                  </>
+                ) : (
+                  <>
+                    <Play size={13} strokeWidth={1.6} />
+                    {isEncoding ? t.composer.encoding : t.composer.transmitNow}
+                  </>
+                )}
+              </button>
+            </div>
+            <div
+              data-w95-encode-dock-tabs="true"
+              className="grid grid-cols-3 divide-x divide-[var(--border-hairline)]"
+            >
               <button
                 type="button"
                 aria-pressed={mobileSheet === 'layers'}

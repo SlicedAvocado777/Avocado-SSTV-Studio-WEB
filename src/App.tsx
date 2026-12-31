@@ -49,7 +49,7 @@ export function App() {
     <div
       className={
         isDesktopAdjustSingleScreen
-          ? 'mx-auto w-full lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-hidden'
+          ? 'mx-auto w-full desk:flex desk:min-h-0 desk:flex-1 desk:flex-col desk:overflow-hidden'
           : 'mx-auto w-full'
       }
     >
@@ -133,7 +133,7 @@ export function App() {
         <div
           className={
             isDesktopAdjustSingleScreen
-              ? 'min-w-0 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-hidden'
+              ? 'min-w-0 desk:flex desk:min-h-0 desk:flex-1 desk:flex-col desk:overflow-hidden'
               : 'min-w-0'
           }
         >
@@ -194,7 +194,7 @@ export function App() {
       ) : (
         <div
           className={`flex min-h-[100dvh] flex-col bg-[var(--bg-paper)] text-[var(--ink-primary)] ${
-            isDesktopAdjustSingleScreen ? 'lg:h-[100dvh] lg:overflow-hidden' : ''
+            isDesktopAdjustSingleScreen ? 'desk:h-[100dvh] desk:overflow-hidden' : ''
           }`}
         >
           <HeaderBar
@@ -209,7 +209,7 @@ export function App() {
           <main
             className={`mx-auto w-full flex-1 ${
               isDesktopAdjustSingleScreen
-                ? 'max-w-none px-3 py-2.5 lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden lg:px-4 lg:py-3'
+                ? 'max-w-none px-3 py-2.5 desk:flex desk:min-h-0 desk:flex-col desk:overflow-hidden desk:px-4 desk:py-3'
                 : showAdjust || !isMobile
                   ? 'safe-x max-w-[1080px] py-5'
                   : 'safe-x max-w-[1080px] py-8 md:py-12'

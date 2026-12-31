@@ -1061,7 +1061,7 @@ export function DecoderWorkspace({
     ) : isWefax ? (
       <div
         data-w95-telemetry="true"
-        className="grid grid-cols-2 gap-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-2.5 text-xs sm:grid-cols-4"
+        className="grid grid-cols-2 gap-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-2.5 text-xs lg:grid-cols-4"
       >
         <div>
           <div className="text-[10px] tracking-wider text-[var(--ink-secondary)]">
@@ -1109,7 +1109,7 @@ export function DecoderWorkspace({
     ) : (
       <div
         data-w95-telemetry="true"
-        className="grid grid-cols-2 gap-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-2.5 text-xs sm:grid-cols-4"
+        className="grid grid-cols-2 gap-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-2.5 text-xs lg:grid-cols-4"
       >
       <div>
         <div className="text-[10px] tracking-wider text-[var(--ink-secondary)]">{t.decoder.telemetryModeVis}</div>
@@ -1922,7 +1922,7 @@ export function DecoderWorkspace({
       {!isMobile ? (
         <div
           data-w95-decode-grid="true"
-          className="grid grid-cols-1 gap-6 lg:grid-cols-[60fr_40fr]"
+          className="grid grid-cols-1 gap-3 desk:grid-cols-[minmax(0,55fr)_minmax(240px,45fr)] md:gap-5 lg:gap-6"
         >
           {/* Left Column (60%): Live SSTV Scan Canvas + Telemetry + Mode Controls */}
           <div className="flex min-w-0 flex-col gap-3">
@@ -1951,7 +1951,7 @@ export function DecoderWorkspace({
           {/* Right Column (40%): VU Meter + Spectrum/Waterfall + Gain/File + Scrollable Gallery */}
           <div
             data-w95-decode-right="true"
-            className="flex min-w-0 flex-col gap-3 lg:border-l lg:border-[var(--border-hairline)] lg:pl-6"
+            className="flex min-w-0 flex-col gap-3 desk:border-l desk:border-[var(--border-hairline)] desk:pl-4 md:pl-5 lg:pl-6"
           >
             <SpectrumWaterfall
               subscribeSpectrum={subscribeSpectrum}

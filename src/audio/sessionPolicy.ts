@@ -4,7 +4,7 @@
 
 export type WorkspaceMode = 'encode' | 'decode' | 'adjust';
 
-export const MOBILE_MEDIA_QUERY = '(max-width: 1023px), (pointer: coarse)';
+export const MOBILE_MEDIA_QUERY = '(max-width: 599px), (pointer: coarse)';
 
 export interface DeviceViewportInput {
   readonly viewportWidth: number;
@@ -12,11 +12,11 @@ export interface DeviceViewportInput {
 }
 
 /**
- * Pure check matching `(max-width: 1023px) or (pointer: coarse)`.
- * Touch laptops (width >= 1024 and pointer: fine) keep the desktop layout.
+ * Pure check matching `(max-width: 599px) or (pointer: coarse)`.
+ * Touch laptops (>= 600px with fine primary pointer) keep the desktop layout.
  */
 export function isMobileWorkspace(input: DeviceViewportInput): boolean {
-  return input.viewportWidth <= 1023 || input.pointerCoarse;
+  return input.viewportWidth <= 599 || input.pointerCoarse;
 }
 
 export interface WorkspaceTransitionPlan {

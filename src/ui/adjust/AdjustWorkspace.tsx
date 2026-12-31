@@ -120,8 +120,8 @@ const savedAvoxaAdjustments = (item: CapturedGalleryItem): AvoxaAdjustments => (
 
 const ADJUST_RIGHT_WIDTH_KEY = 'sstv-studio-adjust-right-px';
 const DEFAULT_RIGHT_PANE_PX = 360;
-const MIN_RIGHT_PANE_PX = 300;
-const MIN_LEFT_PANE_PX = 360;
+const MIN_RIGHT_PANE_PX = 230;
+const MIN_LEFT_PANE_PX = 240;
 
 function loadSavedRightPanePx(): number {
   if (typeof window === 'undefined') return DEFAULT_RIGHT_PANE_PX;
@@ -534,7 +534,7 @@ export function AdjustWorkspace({
         (Number.parseFloat(style.paddingBottom) || 0);
       const w = Math.max(0, Math.floor(el.clientWidth - padX));
       const h = Math.max(0, Math.floor(el.clientHeight - padY));
-      const isDesktop = window.innerWidth >= 1024;
+      const isDesktop = window.innerWidth >= 600;
       setPreviewBoxSize((prev) =>
         prev.width === w && prev.height === h && prev.isDesktop === isDesktop
           ? prev
@@ -890,7 +890,7 @@ export function AdjustWorkspace({
         }}
         onDragLeave={() => setIsDragOver(false)}
         onDrop={handleDrop}
-        className="flex flex-col gap-5 fade-in-subtle lg:h-full lg:min-h-0"
+        className="flex flex-col gap-5 fade-in-subtle desk:h-full desk:min-h-0"
       >
         {hiddenFileInput}
         {renderDecodedPickerDrawer()}
@@ -1344,8 +1344,8 @@ export function AdjustWorkspace({
     previewZoomMode === 'fit'
       ? 'overflow-hidden'
       : previewZoomMode === 'fill'
-        ? 'max-h-[64dvh] overflow-y-auto overflow-x-hidden overscroll-contain lg:max-h-none'
-        : 'max-h-[64dvh] overflow-auto overscroll-contain lg:max-h-none';
+        ? 'max-h-[64dvh] overflow-y-auto overflow-x-hidden overscroll-contain desk:max-h-none'
+        : 'max-h-[64dvh] overflow-auto overscroll-contain desk:max-h-none';
 
   const previewCanvasWrapperStyle =
     previewZoomMode === 'actual'
@@ -1379,24 +1379,24 @@ export function AdjustWorkspace({
       }}
       onDragLeave={() => setIsDragOver(false)}
       onDrop={handleDrop}
-      className="flex flex-col gap-3 fade-in-subtle lg:h-full lg:min-h-0 lg:overflow-hidden"
+      className="flex flex-col gap-3 fade-in-subtle desk:h-full desk:min-h-0 desk:overflow-hidden"
     >
       {hiddenFileInput}
       {renderDecodedPickerDrawer()}
 
-      {/* Mobile Source Switcher Row (shown above preview on <1024px so mobile users don't scroll down to switch) */}
-      {renderSourceButtons('lg:hidden')}
+      {/* Mobile Source Switcher Row (shown above preview on <680px so mobile users don't scroll down to switch) */}
+      {renderSourceButtons('desk:hidden')}
 
       {/* Main Desktop Full-Width Viewport-Locked Resizable Split Pane (default ~76:24 / 360px right) */}
       <div
         ref={splitContainerRef}
         style={{ '--adjust-right-w': `${clampedRightPanePx}px` } as CSSProperties}
-        className={`flex flex-col gap-4 lg:min-h-0 lg:flex-1 lg:flex-row lg:gap-0 lg:overflow-hidden ${
+        className={`flex flex-col gap-4 desk:min-h-0 desk:flex-1 desk:flex-row desk:gap-0 desk:overflow-hidden ${
           isDragOver ? 'ring-1 ring-[var(--accent-moss)]' : ''
         }`}
       >
         {/* Left Column: Borderless Ultra-Compact Single-Line Header + Full-Bleed Direct Canvas Preview */}
-        <div className="flex min-w-0 flex-col lg:h-full lg:min-h-0 lg:flex-1 lg:overflow-hidden">
+        <div className="flex min-w-0 flex-col desk:h-full desk:min-h-0 desk:flex-1 desk:overflow-hidden">
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
               <h3 className="font-editorial truncate text-base text-[var(--ink-primary)] sm:text-lg">
@@ -1447,7 +1447,7 @@ export function AdjustWorkspace({
           <div
             ref={previewBoxRef}
             data-w95-canvas-frame="true"
-            className={`mt-2 flex border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)] p-2 sm:p-2.5 lg:min-h-0 lg:flex-1 ${previewBoxOverflowClass}`}
+            className={`mt-2 flex border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)] p-2 sm:p-2.5 desk:min-h-0 desk:flex-1 ${previewBoxOverflowClass}`}
           >
             <div
               className="relative m-auto"
@@ -1553,7 +1553,7 @@ export function AdjustWorkspace({
               persistRightPanePx(DEFAULT_RIGHT_PANE_PX);
             }
           }}
-          className="group hidden w-4 shrink-0 cursor-col-resize select-none items-center justify-center focus:outline-none lg:flex"
+          className="group hidden w-4 shrink-0 cursor-col-resize select-none items-center justify-center focus:outline-none desk:flex"
         >
           <span
             aria-hidden="true"
@@ -1576,11 +1576,11 @@ export function AdjustWorkspace({
         {/* Right Column (Desktop Resizable, default 360px): Independent Scroll Container */}
         <div
           data-w95-modal-body="true"
-          className="min-w-0 lg:h-full lg:w-[var(--adjust-right-w)] lg:min-h-0 lg:shrink-0 lg:overflow-y-auto lg:overscroll-contain"
+          className="min-w-0 desk:h-full desk:w-[var(--adjust-right-w)] desk:min-h-0 desk:shrink-0 desk:overflow-y-auto desk:overscroll-contain"
         >
-          <div className="flex flex-col gap-3.5 lg:min-h-full lg:pr-1">
+          <div className="flex flex-col gap-3.5 desk:min-h-full desk:pr-1">
             {/* Desktop Top Bar inside Right Controls: [Select Decoded] [Import Image] */}
-            <div className="hidden lg:block">{renderSourceButtons()}</div>
+            <div className="hidden desk:block">{renderSourceButtons()}</div>
 
             {/* AVOXA detail controls, or Geometry & Slant Rescue Controls */}
             {isAvoxa ? (
@@ -1662,7 +1662,7 @@ export function AdjustWorkspace({
                 </div>
               </div>
 
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
+              <div className="grid grid-cols-1 gap-4">
                 {/* Slant Correction (ppm, works for BOTH raw-frequency & pixel-domain!) */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
@@ -2256,7 +2256,7 @@ export function AdjustWorkspace({
             </div>
 
             {/* Export & Utility Actions */}
-            <div className="flex flex-col gap-2 lg:mt-auto lg:pt-1">
+            <div className="flex flex-col gap-2 desk:mt-auto desk:pt-1">
               {shareSupported && (
                 <button
                   type="button"

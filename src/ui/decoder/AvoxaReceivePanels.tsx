@@ -51,7 +51,7 @@ export function AvoxaTelemetryStrip({ status }: { readonly status: AvoxaDecoderS
   return (
     <div
       data-w95-telemetry="true"
-      className="grid grid-cols-2 gap-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-2.5 text-xs sm:grid-cols-4"
+      className="grid grid-cols-2 gap-2.5 border border-[var(--border-hairline)] bg-[var(--bg-linen)] p-2.5 text-xs lg:grid-cols-4"
     >
       {cells.map(({ label, value, dot }) => (
         <div key={label} className="min-w-0">

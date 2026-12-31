@@ -164,7 +164,7 @@
     inset -2px -2px 0 #808080;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 599px) {
   .w95-confirm-box,
   .w95-about-box {
     font-family: "Pixelated MS Sans Serif", "Cubic 11", "MS Sans Serif", "Tahoma", "PMingLiU", "Noto Sans TC", sans-serif;
@@ -315,7 +315,7 @@ html[data-theme="win95"] {
   --font-mono: "Pixelated MS Sans Serif", "Fixedsys", "Courier New", "Consolas", "Noto Sans TC", ui-monospace, monospace;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 599px) {
   html[data-theme="win95"] {
     --w95-fs: 13px;
     --w95-lh: 18px;
@@ -414,13 +414,13 @@ html[data-theme="win95"] .fade-in-subtle {
  * all 0..255 levels). Because #root is strictly 100vw x 100vh with overflow: hidden on desktop,
  * all position: fixed children remain anchored identically to the viewport, while Blink sets
  * LCDTextDisallowedReason::kPixelOrColorEffect even across partial dirty-rect repaints. */
-@media (min-width: 1024px) {
+@media (min-width: 600px) {
   html[data-theme="win95"] #root {
     filter: contrast(1.001);
   }
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 599px) {
   html[data-theme="win95"],
   html[data-theme="win95"] body {
     height: auto;
@@ -463,7 +463,7 @@ html[data-theme="win95"] *::after {
 
 /* On Retina mobile (<1024px) where --w95-fs is 12.5-13px (scaled from 11px native grid),
  * disable CoreText 1-bit pixel dropping so regular MS Sans Serif strokes stay solid & legible. */
-@media (max-width: 1023px) {
+@media (max-width: 599px) {
   html[data-theme="win95"],
   html[data-theme="win95"] body,
   html[data-theme="win95"] *,
@@ -551,7 +551,7 @@ html[data-theme="win95"] .w95-confirm-btn {
   z-index: 1;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 599px) {
   .w95-desk-icons { display: none; }
 }
 
@@ -781,7 +781,6 @@ html[data-theme="win95"] .w95-confirm-btn {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   padding: 12px 14px 18px;
   user-select: text;
@@ -791,7 +790,6 @@ html[data-theme="win95"] .w95-confirm-btn {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  scrollbar-gutter: auto;
   padding: 10px;
 }
 
@@ -1471,7 +1469,7 @@ html[data-theme="win95"] [data-w95-toast="true"] {
 }
 
 /* Crisp compact sizing: Desktop matches 06-windows95-classic.html (23-24px), Mobile matches 06-windows95-mobile.html (34-38px) */
-@media (min-width: 1024px) {
+@media (min-width: 600px) {
   html[data-theme="win95"] .touch-target {
     min-width: auto;
     min-height: 24px;
@@ -1555,11 +1553,11 @@ html[data-theme="win95"] [data-w95-toast="true"] {
 
   /* Preserve left/right two-column proportion on Encode page when maximized */
   html[data-theme="win95"] .w95-window.is-maximized [data-w95-encode-grid="true"] {
-    grid-template-columns: minmax(0, 69fr) minmax(340px, 31fr);
+    grid-template-columns: minmax(0, 69fr) minmax(215px, 31fr);
   }
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 599px) {
   html[data-theme="win95"] .touch-target {
     min-width: 34px;
     min-height: 36px;
@@ -1861,21 +1859,26 @@ html[data-theme="win95"] [data-w95-desktop-tabs="true"] {
   z-index: 2;
   border: 0 !important;
   margin-bottom: 0 !important;
-  padding: 0;
+  padding: 0 2px;
   gap: 0;
   align-items: flex-end;
 }
 
+/* Authentic Windows 95 SysTabControl32 Property Sheet Tabs (matching Display Properties) */
 html[data-theme="win95"] [data-w95-tab-btn="true"] {
   position: relative;
   z-index: 1;
-  min-height: 24px !important;
+  flex: 0 0 auto !important;
+  white-space: nowrap;
+  height: 20px !important;
+  min-height: 20px !important;
   margin-top: 2px;
   margin-bottom: 0;
-  padding: 3px 8px !important;
+  padding: 1px 8px 2px !important;
   background: var(--w95-face) !important;
   color: var(--w95-ink) !important;
-  border-radius: 0 !important;
+  font-weight: 400 !important;
+  border-radius: 3px 3px 0 0 !important;
   box-shadow:
     inset 1px 1px 0 var(--w95-hi),
     inset -1px 0 0 var(--w95-sh-dark),
@@ -1887,13 +1890,18 @@ html[data-theme="win95"] [data-w95-tab-btn="true"] > span {
   display: none;
 }
 
+/* Active tab rises 2px taller, expands 2px wider on both sides (+2px pad / -2px margin = 0 layout shift),
+ * and merges seamlessly into the property page below. */
 html[data-theme="win95"] [data-w95-tab-btn="true"][data-active="true"] {
   z-index: 3;
+  height: 24px !important;
+  min-height: 24px !important;
   margin-top: 0;
   margin-bottom: -2px;
-  padding-top: 5px !important;
-  padding-bottom: 5px !important;
-  font-weight: 700 !important;
+  margin-left: -2px;
+  margin-right: -2px;
+  padding: 1px 10px 5px !important;
+  font-weight: 400 !important;
 }
 
 /* Native Windows 9x Property Sheet tabs have no sunken :active press animation */
@@ -1958,7 +1966,7 @@ html[data-theme="win95"] button[data-w95-icon-xs="true"] {
   color: var(--w95-ink) !important;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 599px) {
   html[data-theme="win95"] button[data-w95-icon-xs="true"] {
     width: 28px !important;
     height: 28px !important;
@@ -1975,12 +1983,24 @@ html[data-theme="win95"] [data-w95-encode-dock="true"] {
   padding: 4px 5px calc(4px + env(safe-area-inset-bottom, 0px)) !important;
 }
 
-html[data-theme="win95"] [data-w95-encode-dock="true"] > div {
+html[data-theme="win95"] [data-w95-encode-dock-tx="true"] {
+  border: 0 !important;
+  padding: 0 0 4px 0 !important;
+}
+
+html[data-theme="win95"] [data-w95-dock-tx-btn="true"] {
+  min-height: 36px !important;
+  padding: 4px 8px !important;
+  font-weight: 700 !important;
+  border: 0 !important;
+}
+
+html[data-theme="win95"] [data-w95-encode-dock-tabs="true"] {
   gap: 3px;
 }
 
-html[data-theme="win95"] [data-w95-encode-dock="true"] button {
-  min-height: 38px !important;
+html[data-theme="win95"] [data-w95-encode-dock-tabs="true"] button {
+  min-height: 36px !important;
   padding: 4px 6px !important;
   font-weight: 700 !important;
   background: var(--w95-face) !important;
@@ -1988,7 +2008,7 @@ html[data-theme="win95"] [data-w95-encode-dock="true"] button {
   border: 0 !important;
 }
 
-html[data-theme="win95"] [data-w95-encode-dock="true"] button[aria-pressed="true"] {
+html[data-theme="win95"] [data-w95-encode-dock-tabs="true"] button[aria-pressed="true"] {
   background: var(--w95-sel-bg) !important;
   color: var(--w95-sel-ink) !important;
 }
@@ -2112,7 +2132,7 @@ html[data-theme="win95"] input[type="checkbox"] {
   flex-shrink: 0;
 }
 
-@media (max-width: 1023px), (pointer: coarse) {
+@media (max-width: 599px), (pointer: coarse) {
   html[data-theme="win95"] input[type="checkbox"] {
     width: 15px;
     height: 15px;
@@ -2183,7 +2203,7 @@ html[data-theme="win95"] input[type="range"]::-moz-focus-outer {
   border: 0;
 }
 
-@media (max-width: 1023px), (pointer: coarse) {
+@media (max-width: 599px), (pointer: coarse) {
   html[data-theme="win95"] input[type="range"]::-webkit-slider-thumb {
     width: 18px;
     height: 26px;
@@ -2308,7 +2328,7 @@ html[data-theme="win95"] [data-w95-menu="true"] button.w95-ctx-item.is-active {
   outline: none !important;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 599px) {
   html[data-theme="win95"] [data-w95-menu="true"] button.w95-ctx-item {
     min-height: 30px !important;
     height: auto;
@@ -2361,9 +2381,9 @@ html[data-theme="win95"] [data-w95-modal-head="true"] span {
 }
 
 /* Mobile Win95 Floating Slide-Up Sheet (above bottom dock, matching 06-windows95-mobile.html) */
-@media (max-width: 1023px) {
+@media (max-width: 599px) {
   html[data-theme="win95"] [data-w95-sheet-backdrop="true"] {
-    padding: 0 6px calc(48px + env(safe-area-inset-bottom, 0px));
+    padding: 0 6px calc(88px + env(safe-area-inset-bottom, 0px));
   }
 
   html[data-theme="win95"] [data-w95-sheet="true"] {
@@ -2431,7 +2451,7 @@ html[data-theme="win95"] [data-w95-toast="true"] {
   box-shadow: none !important;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 599px) {
   html[data-theme="win95"] [data-w95-toast="true"] {
     top: calc(92px + env(safe-area-inset-top, 0px));
     bottom: auto;
@@ -2508,7 +2528,7 @@ html[data-theme="win95"] [data-w95-modal-body="true"]:not([data-w95-custom-sb="t
 }
 
 /* Mobile (<1024px) Interactive Win9x Scrollbar Rail (replaces iOS Safari floating scrollbar on modals/sheets/drawers) */
-@media (max-width: 1023px) {
+@media (max-width: 599px) {
   html[data-theme="win95"] [data-w95-custom-sb="true"] {
     scrollbar-width: none !important;
     -ms-overflow-style: none !important;

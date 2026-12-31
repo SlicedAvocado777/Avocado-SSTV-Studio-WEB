@@ -338,12 +338,12 @@ export function SpectrumWaterfall({
       className="space-y-2 border border-[var(--border-hairline)] bg-[var(--bg-paper)] p-3"
     >
       {/* Top VU Meter, Sample Rate & Clipping Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] tabular-nums">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] tabular-nums">
+        <div className="flex min-w-[156px] flex-1 items-center gap-2">
           <span className="shrink-0 tracking-wider text-[var(--ink-secondary)]">VU</span>
           <div
             data-w95-vu-track="true"
-            className="relative h-1.5 min-w-[44px] flex-1 bg-[var(--border-hairline)]"
+            className="relative h-1.5 min-w-[36px] flex-1 bg-[var(--border-hairline)]"
           >
             <div
               data-w95-vu-fill="true"
@@ -360,12 +360,12 @@ export function SpectrumWaterfall({
           <span className="shrink-0 whitespace-nowrap text-[var(--ink-secondary)]">
             {(sampleRate / 1000).toFixed(1)} kHz
           </span>
-          <span className="w-12 shrink-0 text-right text-[var(--ink-secondary)]">
+          <span className="shrink-0 whitespace-nowrap text-right text-[var(--ink-secondary)]">
             {active ? `${vu.rmsDb.toFixed(0)} dB` : '-- dB'}
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <span className="text-[var(--ink-secondary)]">
             {formatMessage(t.spectrum.peakLabel, {
               value: active && vu.peakHz > 0 ? `${Math.round(vu.peakHz)} Hz` : '---',

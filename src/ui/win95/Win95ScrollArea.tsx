@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTheme } from '../../theme';
 
-const MOBILE_WIN95_MQ = '(max-width: 1023px)';
+const MOBILE_WIN95_MQ = '(max-width: 599px)';
 const MIN_THUMB_HEIGHT = 24;
 const ARROW_TAP_STEP = 44;
 const ARROW_HOLD_DELAY_MS = 280;
