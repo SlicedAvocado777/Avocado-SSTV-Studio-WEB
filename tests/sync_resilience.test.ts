@@ -787,20 +787,13 @@ describe('Real-Time Auto Sync, Dynamic Slant, Flywheel & Lossless Redraw', () =>
       const noisy = addAwgn(audio, -5, 77);
       noisy.set(audio.subarray(0, Math.round(1.1 * sampleRate))); // the header gets through
       const frame = decodeSstvOffline(noisy, sampleRate)!;
-      const phaseMs = getDefaultPhaseOffsetMs(mode);
       const found = estimateStraightSlant(frame);
       expect(Math.abs(found.slantPpm - ppm)).toBeLessThan(30);
-      expect(Math.abs(found.phaseMs - phaseMs)).toBeLessThan(1);
+      expect(Math.abs(found.phaseMs)).toBeLessThan(1); // the picture starts at its left edge
 
       const mae = (image: ImageBuffer): number => compareImages(refImg, image).mae;
       const received = mae(redrawDecodedFrame(frame, { slantPpm: frame.slantPpm, phaseMs: 0 }));
-      const straight = mae(
-        redrawDecodedFrame(frame, {
-          slantPpm: found.slantPpm,
-          phaseMs: found.phaseMs - phaseMs,
-          straighten: true,
-        }),
-      );
+      const straight = mae(redrawDecodedFrame(frame, { ...found, straighten: true }));
       expect(straight).toBeLessThan(received - 10);
     }
   });

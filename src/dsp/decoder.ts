@@ -17,7 +17,6 @@ import {
   VIS_TOTAL_BITS,
   computeVisEvenParity,
   freqToLevel,
-  getDefaultPhaseOffsetMs,
   getFrameCount,
   getModeByVisCode,
 } from './modes';
@@ -2735,8 +2734,7 @@ export function estimateStraightSlant(frame: DecodedFrame): { slantPpm: number; 
   const lines = getFrameCount(mode);
   const size = rawFrequencies.length;
   const receivedLines = Math.min(lines, (size - frame.anchorSample) / lineSamples);
-  const defaultPhaseMs = getDefaultPhaseOffsetMs(mode);
-  const unchanged = { slantPpm: frame.slantPpm, phaseMs: defaultPhaseMs };
+  const unchanged = { slantPpm: frame.slantPpm, phaseMs: 0 };
   if (receivedLines < 8) return unchanged;
 
   const sync = new Float64Array(size + 1);
@@ -2793,7 +2791,7 @@ export function estimateStraightSlant(frame: DecodedFrame): { slantPpm: number; 
   }
   return {
     slantPpm: (best.drift / ((lines - 1) * lineSamples)) * 1e6,
-    phaseMs: defaultPhaseMs + best.offset / spms,
+    phaseMs: best.offset / spms,
   };
 }
 
