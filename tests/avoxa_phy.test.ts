@@ -357,6 +357,24 @@ describe('Avoxa Phase 1: UW-SC-FDE Physical Layer, Sync, Equalizer & FEC', () =>
       expect(frameSnrs(rx).filter((v) => v > 6).length).toBeGreaterThanOrEqual(totalFrames - 4);
     });
 
+    it('re-anchors after several long losses that add up', () => {
+      const audio = simulateImpairedChannel(tx, 48000, { seed: 14, snrDb3kHz: 14, clockDriftPpm: -80 });
+      const lost = Math.round(0.07 * 48000);
+      const cuts = [0.25, 0.5, 0.75].map((part) => Math.floor(audio.length * part));
+      const gapped = new Float32Array(audio.length - cuts.length * lost);
+      let from = 0;
+      let to = 0;
+      for (const end of [...cuts, audio.length]) {
+        gapped.set(audio.subarray(from, end), to);
+        to += end - from;
+        from = end + lost;
+      }
+      const rx = receive(gapped)!;
+      expect(rx.frames.length).toBeGreaterThanOrEqual(totalFrames - 2);
+      // One damaged block per loss, plus some room for noise
+      expect(frameSnrs(rx).filter((v) => v > 6).length).toBeGreaterThanOrEqual(totalFrames - 6);
+    });
+
     it('handles real sound-card clock errors beyond 600 ppm', () => {
       for (const ppm of [900, -1400]) {
         const rx = receive(simulateImpairedChannel(tx, 48000, { seed: 12, snrDb3kHz: 20, clockDriftPpm: ppm }))!;

@@ -473,7 +473,7 @@ The sound cards of both sides never run at exactly the same speed. The receiver 
 
 Three cases do not fit a straight line and are handled separately:
 
-- **Lost or repeated audio:** a lasting jump of up to 33 ms starts a new section.
+- **Lost or repeated audio:** a lasting jump of up to 75 ms starts a new section.
 - **Slowly changing clock:** the deviation from the line is tracked block by block and the signal is resampled. The result is used only if it carries at least 10% more information.
 - **Audio devices that are still settling:** if more than 10% of the blocks are unusable, a much freer search follows changes of up to about 15000 ppm. It has to win by at least 20%.
 

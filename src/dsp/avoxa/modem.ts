@@ -1156,8 +1156,11 @@ function correlateUw(re: Float32Array, im: Float32Array): readonly [number, numb
 const MAX_CLOCK_PPM = 1500;
 /** Half width of the delay-profile window examined around the block-timing line, in baseband samples. */
 const PROFILE_HALF = 24;
-/** Largest dropped / repeated audio stretch that is re-anchored (`160` samples = 33 ms). */
-const MAX_JUMP = 160;
+/**
+ * Largest dropped / repeated audio stretch that is re-anchored (`360` samples = 75 ms). Beyond half a block
+ * (80 ms) a gap could not be told from a repetition.
+ */
+const MAX_JUMP = 360;
 /** Peak moves below this (`2.5 ms`) are multipath, not a capture gap. */
 const MIN_JUMP = 12;
 const JUMP_WINDOW = 10;
@@ -1214,9 +1217,7 @@ function estimateBlockTiming(
   // UW correlation power around each block boundary k = 0..count (boundary k precedes block k)
   const slope = (MAX_CLOCK_PPM * 1e-6) * nominal;
   const profiles: Float32Array[] = [];
-  const reach = (k: number): number => Math.ceil(k * slope) + PROFILE_HALF + MAX_JUMP;
-  for (let k = 0; k <= count; k++) {
-    const half = reach(k);
+  const measure = (k: number, half: number): Float32Array => {
     const prof = new Float32Array(2 * half + 1);
     const center = anchor + k * nominal - uwSpan;
     for (let d = -half; d <= half; d++) {
@@ -1231,8 +1232,9 @@ function estimateBlockTiming(
       }
       prof[d + half] = cr * cr + ci * ci;
     }
-    profiles.push(prof);
-  }
+    return prof;
+  };
+  for (let k = 0; k <= count; k++) profiles.push(measure(k, Math.ceil(k * slope) + PROFILE_HALF + MAX_JUMP));
   const at = (k: number, d: number): number => {
     const prof = profiles[k];
     const x = d + ((prof.length - 1) >> 1);
@@ -1295,13 +1297,32 @@ function estimateBlockTiming(
   for (let k = 1; k <= count; k++) {
     const last = Math.min(count, k + JUMP_WINDOW - 1);
     if (last - k + 1 >= 4) {
+      // Several gaps add up and can leave the range measured at first
+      for (let j = k; j <= last; j++) {
+        const half = Math.ceil(Math.abs(offset + j * bestSlope + jump)) + MAX_JUMP + 2;
+        if (2 * half + 1 > profiles[j].length) profiles[j] = measure(j, half + MAX_JUMP);
+      }
       const local = lineProfile(bestSlope, k, last, offset + jump, MAX_JUMP);
       let near = 0;
       for (let d = -MIN_JUMP; d <= MIN_JUMP; d++) near = Math.max(near, local[d + MAX_JUMP]);
       const pk = peakOf(local);
       const move = pk - MAX_JUMP;
       if (Math.abs(move) > MIN_JUMP && local[pk] > 2.5 * near) {
-        jump += parabolicPeak(Float32Array.from(local), pk) - MAX_JUMP;
+        const moved = jump + parabolicPeak(Float32Array.from(local), pk) - MAX_JUMP;
+        // The window sees the jump a few blocks ahead: the old timing holds up to where its UWs end
+        let sum = 0;
+        let best = 0;
+        let begin = k;
+        for (let j = k; j < last; j++) {
+          const c = offset + j * bestSlope;
+          sum += at(j, c + jump) - at(j, c + moved);
+          if (sum > best) {
+            best = sum;
+            begin = j + 1;
+          }
+        }
+        for (; k < begin; k++) shift[k] = jump;
+        jump = moved;
         // Boundary k is already displaced, so block k-1 straddles the gap and block k starts a new stretch
         if (k < count) segmentStarts.push(k);
       }
