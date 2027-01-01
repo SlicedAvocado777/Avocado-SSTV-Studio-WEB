@@ -188,6 +188,14 @@ function findSyncPulseInWindow(
   };
 }
 
+/** Most scan frames redrawn after sync was found again at a shifted position. */
+const MAX_REALIGN_FRAMES = 32;
+/** Lines averaged to find a moved sync in noise, and how clear the result must be. */
+const FOLD_LINES = 10;
+const FOLD_LINES_AT_END = 6;
+const FOLD_MIN_SYNC = 0.2;
+const FOLD_MIN_GAIN = 0.25;
+
 const COMB_LINE_WEIGHTS = [0.46, 0.26, 0.17, 0.11] as const;
 
 /**
@@ -1070,6 +1078,7 @@ export class SstvDecoder {
   private lineSyncEnds: number[] = [];
   private consecutiveMisses = 0;
   private framesSinceWideSnap = 0;
+  private framesSinceStrongSync = 0;
   private reacquireCandidate: { frameIdx: number; position: number; hits: number } | null = null;
   private manualSearchCursor = 0;
   private lastCompletedFrame: DecodedFrame | null = null;
@@ -1230,6 +1239,7 @@ export class SstvDecoder {
     this.lineSyncEnds = [];
     this.consecutiveMisses = 0;
     this.framesSinceWideSnap = 0;
+    this.framesSinceStrongSync = 0;
     this.reacquireCandidate = null;
     this.manualSearchCursor = 0;
     this.lastCompletedFrame = null;
@@ -1262,6 +1272,7 @@ export class SstvDecoder {
     this.lineSyncEnds = [];
     this.consecutiveMisses = 0;
     this.framesSinceWideSnap = 0;
+    this.framesSinceStrongSync = 0;
     this.reacquireCandidate = null;
     this.image = {
       width: mode.width,
@@ -1413,6 +1424,7 @@ export class SstvDecoder {
     this.lineSyncEnds = [];
     this.consecutiveMisses = 0;
     this.framesSinceWideSnap = 0;
+    this.framesSinceStrongSync = 0;
     this.reacquireCandidate = null;
     this.manualSearchCursor = 0;
     this.visDetected = false;
@@ -1785,6 +1797,7 @@ export class SstvDecoder {
     this.lineSyncEnds = [];
     this.consecutiveMisses = 0;
     this.framesSinceWideSnap = 0;
+    this.framesSinceStrongSync = 0;
     this.reacquireCandidate = null;
     this.image = {
       width: mode.width,
@@ -1926,6 +1939,7 @@ export class SstvDecoder {
 
           const strongSingle =
             !match.usedComb && match.syncScore >= 0.65 && match.inBandRatio >= 0.65;
+          this.framesSinceStrongSync = strongSingle ? 0 : this.framesSinceStrongSync + 1;
           const gain = strongSingle ? 0.78 : match.usedComb ? 0.2 : 0.34;
           const maxSlew = strongSingle
             ? Math.min(winHalf, 5.5 * spms)
@@ -1977,6 +1991,7 @@ export class SstvDecoder {
           actualSyncEnd = this.expectedSyncEnd;
           this.consecutiveMisses++;
           this.framesSinceWideSnap++;
+          this.framesSinceStrongSync++;
 
           // Only run full-line wide re-acquisition after prolonged complete loss of sync (>= 6 lines),
           // VETO any wide jump if faint sync energy still exists at the current flywheel trajectory,
@@ -2035,10 +2050,12 @@ export class SstvDecoder {
                       if (nextHits >= 3) {
                         // 3-line confirmed true 1200 Hz sync pulse: snap cleanly!
                         actualSyncEnd = wideMatch.position;
+                        this.realignShiftedFrames(this.currentFrameIdx, wideMatch.position);
                         this.syncState = 'locked';
                         this.lockedFrames++;
                         this.consecutiveMisses = 0;
                         this.framesSinceWideSnap = 0;
+                        this.framesSinceStrongSync = 0;
                         this.reacquireCandidate = null;
                         this.lockedSyncs.push([prevCand.frameIdx, prevCand.position]);
                         this.lockedSyncs.push([this.currentFrameIdx, wideMatch.position]);
@@ -2085,6 +2102,19 @@ export class SstvDecoder {
         this.framesSinceWideSnap = 1;
       }
 
+      // Noise can hide every single sync pulse: several lines together still show where sync moved to
+      if (shouldSearchSync && this.framesSinceStrongSync >= 6) {
+        const shiftedPos = this.findFoldedShift(this.currentFrameIdx, actualSyncEnd, FOLD_LINES);
+        if (shiftedPos !== null) {
+          this.realignShiftedFrames(this.currentFrameIdx, shiftedPos);
+          actualSyncEnd = shiftedPos;
+          this.consecutiveMisses = 0;
+          this.framesSinceWideSnap = 0;
+          this.framesSinceStrongSync = 0;
+          this.reacquireCandidate = null;
+        }
+      }
+
       this.lineSyncEnds[this.currentFrameIdx] = actualSyncEnd;
 
       const timeScale = this.estLineSamples / this.nominalLineSamples;
@@ -2112,7 +2142,163 @@ export class SstvDecoder {
     }
   }
 
+  /**
+   * Averages the last lines along the tracked sync positions and looks for a sync pulse elsewhere in the line.
+   * Returns the true sync end of line `frame` (tracked at `trackedPos`) if sync clearly moved.
+   */
+  private findFoldedShift(frame: number, trackedPos: number, lines: number): number | null {
+    const mode = this.mode;
+    if (!mode || this.framesSinceWideSnap < lines || frame < lines) return null;
+    const spms = this.internalSampleRate / 1000;
+    const w = Math.max(4, Math.round(mode.syncMs * spms));
+    const e = Math.max(4, Math.round(2.0 * spms));
+    const half = Math.round(0.5 * this.estLineSamples);
+    const size = 2 * half + 1 + w + e;
+    const syncTarget = FREQ_SYNC + this.frequencyOffsetHz;
+    const sync = new Float64Array(size + 1);
+    const video = new Float64Array(size + 1);
+    for (let k = 0; k < lines; k++) {
+      const pos = k === 0 ? trackedPos : this.lineSyncEnds[frame - k];
+      const from = Math.round(pos) - half - w;
+      for (let i = 0; i < size; i++) {
+        const at = from + i;
+        if (at < 0 || at >= this.frameFreqLen) continue;
+        const f = this.frameFreqs[at];
+        sync[i + 1] += syncAffinity(f, syncTarget) / lines;
+        video[i + 1] += videoAffinity(f, 1350 + this.frequencyOffsetHz) / lines;
+      }
+    }
+    for (let i = 0; i < size; i++) {
+      sync[i + 1] += sync[i];
+      video[i + 1] += video[i];
+    }
+
+    const nearby = 3.5 * spms;
+    let near = -Infinity;
+    let far = -Infinity;
+    let farSync = 0;
+    let shift = 0;
+    for (let d = -half; d <= half; d++) {
+      const end = d + half + w;
+      const syncAvg = (sync[end] - sync[end - w]) / w;
+      const score = syncAvg + (0.4 * (video[end + e] - video[end])) / e;
+      if (Math.abs(d) <= nearby) {
+        near = Math.max(near, score);
+      } else if (score > far) {
+        far = score;
+        farSync = syncAvg;
+        shift = d;
+      }
+    }
+    return farSync >= FOLD_MIN_SYNC && far - near >= FOLD_MIN_GAIN ? trackedPos + shift : null;
+  }
+
+  /**
+   * Lost or repeated capture audio shifts everything after it, but sync is only found again several lines
+   * later. Once `refFrame` is known to end its sync at `refPos`, finds the line where the shift really began
+   * and redraws the lines up to `refFrame` (exclusive) at their true position.
+   */
+  private realignShiftedFrames(refFrame: number, refPos: number): void {
+    const mode = this.mode;
+    const image = this.image;
+    if (!mode || !image) return;
+    const spms = this.internalSampleRate / 1000;
+    const first = Math.max(1, refFrame - this.framesSinceWideSnap + 1, refFrame - MAX_REALIGN_FRAMES);
+    const shiftedPos = (f: number): number => refPos - (refFrame - f) * this.estLineSamples;
+    const syncStrength = (pos: number): number => {
+      const probe = findSyncPulseInWindow(
+        this.frameFreqs,
+        this.frameFreqLen,
+        pos - 2 * spms,
+        pos + 2 * spms,
+        mode.syncMs * spms,
+        Math.max(4, Math.round(2.0 * spms)),
+        this.frequencyOffsetHz,
+      );
+      return probe.syncScore + 0.4 * probe.postVid;
+    };
+
+    // Lines before the shift have their sync at the recorded position, lines after it at the shifted one
+    let begin = first;
+    let sum = 0;
+    let best = 0;
+    for (let f = first; f < refFrame; f++) {
+      sum += syncStrength(this.lineSyncEnds[f]) - syncStrength(shiftedPos(f));
+      if (sum > best) {
+        best = sum;
+        begin = f + 1;
+      }
+    }
+    if (begin >= refFrame) return;
+
+    for (let f = begin; f < refFrame; f++) this.lineSyncEnds[f] = shiftedPos(f);
+    this.lockedSyncs = this.lockedSyncs.filter(([f]) => f < begin);
+
+    // Robot 36 carries its Cr/Cb order from line to line, so it is redrawn from the top
+    const redrawFrom = mode.colorEncoding === 'yuv-420' ? 0 : begin;
+    if (redrawFrom === 0) this.renderer.reset();
+    for (let f = redrawFrom; f < refFrame; f++) {
+      const row = this.renderer.decodeFrame(
+        mode,
+        this.frameFreqs,
+        this.frameFreqLen,
+        this.internalSampleRate,
+        this.lineSyncEnds[f],
+        this.estLineSamples / this.nominalLineSamples,
+        this.frequencyOffsetHz,
+        f,
+        image,
+      );
+      this.callbacks.onScanLine?.(row, mode.height, image);
+    }
+  }
+
+  /** Repairs a shift so close to the end of the picture that reception ended before sync was found again. */
+  private realignPictureEnd(): void {
+    const mode = this.mode;
+    if (!mode || this.framesSinceStrongSync < 3 || this.lineSyncEnds.length < this.currentFrameIdx) return;
+    const spms = this.internalSampleRate / 1000;
+    const edgeSamples = Math.max(4, Math.round(2.0 * spms));
+    const half = 0.52 * this.estLineSamples;
+    const end = this.currentFrameIdx;
+    const hits: Array<readonly [number, number]> = [];
+    for (let f = Math.max(1, end - this.consecutiveMisses); f < end; f++) {
+      const match = findSyncPulseInWindow(
+        this.frameFreqs,
+        this.frameFreqLen,
+        this.lineSyncEnds[f] - half,
+        Math.min(this.frameFreqLen - edgeSamples - 2, this.lineSyncEnds[f] + half),
+        mode.syncMs * spms,
+        edgeSamples,
+        this.frequencyOffsetHz,
+        0.64,
+        0.7,
+        0.25,
+        80,
+      );
+      if (match.found) hits.push([f, match.position]);
+    }
+    const tol = Math.max(2.2 * spms, 0.014 * this.estLineSamples);
+    let bestPos = 0;
+    let bestCount = 0;
+    for (const [f, pos] of hits) {
+      const agree = hits.filter(([g, p]) => Math.abs(p - pos - (g - f) * this.estLineSamples) <= tol).length;
+      if (agree >= bestCount) {
+        bestCount = agree;
+        bestPos = pos + (end - f) * this.estLineSamples;
+      }
+    }
+    if (bestCount >= 3) {
+      this.realignShiftedFrames(end, bestPos);
+      return;
+    }
+    const last = end - 1;
+    const lastPos = this.findFoldedShift(last, this.lineSyncEnds[last], FOLD_LINES_AT_END);
+    if (lastPos !== null) this.realignShiftedFrames(end, lastPos + this.estLineSamples);
+  }
+
   private finalizeFrame(): DecodedFrame {
+    this.realignPictureEnd();
     const mode = this.mode!;
     const image = this.image!;
     const trimmedFreqs = this.frameFreqs.slice(0, this.frameFreqLen);
