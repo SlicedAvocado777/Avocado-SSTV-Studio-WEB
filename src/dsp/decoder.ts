@@ -17,11 +17,13 @@ import {
   VIS_TOTAL_BITS,
   computeVisEvenParity,
   freqToLevel,
+  getDefaultPhaseOffsetMs,
   getFrameCount,
   getModeByVisCode,
 } from './modes';
 import { ExponentialMovingAverage, FmDemodulator } from './filters';
 import { yCbCrToRgb } from './color';
+import { getRowShiftMs } from './rowShift';
 
 export interface DecoderCallbacks {
   onModeDetected?: (mode: SstvModeSpec, visDetected: boolean, visParityOk: boolean | null) => void;
@@ -2383,6 +2385,14 @@ function getBaseSyncEnd(
   return frame.anchorSample + f * nominalLineSamples * (1 + frame.slantPpm * 1e-6);
 }
 
+/**
+ * The frame without its line-by-line sync tracking. Manual captures without sync keep their line positions:
+ * these are evenly spaced already and only record where the picture wrapped around.
+ */
+function withoutLineTracking(frame: DecodedFrame): DecodedFrame {
+  return frame.lineChronOrder ? frame : { ...frame, lineSyncEnds: undefined };
+}
+
 function getChronOrder(frame: DecodedFrame, f: number): number {
   if (frame.lineChronOrder && f < frame.lineChronOrder.length) {
     return frame.lineChronOrder[f];
@@ -2481,9 +2491,10 @@ export function rollImageRowsCircular(
  * straightens wrapped Free-run manual captures cleanly.
  */
 export function redrawDecodedFrame(
-  frame: DecodedFrame,
+  received: DecodedFrame,
   adjustments: RedrawAdjustments,
 ): ImageBuffer {
+  const frame = adjustments.straighten ? withoutLineTracking(received) : received;
   const { mode, rawFrequencies, internalSampleRate } = frame;
   const renderer = new ScanlineRenderer();
   const out: ImageBuffer = {
@@ -2503,7 +2514,8 @@ export function redrawDecodedFrame(
   for (let f = 0; f < totalFrames; f++) {
     const baseSync = getBaseSyncEnd(frame, f, nominalLineSamples);
     const chronF = getChronOrder(frame, f);
-    const syncEnd = baseSync + phaseSamples + chronF * deltaPerFrame;
+    const shiftSamples = getRowShiftMs(adjustments.rowShifts, f * mode.linesPerFrame) * spms;
+    const syncEnd = baseSync + phaseSamples + shiftSamples + chronF * deltaPerFrame;
     renderer.decodeFrame(
       mode,
       rawFrequencies,
@@ -2707,6 +2719,82 @@ export function estimateAutoSlant(
   }
 
   return { slantPpm: candSlantPpm, phaseMs: candPhaseMs };
+}
+
+/** Least lead of the best line over the average one: below it, noise alone explains the result. */
+const MIN_STRAIGHT_SYNC_GAIN = 0.12;
+
+/**
+ * Slant and phase for a straightened picture. All sync pulses lie on one straight line then, so their sum along
+ * every possible line shows the right one even where noise hides each single pulse.
+ */
+export function estimateStraightSlant(frame: DecodedFrame): { slantPpm: number; phaseMs: number } {
+  const { mode, rawFrequencies, internalSampleRate, frequencyOffsetHz } = frame;
+  const spms = internalSampleRate / 1000;
+  const lineSamples = mode.frameMs * spms;
+  const lines = getFrameCount(mode);
+  const size = rawFrequencies.length;
+  const receivedLines = Math.min(lines, (size - frame.anchorSample) / lineSamples);
+  const defaultPhaseMs = getDefaultPhaseOffsetMs(mode);
+  const unchanged = { slantPpm: frame.slantPpm, phaseMs: defaultPhaseMs };
+  if (receivedLines < 8) return unchanged;
+
+  const sync = new Float64Array(size + 1);
+  for (let i = 0; i < size; i++) {
+    sync[i + 1] = sync[i] + syncAffinity(rawFrequencies[i], FREQ_SYNC + frequencyOffsetHz);
+  }
+  const w = Math.max(4, Math.round(mode.syncMs * spms));
+  const e = Math.max(4, Math.round(2.0 * spms));
+  /** `offset`: first line, `drift`: extra distance to the last line, both in samples. */
+  const score = (offset: number, drift: number, lineStep: number, atEdge: boolean): number => {
+    const pitch = lineSamples + drift / (lines - 1);
+    let sum = 0;
+    for (let f = 0; f < lines; f += lineStep) {
+      const end = Math.round(frame.anchorSample + offset + f * pitch);
+      if (end < w || end + e > size) continue;
+      sum += (sync[end] - sync[end - w]) / w;
+      if (atEdge) sum += (2 * sync[end] - sync[end - e] - sync[end + e]) / e;
+    }
+    return (sum * lineStep) / receivedLines;
+  };
+
+  // The header gives the position of the first line; without it, sync may be anywhere in the line
+  const offsetLimit = frame.visDetected ? 8 * spms : 0.5 * lineSamples;
+  const lineStep = frame.visDetected ? 1 : Math.max(1, Math.floor(lines / 100));
+  const driftLimit = (lines - 1) * lineSamples * MAX_REALTIME_SLANT_PPM * 1e-6;
+  const coarseStep = Math.max(1.5, mode.syncMs / 4) * spms;
+  let best = { offset: 0, drift: 0, score: -Infinity };
+  let sum = 0;
+  let count = 0;
+  for (let drift = -driftLimit; drift <= driftLimit; drift += coarseStep) {
+    for (let offset = -offsetLimit; offset <= offsetLimit; offset += coarseStep) {
+      const value = score(offset, drift, lineStep, false);
+      sum += value;
+      count++;
+      if (value > best.score) best = { offset, drift, score: value };
+    }
+  }
+  if (best.score - sum / count < MIN_STRAIGHT_SYNC_GAIN) return unchanged;
+
+  best = { ...best, score: score(best.offset, best.drift, 1, true) };
+  for (let step = coarseStep; step > 0.04 * spms; step /= 2) {
+    for (let improved = true; improved; ) {
+      improved = false;
+      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1], [1, -2], [-1, 2]]) {
+        const offset = best.offset + a * step;
+        const drift = best.drift + b * step;
+        const value = score(offset, drift, 1, true);
+        if (value > best.score) {
+          best = { offset, drift, score: value };
+          improved = true;
+        }
+      }
+    }
+  }
+  return {
+    slantPpm: (best.drift / ((lines - 1) * lineSamples)) * 1e6,
+    phaseMs: defaultPhaseMs + best.offset / spms,
+  };
 }
 
 /**

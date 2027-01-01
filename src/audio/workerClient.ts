@@ -3,13 +3,13 @@ import type {
   ImageBuffer,
   RedrawAdjustments,
   ResampleMethod,
+  SstvKeptAdjustments,
   SstvModeSpec,
-  WefaxColorLineShift,
   WefaxDecoderStatus,
   WefaxIoc,
+  WefaxKeptAdjustments,
   WefaxLpm,
   WefaxRedrawAdjustments,
-  WefaxSplitPhase,
   WefaxTimingPreset,
 } from '../dsp';
 import type { SpectrumFrame } from './spectrum';
@@ -372,7 +372,7 @@ export class SstvWorkerClient {
 
   autoSlant(
     frameId: string,
-    verticalShiftRows = 0,
+    adjustments: SstvKeptAdjustments,
   ): Promise<{ slantPpm: number; phaseMs: number; image: ImageBuffer }> {
     const requestId = this.nextRequestId++;
     return new Promise((resolve, reject) => {
@@ -380,7 +380,7 @@ export class SstvWorkerClient {
         resolve: resolve as (v: unknown) => void,
         reject,
       });
-      this.post({ type: 'autoSlant', requestId, frameId, verticalShiftRows });
+      this.post({ type: 'autoSlant', requestId, frameId, adjustments });
     });
   }
 
@@ -519,9 +519,7 @@ export class SstvWorkerClient {
 
   autoSlantWefax(
     frameId: string,
-    phaseMs: number,
-    splitPhase?: WefaxSplitPhase | null,
-    colorLineShift?: WefaxColorLineShift,
+    adjustments: WefaxKeptAdjustments,
   ): Promise<{ slantPpm: number; applied: boolean; inlierPairs: number; image: ImageBuffer }> {
     const requestId = this.nextRequestId++;
     return new Promise((resolve, reject) => {
@@ -529,14 +527,7 @@ export class SstvWorkerClient {
         resolve: resolve as (v: unknown) => void,
         reject,
       });
-      this.post({
-        type: 'autoSlantWefax',
-        requestId,
-        frameId,
-        phaseMs,
-        splitPhase: splitPhase ?? null,
-        colorLineShift: colorLineShift ?? 0,
-      });
+      this.post({ type: 'autoSlantWefax', requestId, frameId, adjustments });
     });
   }
 

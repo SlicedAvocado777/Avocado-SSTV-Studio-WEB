@@ -4,8 +4,10 @@ import {
   decodeSstvOffline,
   encodeSstv,
   estimateAutoSlant,
+  estimateStraightSlant,
   getDefaultPhaseOffsetMs,
   getModeById,
+  getRowShiftMs,
   redrawDecodedFrame,
   rollImageRowsCircular,
 } from '../src/dsp';
@@ -733,5 +735,84 @@ describe('Real-Time Auto Sync, Dynamic Slant, Flywheel & Lossless Redraw', () =>
         }
       }
     }
+  });
+
+  it('repairs tears by hand: row ranges put lost audio back in place, straightening undoes false steps', () => {
+    const sampleRate = 48000;
+    for (const modeId of ['pd50', 'scottie1', 'robot36'] as const) {
+      const mode = getModeById(modeId)!;
+      const refImg = generateTestPattern(mode.width, mode.height);
+      const tx = encodeSstv(refImg, mode, { sampleRate, includeVis: true });
+      const ppm = 400;
+      const frame = decodeSstvOffline(resampleLinear(tx.samples, 1 + ppm * 1e-6), sampleRate)!;
+      const spms = frame.internalSampleRate / 1000;
+      const lines = frame.lineSyncEnds!.length;
+      const mae = (image: ImageBuffer): number => compareImages(refImg, image).mae;
+      const clean = mae(redrawDecodedFrame(frame, { slantPpm: frame.slantPpm, phaseMs: 0 }));
+
+      // Two ranges pushed out of place, as false repairs do
+      const from = Math.round(lines * 0.3);
+      const to = Math.round(lines * 0.6);
+      const torn: DecodedFrame = {
+        ...frame,
+        lineSyncEnds: frame.lineSyncEnds!.map(
+          (pos, f) => pos + (f >= to ? -9 : f >= from ? 14 : 0) * spms,
+        ),
+      };
+      const settings = { slantPpm: frame.slantPpm, phaseMs: 0 };
+      const rows = (firstLine: number, endLine: number, offsetMs: number) => ({
+        startRow: firstLine * mode.linesPerFrame,
+        endRow: endLine * mode.linesPerFrame - 1,
+        offsetMs,
+      });
+      expect(mae(redrawDecodedFrame(torn, settings))).toBeGreaterThan(clean + 15);
+      const shifted = redrawDecodedFrame(torn, {
+        ...settings,
+        rowShifts: [rows(from, to, -14), rows(to, lines, 9)],
+      });
+      expect(mae(shifted)).toBeCloseTo(clean, 1);
+
+      const straight = redrawDecodedFrame(torn, { slantPpm: ppm, phaseMs: 0, straighten: true });
+      expect(mae(straight)).toBeLessThan(clean + 1.5);
+    }
+  });
+
+  it('finds the slant of a straightened picture where noise hides the sync of every single line', () => {
+    const sampleRate = 48000;
+    const mode = getModeById('pd50')!;
+    const refImg = generateTestPattern(mode.width, mode.height);
+    const tx = encodeSstv(refImg, mode, { sampleRate, includeVis: true });
+    for (const ppm of [800, -300]) {
+      const audio = resampleLinear(tx.samples, 1 + ppm * 1e-6);
+      const noisy = addAwgn(audio, -5, 77);
+      noisy.set(audio.subarray(0, Math.round(1.1 * sampleRate))); // the header gets through
+      const frame = decodeSstvOffline(noisy, sampleRate)!;
+      const phaseMs = getDefaultPhaseOffsetMs(mode);
+      const found = estimateStraightSlant(frame);
+      expect(Math.abs(found.slantPpm - ppm)).toBeLessThan(30);
+      expect(Math.abs(found.phaseMs - phaseMs)).toBeLessThan(1);
+
+      const mae = (image: ImageBuffer): number => compareImages(refImg, image).mae;
+      const received = mae(redrawDecodedFrame(frame, { slantPpm: frame.slantPpm, phaseMs: 0 }));
+      const straight = mae(
+        redrawDecodedFrame(frame, {
+          slantPpm: found.slantPpm,
+          phaseMs: found.phaseMs - phaseMs,
+          straighten: true,
+        }),
+      );
+      expect(straight).toBeLessThan(received - 10);
+    }
+  });
+
+  it('adds up overlapping row ranges and lets a range run over the bottom edge', () => {
+    const shifts = [
+      { startRow: 10, endRow: 20, offsetMs: 3 },
+      { startRow: 15, endRow: 30, offsetMs: -1 },
+      { startRow: 90, endRow: 5, offsetMs: 2 },
+    ];
+    expect([0, 5, 6, 10, 15, 20, 21, 30, 31, 90, 99].map((row) => getRowShiftMs(shifts, row))).toEqual([
+      2, 2, 0, 3, 2, 2, -1, -1, 0, 2, 2,
+    ]);
   });
 });

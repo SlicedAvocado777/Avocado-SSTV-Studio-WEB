@@ -14,6 +14,7 @@ import {
   encodeWav,
   encodeWefax,
   estimateAutoSlant,
+  estimateStraightSlant,
   estimateWefaxAutoSlant,
   getDefaultPhaseOffsetMs,
   getModeById,
@@ -30,14 +31,14 @@ import type {
   ImageBuffer,
   RedrawAdjustments,
   ResampleMethod,
+  SstvKeptAdjustments,
   SstvModeSpec,
-  WefaxColorLineShift,
   WefaxDecodedFrame,
   WefaxDecoderStatus,
   WefaxIoc,
+  WefaxKeptAdjustments,
   WefaxLpm,
   WefaxRedrawAdjustments,
-  WefaxSplitPhase,
   WefaxTimingPreset,
 } from '../dsp';
 import { SstvSpectrumAnalyzer } from './spectrum';
@@ -110,7 +111,7 @@ export type WorkerRequest =
       readonly type: 'autoSlant';
       readonly requestId: number;
       readonly frameId: string;
-      readonly verticalShiftRows?: number;
+      readonly adjustments: SstvKeptAdjustments;
     }
   | {
       readonly type: 'evictFrame';
@@ -189,9 +190,7 @@ export type WorkerRequest =
       readonly type: 'autoSlantWefax';
       readonly requestId: number;
       readonly frameId: string;
-      readonly phaseMs: number;
-      readonly splitPhase?: WefaxSplitPhase | null;
-      readonly colorLineShift?: WefaxColorLineShift;
+      readonly adjustments: WefaxKeptAdjustments;
     }
   | {
       readonly type: 'evictWefaxFrame';
@@ -897,11 +896,13 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
           });
           return;
         }
-        const est = estimateAutoSlant(cached);
+        const est = msg.adjustments.straighten
+          ? estimateStraightSlant(cached)
+          : estimateAutoSlant(cached);
         const redrawn = redrawDecodedFrame(cached, {
+          ...msg.adjustments,
           slantPpm: est.slantPpm,
           phaseMs: est.phaseMs,
-          verticalShiftRows: msg.verticalShiftRows ?? 0,
         });
         postMsg(
           {
@@ -1222,10 +1223,8 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
         }
         const est = estimateWefaxAutoSlant(cached);
         const redrawn = redrawWefaxFrame(cached, {
+          ...msg.adjustments,
           slantPpm: est.slantPpm,
-          phaseMs: msg.phaseMs,
-          splitPhase: msg.splitPhase ?? null,
-          colorLineShift: msg.colorLineShift ?? 0,
         });
         postMsg(
           {

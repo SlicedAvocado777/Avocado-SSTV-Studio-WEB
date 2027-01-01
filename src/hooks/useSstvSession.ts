@@ -28,12 +28,12 @@ import type {
   AvoxaRedrawAdjustments,
   DecoderStatus,
   ImageBuffer,
+  RowShift,
   SstvModeSpec,
   WefaxColorLineShift,
   WefaxDecoderStatus,
   WefaxIoc,
   WefaxLpm,
-  WefaxSplitPhase,
 } from '../dsp';
 import { formatMessage, useI18n } from '../i18n';
 import {
@@ -97,16 +97,31 @@ export interface CapturedGalleryItem {
   readonly timestamp: number;
   readonly syncQuality: number;
   readonly slantPpm: number;
+  /** SSTV: slant that belongs to the line positions found while receiving. */
+  readonly receivedSlantPpm?: number;
   readonly phaseMs: number;
   readonly horizontalShiftPx?: number;
   readonly verticalShiftRows: number;
   readonly rotationDeg?: ImageRotationDeg;
-  readonly splitPhase?: WefaxSplitPhase | null;
+  readonly rowShifts?: readonly RowShift[];
+  readonly straighten?: boolean;
   readonly colorLineShift?: WefaxColorLineShift;
   readonly frequencyOffsetHz: number;
   readonly visDetected: boolean;
   readonly visParityOk: boolean | null;
 }
+
+/** How the picture is redrawn from the received signal (imported pictures: from their pixels). */
+export type PictureGeometry = Pick<
+  CapturedGalleryItem,
+  | 'slantPpm'
+  | 'phaseMs'
+  | 'horizontalShiftPx'
+  | 'verticalShiftRows'
+  | 'rowShifts'
+  | 'straighten'
+  | 'colorLineShift'
+>;
 
 export function buildImportedDisplayMode(
   label: string,
@@ -604,6 +619,7 @@ export function useSstvSession() {
         timestamp,
         syncQuality: frame.syncQuality,
         slantPpm: frame.slantPpm,
+        receivedSlantPpm: frame.slantPpm,
         phaseMs: frame.phaseMs,
         verticalShiftRows: 0,
         frequencyOffsetHz: frame.frequencyOffsetHz,
@@ -946,24 +962,8 @@ export function useSstvSession() {
   );
 
   const updateCapturedItemImage = useCallback(
-    (
-      frameId: string,
-      image: ImageBuffer,
-      slantPpm: number,
-      phaseMs: number,
-      verticalShiftRows = 0,
-      splitPhase?: WefaxSplitPhase | null,
-      colorLineShift?: WefaxColorLineShift,
-      horizontalShiftPx?: number,
-    ) =>
-      replaceCapturedImage(frameId, image, {
-        slantPpm,
-        phaseMs,
-        verticalShiftRows,
-        ...(horizontalShiftPx !== undefined && { horizontalShiftPx }),
-        ...(splitPhase !== undefined && { splitPhase }),
-        ...(colorLineShift !== undefined && { colorLineShift }),
-      }),
+    (frameId: string, image: ImageBuffer, geometry: Partial<PictureGeometry>) =>
+      replaceCapturedImage(frameId, image, geometry),
     [replaceCapturedImage],
   );
 

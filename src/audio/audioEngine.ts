@@ -28,13 +28,13 @@ import type {
   ImageBuffer,
   RedrawAdjustments,
   ResampleMethod,
+  SstvKeptAdjustments,
   SstvModeSpec,
-  WefaxColorLineShift,
   WefaxDecoderStatus,
   WefaxIoc,
+  WefaxKeptAdjustments,
   WefaxLpm,
   WefaxRedrawAdjustments,
-  WefaxSplitPhase,
   WefaxTimingPreset,
 } from '../dsp';
 import rxWorkletUrl from './rxWorklet.ts?worker&url';
@@ -1289,9 +1289,9 @@ export class SstvAudioEngine {
    */
   autoSlantFrame(
     frameId: string,
-    verticalShiftRows = 0,
+    adjustments: SstvKeptAdjustments,
   ): Promise<{ slantPpm: number; phaseMs: number; image: ImageBuffer }> {
-    return this.worker.autoSlant(frameId, verticalShiftRows);
+    return this.worker.autoSlant(frameId, adjustments);
   }
 
   evictFrame(frameId: string): void {
@@ -1382,11 +1382,9 @@ export class SstvAudioEngine {
 
   autoSlantWefaxFrame(
     frameId: string,
-    phaseMs: number,
-    splitPhase?: WefaxSplitPhase | null,
-    colorLineShift?: WefaxColorLineShift,
+    adjustments: WefaxKeptAdjustments,
   ): Promise<{ slantPpm: number; applied: boolean; inlierPairs: number; image: ImageBuffer }> {
-    return this.worker.autoSlantWefax(frameId, phaseMs, splitPhase, colorLineShift);
+    return this.worker.autoSlantWefax(frameId, adjustments);
   }
 
   evictWefaxFrame(frameId: string): void {

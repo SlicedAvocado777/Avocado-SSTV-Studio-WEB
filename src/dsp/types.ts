@@ -1,3 +1,5 @@
+import type { RowShift } from './rowShift';
+
 export type ModeFamily =
   | 'robot-bw'
   | 'robot-color'
@@ -93,7 +95,14 @@ export interface RedrawAdjustments {
   readonly verticalShiftRows?: number;
   /** Optional frequency offset override in Hz (defaults to detected offset). */
   readonly frequencyOffsetHz?: number;
+  /** Ranges of rows shifted sideways by hand. */
+  readonly rowShifts?: readonly RowShift[];
+  /** Draw all lines evenly spaced from the first one instead of where sync was found in each of them. */
+  readonly straighten?: boolean;
 }
+
+/** What the user keeps when slant and phase are measured automatically. */
+export type SstvKeptAdjustments = Omit<RedrawAdjustments, 'slantPpm' | 'phaseMs'>;
 
 export interface DecodedFrame {
   readonly mode: SstvModeSpec;

@@ -592,7 +592,7 @@ describe('WEFAX (HF Radiofax) Pure-TS DSP Core', () => {
     expect(metrics.mae).toBeLessThanOrEqual(8);
   });
 
-  it('rescues a mid-chart +25 ms audio tear cleanly via splitPhase without disturbing the upper half', () => {
+  it('rescues a mid-chart +25 ms audio tear cleanly via a row shift without disturbing the upper half', () => {
     const sampleRate = 48000;
     const ioc: WefaxIoc = 576;
     const lpm: WefaxLpm = 120;
@@ -626,16 +626,16 @@ describe('WEFAX (HF Radiofax) Pure-TS DSP Core', () => {
     expect(frame).not.toBeNull();
     expect(frame!.height).toBe(height);
 
-    // Before splitPhase rescue: upper half is crisp, lower half is heavily shifted
+    // Before the repair: upper half is crisp, lower half is heavily shifted
     const rawImg = grayscaleToImageBuffer(frame!.grayscale, width, height);
     const upperBefore = compareWefaxToRef(refChart, rawImg, { startRow: 2, endRow: tearRow - 2 });
     const lowerBefore = compareWefaxToRef(refChart, rawImg, { startRow: tearRow + 2, endRow: height - 2 });
 
-    // Apply single-tear splitPhase (+25 ms starting from tearRow)
+    // Shift everything from tearRow on by +25 ms
     const rescuedImg = redrawWefaxFrame(frame!, {
       slantPpm: 0,
       phaseMs: 0,
-      splitPhase: { startRow: tearRow, deltaPhaseMs: 25 },
+      rowShifts: [{ startRow: tearRow, endRow: height - 1, offsetMs: 25 }],
     });
     const upperAfter = compareWefaxToRef(refChart, rescuedImg, { startRow: 2, endRow: tearRow - 2 });
     const lowerAfter = compareWefaxToRef(refChart, rescuedImg, { startRow: tearRow + 2, endRow: height - 2 });
@@ -692,7 +692,7 @@ describe('WEFAX (HF Radiofax) Pure-TS DSP Core', () => {
       const rescued = redrawWefaxFrame(frame!, {
         slantPpm: est.slantPpm,
         phaseMs: 0,
-        splitPhase: { startRow: 52, deltaPhaseMs: 25 },
+        rowShifts: [{ startRow: 52, endRow: height - 1, offsetMs: 25 }],
       });
       const afterUpper = compareWefaxToRef(refChart, rescued, { startRow: 36, endRow: 50 });
       const afterLower = compareWefaxToRef(refChart, rescued, { startRow: 56, endRow: height - 4 });
@@ -800,7 +800,7 @@ describe('WEFAX (HF Radiofax) Pure-TS DSP Core', () => {
     const adjustments = {
       slantPpm: 180,
       phaseMs: -12.5,
-      splitPhase: { startRow: 600, deltaPhaseMs: 20 },
+      rowShifts: [{ startRow: 600, endRow: height - 1, offsetMs: 20 }],
     };
 
     const t0 = performance.now();

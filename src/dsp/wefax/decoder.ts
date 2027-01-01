@@ -1,4 +1,5 @@
 import { FmDemodulator, designKaiserLowPass } from '../filters';
+import { getRowShiftMs } from '../rowShift';
 import type { ImageBuffer } from '../types';
 import {
   WEFAX_APT_START_COLOR_HZ,
@@ -1629,7 +1630,7 @@ export class WefaxDecoder {
 /**
  * Lossless (or fast 2x interactive preview) post-decode WEFAX grayscale redraw from retained
  * compact `Int16Array` raw frequencies with custom Slant (ppm), Horizontal Phase (ms),
- * and optional single-tear lower-half `splitPhase`.
+ * and optional `rowShifts`.
  */
 export function redrawWefaxGrayscaleWithDims(
   frame: WefaxDecodedFrame,
@@ -1646,9 +1647,8 @@ export function redrawWefaxGrayscaleWithDims(
 
   const lineSamples = (60 / lpm) * storeSampleRate * (1 + adjustments.slantPpm * 1e-6);
   const phaseSamples = (adjustments.phaseMs / 1000) * storeSampleRate;
-  const split = adjustments.splitPhase;
-  const splitRow = split ? Math.max(0, Math.round(split.startRow)) : height;
-  const splitSamples = split ? (split.deltaPhaseMs / 1000) * storeSampleRate : 0;
+  const shiftSamples = (row: number): number =>
+    (getRowShiftMs(adjustments.rowShifts, row) / 1000) * storeSampleRate;
 
   if (scale === 2) {
     // Fast interactive 2x preview: linear-sample outW points per every 2nd physical row (~4x fewer pixels,
@@ -1660,7 +1660,7 @@ export function redrawWefaxGrayscaleWithDims(
 
     for (let py = 0; py < outH; py++) {
       const srcY = py * 2;
-      const extraSamples = srcY >= splitRow ? splitSamples : 0;
+      const extraSamples = shiftSamples(srcY);
       const rowStart = anchorSample + phaseSamples + extraSamples + srcY * lineSamples;
       const rowOff = py * outW;
 
@@ -1683,7 +1683,7 @@ export function redrawWefaxGrayscaleWithDims(
   }
 
   for (let y = 0; y < height; y++) {
-    const extraSamples = y >= splitRow ? splitSamples : 0;
+    const extraSamples = shiftSamples(y);
     const rowStart = anchorSample + phaseSamples + extraSamples + y * lineSamples;
     sampleWefaxScanline(
       rawFreqDeciHz,
@@ -1708,7 +1708,7 @@ export function redrawWefaxGrayscale(
 /**
  * Lossless (or fast 2x interactive preview) post-decode Color WEFAX RGB redraw from retained
  * compact `Int16Array` raw frequencies with Slant (ppm), Horizontal Phase (ms),
- * optional `splitPhase`, and optional `colorLineShift` (0/1/2 physical scanline rotation).
+ * optional `rowShifts`, and optional `colorLineShift` (0/1/2 physical scanline rotation).
  */
 export function redrawWefaxRgbWithDims(
   frame: WefaxDecodedFrame,
@@ -1725,9 +1725,8 @@ export function redrawWefaxRgbWithDims(
 
   const lineSamples = (60 / lpm) * storeSampleRate * (1 + adjustments.slantPpm * 1e-6);
   const phaseSamples = (adjustments.phaseMs / 1000) * storeSampleRate;
-  const split = adjustments.splitPhase;
-  const splitRow = split ? Math.max(0, Math.round(split.startRow)) : height;
-  const splitSamples = split ? (split.deltaPhaseMs / 1000) * storeSampleRate : 0;
+  const shiftSamples = (row: number): number =>
+    (getRowShiftMs(adjustments.rowShifts, row) / 1000) * storeSampleRate;
   const colorShift: WefaxColorLineShift = adjustments.colorLineShift ?? frame.colorLineShift ?? 0;
 
   if (scale === 2) {
@@ -1738,7 +1737,7 @@ export function redrawWefaxRgbWithDims(
 
     for (let py = 0; py < outH; py++) {
       const srcY = py * 2;
-      const extraSamples = srcY >= splitRow ? splitSamples : 0;
+      const extraSamples = shiftSamples(srcY);
       const baseAnchor = anchorSample + phaseSamples + extraSamples;
       const physBase = srcY * 3 + colorShift;
       const rStart = baseAnchor + physBase * lineSamples;
@@ -1774,7 +1773,7 @@ export function redrawWefaxRgbWithDims(
   const tmpB = new Uint8Array(width);
 
   for (let y = 0; y < height; y++) {
-    const extraSamples = y >= splitRow ? splitSamples : 0;
+    const extraSamples = shiftSamples(y);
     const baseAnchor = anchorSample + phaseSamples + extraSamples;
     const physBase = y * 3 + colorShift;
 

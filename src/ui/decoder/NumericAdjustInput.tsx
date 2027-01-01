@@ -79,9 +79,12 @@ interface NumericAdjustInputProps {
   readonly value: number;
   readonly min: number;
   readonly max: number;
-  readonly unit: string;
+  readonly unit?: string;
   readonly minDecimals?: number;
   readonly maxDecimals?: number;
+  /** `false`: no `+` before positive values. */
+  readonly signed?: boolean;
+  readonly widthClass?: string;
   readonly disabled?: boolean;
   readonly onCommit: (nextValue: number) => void;
 }
@@ -100,10 +103,16 @@ export function NumericAdjustInput({
   unit,
   minDecimals = 0,
   maxDecimals = 2,
+  signed = true,
+  widthClass = 'w-[78px]',
   disabled = false,
   onCommit,
 }: NumericAdjustInputProps) {
-  const formatted = formatSignedDecimal(value, minDecimals, maxDecimals);
+  const format = (n: number): string => {
+    const text = formatSignedDecimal(n, minDecimals, maxDecimals);
+    return signed ? text : text.replace('+', '');
+  };
+  const formatted = format(value);
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState(formatted);
   const skipNextBlurRef = useRef(false);
@@ -122,7 +131,7 @@ export function NumericAdjustInput({
       setDraft(formatted);
       return;
     }
-    setDraft(formatSignedDecimal(parsed, minDecimals, maxDecimals));
+    setDraft(format(parsed));
     if (parsed !== roundToDecimals(value, maxDecimals)) {
       onCommit(parsed);
     }
@@ -141,7 +150,7 @@ export function NumericAdjustInput({
         onFocus={(e) => {
           skipNextBlurRef.current = false;
           setIsEditing(true);
-          setDraft(formatSignedDecimal(value, minDecimals, maxDecimals));
+          setDraft(formatted);
           // Select all on focus so users can immediately type a replacement value
           const target = e.currentTarget;
           window.requestAnimationFrame(() => {
@@ -179,9 +188,9 @@ export function NumericAdjustInput({
             commitDraft();
           }
         }}
-        className="w-[78px] rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-1.5 py-0.5 text-right font-mono text-xs tabular-nums text-[var(--ink-primary)] focus:border-[var(--accent-moss)] focus:outline-none disabled:opacity-50"
+        className={`${widthClass} rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-1.5 py-0.5 text-right font-mono text-xs tabular-nums text-[var(--ink-primary)] focus:border-[var(--accent-moss)] focus:outline-none disabled:opacity-50`}
       />
-      <span className="text-[11px] text-[var(--ink-secondary)]">{unit}</span>
+      {unit && <span className="text-[11px] text-[var(--ink-secondary)]">{unit}</span>}
     </div>
   );
 }

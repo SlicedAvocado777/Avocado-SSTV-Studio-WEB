@@ -13,7 +13,6 @@ import {
   Radio,
   RotateCcw,
   RotateCw,
-  Scissors,
   Send,
   Settings,
   Share2,
@@ -25,19 +24,27 @@ import {
 import type { SstvAudioEngine } from '../../audio';
 import {
   estimatePixelAutoSlant,
+  getDefaultPhaseOffsetMs,
+  getRowShiftStep,
+  isRowInShift,
   transformImagePixelDomain,
   wefaxPixelXToPhaseMs,
 } from '../../dsp';
-import type { ImageBuffer, WefaxColorLineShift, WefaxSplitPhase } from '../../dsp';
+import type { ImageBuffer, RowShift } from '../../dsp';
 import {
   getAvoxaRestoreProgress,
   resolveProtocolUpscaleFactor,
   triggerImageDownload,
 } from '../../hooks/useSstvSession';
-import type { AvoxaRestoreProgress, CapturedGalleryItem } from '../../hooks/useSstvSession';
+import type {
+  AvoxaRestoreProgress,
+  CapturedGalleryItem,
+  PictureGeometry,
+} from '../../hooks/useSstvSession';
 import { formatMessage, useI18n } from '../../i18n';
 import { useTheme } from '../../theme';
 import { AvoxaAdjustPanel, DEFAULT_AVOXA_ADJUSTMENTS } from './AvoxaAdjustPanel';
+import { RowShiftOverlay, TearRepairPanel } from './TearRepairPanel';
 import { WatermarkFontSizePicker } from '../WatermarkOptions';
 import { Win95CloseIcon } from '../win95/Win95Icons';
 import { Win95ScrollArea } from '../win95/Win95ScrollArea';
@@ -77,12 +84,7 @@ interface AdjustWorkspaceProps {
   readonly onUpdateItem: (
     frameId: string,
     image: CapturedGalleryItem['image'],
-    slantPpm: number,
-    phaseMs: number,
-    verticalShiftRows: number,
-    splitPhase?: WefaxSplitPhase | null,
-    colorLineShift?: WefaxColorLineShift,
-    horizontalShiftPx?: number,
+    geometry: Partial<PictureGeometry>,
   ) => void;
   readonly onUpdateAvoxaItem: (
     frameId: string,
@@ -101,15 +103,30 @@ interface AdjustRedrawParams {
   readonly isWefax: boolean;
   readonly isPixelDomain: boolean;
   readonly sourceImage?: ImageBuffer;
-  readonly slantPpm: number;
-  readonly phaseMs: number;
-  readonly horizontalShiftPx: number;
-  readonly verticalShiftRows: number;
-  readonly splitPhase: WefaxSplitPhase | null;
-  readonly colorLineShift: WefaxColorLineShift;
+  readonly geometry: Required<PictureGeometry>;
   /** Set for AVOXA pictures, which have no geometry to correct. */
   readonly avoxa?: AvoxaAdjustments;
 }
+
+const NEUTRAL_GEOMETRY: Required<PictureGeometry> = {
+  slantPpm: 0,
+  phaseMs: 0,
+  horizontalShiftPx: 0,
+  verticalShiftRows: 0,
+  rowShifts: [],
+  straighten: false,
+  colorLineShift: 0,
+};
+
+const savedGeometry = (item: CapturedGalleryItem): Required<PictureGeometry> => ({
+  slantPpm: roundToDecimals(item.slantPpm, 2),
+  phaseMs: roundToDecimals(item.phaseMs, 2),
+  horizontalShiftPx: roundToDecimals(item.horizontalShiftPx ?? 0, 2),
+  verticalShiftRows: Math.round(item.verticalShiftRows),
+  rowShifts: item.rowShifts ?? [],
+  straighten: item.straighten ?? false,
+  colorLineShift: item.colorLineShift ?? 0,
+});
 
 /** Settings the current picture was drawn with. */
 const savedAvoxaAdjustments = (item: CapturedGalleryItem): AvoxaAdjustments => ({
@@ -218,23 +235,24 @@ export function AdjustWorkspace({
   const [isDragOver, setIsDragOver] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  const [slantPpm, setSlantPpm] = useState(item ? roundToDecimals(item.slantPpm, 2) : 0);
-  const [phaseMs, setPhaseMs] = useState(item ? roundToDecimals(item.phaseMs, 2) : 0);
-  const [horizontalShiftPx, setHorizontalShiftPx] = useState(
-    item ? roundToDecimals(item.horizontalShiftPx ?? 0, 2) : 0,
-  );
-  const [verticalShiftRows, setVerticalShiftRows] = useState(
-    item ? Math.round(item.verticalShiftRows) : 0,
-  );
-  const [splitPhase, setSplitPhase] = useState<WefaxSplitPhase | null>(item?.splitPhase ?? null);
-  const [colorLineShift, setColorLineShift] = useState<WefaxColorLineShift>(
-    item?.colorLineShift ?? 0,
-  );
+  const [geometry, setGeometry] = useState(item ? savedGeometry(item) : NEUTRAL_GEOMETRY);
+  const {
+    slantPpm,
+    phaseMs,
+    horizontalShiftPx,
+    verticalShiftRows,
+    rowShifts,
+    straighten,
+    colorLineShift,
+  } = geometry;
   const [forceAspect43, setForceAspect43] = useState(false);
   const [previewZoomMode, setPreviewZoomMode] = useState<'fit' | 'fill' | 'actual'>('fit');
   const [previewScaling, setPreviewScaling] = useState<'smooth' | 'pixel'>('smooth');
   const [isAutoSlanting, setIsAutoSlanting] = useState(false);
-  const [previewPickMode, setPreviewPickMode] = useState<'none' | 'align' | 'tear'>('none');
+  const [previewPickMode, setPreviewPickMode] = useState<'none' | 'align' | 'start' | 'end'>('none');
+  /** Row range being picked or edited. */
+  const [activeShift, setActiveShift] = useState(0);
+  const pickHintRef = useRef<HTMLDivElement | null>(null);
   const [previewBoxSize, setPreviewBoxSize] = useState<{
     readonly width: number;
     readonly height: number;
@@ -353,9 +371,9 @@ export function AdjustWorkspace({
       runJob: (params, isPreview) => {
         if (params.isPixelDomain && params.sourceImage) {
           const transformed = transformImagePixelDomain(params.sourceImage, {
-            slantPpm: params.slantPpm,
-            horizontalShiftPx: params.horizontalShiftPx,
-            verticalShiftRows: params.verticalShiftRows,
+            slantPpm: params.geometry.slantPpm,
+            horizontalShiftPx: params.geometry.horizontalShiftPx,
+            verticalShiftRows: params.geometry.verticalShiftRows,
             previewScale: isPreview ? 2 : 1,
           });
           return Promise.resolve(transformed);
@@ -376,17 +394,19 @@ export function AdjustWorkspace({
         }
         if (params.isWefax) {
           return callbacksRef.current.engine.redrawWefaxFrame(params.frameId, {
-            slantPpm: params.slantPpm,
-            phaseMs: params.phaseMs,
-            splitPhase: params.splitPhase,
-            colorLineShift: params.colorLineShift,
+            slantPpm: params.geometry.slantPpm,
+            phaseMs: params.geometry.phaseMs,
+            rowShifts: params.geometry.rowShifts,
+            colorLineShift: params.geometry.colorLineShift,
             previewScale: isPreview ? 2 : 1,
           });
         }
         return callbacksRef.current.engine.redrawFrame(params.frameId, {
-          slantPpm: params.slantPpm,
-          phaseMs: params.phaseMs,
-          verticalShiftRows: params.verticalShiftRows,
+          slantPpm: params.geometry.slantPpm,
+          phaseMs: params.geometry.phaseMs,
+          verticalShiftRows: params.geometry.verticalShiftRows,
+          rowShifts: params.geometry.rowShifts,
+          straighten: params.geometry.straighten,
         });
       },
       onPreviewResult: (result, params) => {
@@ -401,16 +421,7 @@ export function AdjustWorkspace({
           callbacksRef.current.onUpdateAvoxaItem(params.frameId, result, params.avoxa);
           return;
         }
-        callbacksRef.current.onUpdateItem(
-          params.frameId,
-          result,
-          params.slantPpm,
-          params.phaseMs,
-          params.isWefax ? 0 : params.verticalShiftRows,
-          params.isWefax ? params.splitPhase : null,
-          params.isWefax ? params.colorLineShift : undefined,
-          params.isPixelDomain ? params.horizontalShiftPx : undefined,
-        );
+        callbacksRef.current.onUpdateItem(params.frameId, result, params.geometry);
       },
       onError: () => {
         callbacksRef.current.onToast(callbacksRef.current.notInCacheMsg);
@@ -557,16 +568,18 @@ export function AdjustWorkspace({
     }
     latestCommittedImageRef.current = item.image;
     renderPreviewRef.current(item.image);
-    setSlantPpm(roundToDecimals(item.slantPpm, 2));
-    setPhaseMs(roundToDecimals(item.phaseMs, 2));
-    setHorizontalShiftPx(roundToDecimals(item.horizontalShiftPx ?? 0, 2));
-    setVerticalShiftRows(Math.round(item.verticalShiftRows));
-    setSplitPhase(item.splitPhase ?? null);
-    setColorLineShift(item.colorLineShift ?? 0);
+    setGeometry(savedGeometry(item));
+    setActiveShift(0);
     setAvoxaAdjustments(savedAvoxaAdjustments(item));
     setPreviewPickMode('none');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeFrameId]);
+
+  // On a phone the preview lies above the controls that start picking
+  const isPicking = previewPickMode !== 'none';
+  useEffect(() => {
+    if (isPicking) pickHintRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [isPicking]);
 
   // The restoration that follows a reception ends while its picture may already be open here
   useEffect(() => {
@@ -965,30 +978,61 @@ export function AdjustWorkspace({
   const horizontalRollHalfPx = Math.max(1, Math.floor(item.image.width / 2));
   const verticalRollHalf = Math.floor(item.image.height / 2);
 
-  const scheduleRedraw = (
-    nextSlant: number,
-    nextPhase: number,
-    nextVerticalShift: number,
-    nextSplit: WefaxSplitPhase | null = splitPhase,
-    interactive = false,
-    nextColorShift: WefaxColorLineShift = colorLineShift,
-    nextHorizontalShiftPx: number = horizontalShiftPx,
-  ) => {
+  const changeGeometry = (changes: Partial<PictureGeometry>, interactive = false) => {
+    const next = { ...geometry, ...changes };
+    setGeometry(next);
     schedulerRef.current?.schedule(
       {
         frameId: item.frameId,
         isWefax: Boolean(isWefax),
         isPixelDomain,
         sourceImage: isPixelDomain ? sourceImageForPixelDomain : undefined,
-        slantPpm: nextSlant,
-        phaseMs: nextPhase,
-        horizontalShiftPx: nextHorizontalShiftPx,
-        verticalShiftRows: nextVerticalShift,
-        splitPhase: nextSplit,
-        colorLineShift: nextColorShift,
+        geometry: next,
       },
       { interactivePreview: interactive && isLargeImage },
     );
+  };
+
+  const changeShift = (index: number, changes: Partial<RowShift>, interactive = false) =>
+    changeGeometry(
+      { rowShifts: rowShifts.map((shift, i) => (i === index ? { ...shift, ...changes } : shift)) },
+      interactive,
+    );
+
+  // Ranges belong to the received lines; the vertical roll decides where these appear on screen
+  const shownRowCount = item.image.height;
+  const toShownRow = (row: number): number =>
+    (((row - verticalShiftRows) % shownRowCount) + shownRowCount) % shownRowCount;
+  const rowShiftStep = getRowShiftStep(item.mode);
+  const toRowRange = (firstShown: number, lastShown: number): Pick<RowShift, 'startRow' | 'endRow'> => {
+    const toRow = (shown: number): number =>
+      (((shown + verticalShiftRows) % shownRowCount) + shownRowCount) % shownRowCount;
+    const startRow = toRow(firstShown);
+    const endRow = toRow(lastShown);
+    return {
+      startRow: startRow - (startRow % rowShiftStep),
+      endRow: Math.min(shownRowCount - 1, endRow - (endRow % rowShiftStep) + rowShiftStep - 1),
+    };
+  };
+  const changeShownRows = (index: number, firstShown: number, lastShown: number) =>
+    changeShift(index, toRowRange(firstShown, lastShown));
+
+  const isPickingRows = previewPickMode === 'start' || previewPickMode === 'end';
+  const handleAddShift = () => {
+    changeGeometry({
+      rowShifts: [...rowShifts, { ...toRowRange(0, shownRowCount - 1), offsetMs: 0 }],
+    });
+    setActiveShift(rowShifts.length);
+    setPreviewPickMode('start');
+  };
+  const handleRemoveShift = (index: number) => {
+    changeGeometry({ rowShifts: rowShifts.filter((_, i) => i !== index) });
+    setActiveShift(Math.max(0, Math.min(index, rowShifts.length - 2)));
+    setPreviewPickMode('none');
+  };
+  const handleTogglePick = (index: number) => {
+    setPreviewPickMode(isPickingRows && index === activeShift ? 'none' : 'start');
+    setActiveShift(index);
   };
 
   const handleAvoxaAdjust = (next: AvoxaAdjustments) => {
@@ -998,12 +1042,7 @@ export function AdjustWorkspace({
       frameId: item.frameId,
       isWefax: false,
       isPixelDomain: false,
-      slantPpm: 0,
-      phaseMs: 0,
-      horizontalShiftPx: 0,
-      verticalShiftRows: 0,
-      splitPhase: null,
-      colorLineShift: 0,
+      geometry: NEUTRAL_GEOMETRY,
       avoxa: next,
     });
   };
@@ -1018,7 +1057,7 @@ export function AdjustWorkspace({
   };
 
   const handlePreviewClick = (e: MouseEvent<HTMLCanvasElement>) => {
-    if (!isWefax || previewPickMode === 'none' || !item.wefaxMeta) return;
+    if (previewPickMode === 'none') return;
     const rect = e.currentTarget.getBoundingClientRect();
     const mappedFull = mapClientPointToImageCoords(
       e.clientX,
@@ -1055,57 +1094,45 @@ export function AdjustWorkspace({
       y: origV * item.image.height,
     };
 
-    if (previewPickMode === 'tear') {
-      const row = Math.max(1, Math.min(item.image.height - 1, Math.round(mapped.y)));
-      const nextSplit: WefaxSplitPhase = {
-        startRow: row,
-        deltaPhaseMs: splitPhase?.deltaPhaseMs ?? 0,
-      };
-      setSplitPhase(nextSplit);
+    const row = Math.max(0, Math.min(item.image.height - 1, Math.floor(mapped.y)));
+    if (previewPickMode === 'start') {
+      changeShownRows(activeShift, row, item.image.height - 1);
+      setPreviewPickMode('end');
+      return;
+    }
+    if (previewPickMode === 'end') {
+      const first = toShownRow(rowShifts[activeShift].startRow);
+      changeShownRows(activeShift, Math.min(first, row), Math.max(first, row));
       setPreviewPickMode('none');
-      scheduleRedraw(slantPpm, phaseMs, 0, nextSplit, false);
-      onToast(formatMessage(t.wefax.toastTearRowPicked, { row }));
       return;
     }
 
-    if (splitPhase && mapped.y >= splitPhase.startRow) {
-      const nextDelta = Number(
-        wefaxPixelXToPhaseMs(
-          mapped.x,
-          item.image.width,
-          item.wefaxMeta.lpm,
-          splitPhase.deltaPhaseMs,
-        ).toFixed(1),
-      );
-      const nextSplit: WefaxSplitPhase = {
-        startRow: splitPhase.startRow,
-        deltaPhaseMs: nextDelta,
-      };
-      setSplitPhase(nextSplit);
-      setPreviewPickMode('none');
-      scheduleRedraw(slantPpm, phaseMs, 0, nextSplit, false);
+    if (!item.wefaxMeta) return;
+    const { lpm } = item.wefaxMeta;
+    const moveToLeftEdge = (currentMs: number): number =>
+      Number(wefaxPixelXToPhaseMs(mapped.x, item.image.width, lpm, currentMs).toFixed(1));
+    const shiftIndex = rowShifts.map((shift) => isRowInShift(shift, row)).lastIndexOf(true);
+    setPreviewPickMode('none');
+    if (shiftIndex >= 0) {
+      const offsetMs = moveToLeftEdge(rowShifts[shiftIndex].offsetMs);
+      setActiveShift(shiftIndex);
+      changeShift(shiftIndex, { offsetMs });
       onToast(
-        formatMessage(t.wefax.toastLowerPhaseAligned, {
-          phase: `${nextDelta > 0 ? '+' : ''}${nextDelta.toFixed(1)}`,
+        formatMessage(t.adjust.toastRangeAligned, {
+          n: shiftIndex + 1,
+          phase: formatSignedDecimal(offsetMs, 1, 1),
         }),
       );
       return;
     }
-
-    const nextPhase = Number(
-      wefaxPixelXToPhaseMs(mapped.x, item.image.width, item.wefaxMeta.lpm, phaseMs).toFixed(1),
-    );
-    setPhaseMs(nextPhase);
-    setPreviewPickMode('none');
-    scheduleRedraw(slantPpm, nextPhase, 0, splitPhase, false);
+    const nextPhase = moveToLeftEdge(phaseMs);
+    changeGeometry({ phaseMs: nextPhase });
     onToast(
-      formatMessage(t.wefax.toastLeftEdgeAligned, {
-        phase: `${nextPhase > 0 ? '+' : ''}${nextPhase.toFixed(1)}`,
-      }),
+      formatMessage(t.wefax.toastLeftEdgeAligned, { phase: formatSignedDecimal(nextPhase, 1, 1) }),
     );
   };
 
-  const handleAutoSlant = async () => {
+  const handleAutoSlant = async (from: Required<PictureGeometry> = geometry) => {
     schedulerRef.current?.reset();
     setIsAutoSlanting(true);
     try {
@@ -1116,25 +1143,17 @@ export function AdjustWorkspace({
           return;
         }
         const nextSlant = roundToDecimals(est.slantPpm, 1);
+        const next = { ...geometry, slantPpm: nextSlant, phaseMs: 0 };
         const transformed = transformImagePixelDomain(sourceImageForPixelDomain, {
           slantPpm: nextSlant,
           horizontalShiftPx,
           verticalShiftRows,
           previewScale: 1,
         });
-        setSlantPpm(nextSlant);
+        setGeometry(next);
         latestCommittedImageRef.current = transformed;
         renderPreviewRef.current(transformed);
-        onUpdateItem(
-          item.frameId,
-          transformed,
-          nextSlant,
-          0,
-          verticalShiftRows,
-          null,
-          undefined,
-          horizontalShiftPx,
-        );
+        onUpdateItem(item.frameId, transformed, next);
         onToast(
           formatMessage(t.wefax.toastAutoSlantDone, {
             slant: formatSignedDecimal(nextSlant, 0, 1),
@@ -1144,17 +1163,17 @@ export function AdjustWorkspace({
       }
 
       if (isWefax) {
-        const res = await engine.autoSlantWefaxFrame(
-          item.frameId,
+        const res = await engine.autoSlantWefaxFrame(item.frameId, {
           phaseMs,
-          splitPhase,
+          rowShifts,
           colorLineShift,
-        );
+        });
         const roundedSlant = roundToDecimals(res.slantPpm, 1);
-        setSlantPpm(roundedSlant);
+        const next = { ...geometry, slantPpm: roundedSlant };
+        setGeometry(next);
         latestCommittedImageRef.current = res.image;
         renderPreviewRef.current(res.image);
-        onUpdateItem(item.frameId, res.image, roundedSlant, phaseMs, 0, splitPhase, colorLineShift);
+        onUpdateItem(item.frameId, res.image, next);
         onToast(
           res.applied
             ? formatMessage(t.wefax.toastAutoSlantDone, {
@@ -1165,14 +1184,18 @@ export function AdjustWorkspace({
         return;
       }
 
-      const res = await engine.autoSlantFrame(item.frameId, verticalShiftRows);
+      const res = await engine.autoSlantFrame(item.frameId, {
+        verticalShiftRows: from.verticalShiftRows,
+        rowShifts: from.rowShifts,
+        straighten: from.straighten,
+      });
       const roundedSlant = roundToDecimals(res.slantPpm, 1);
       const roundedPhase = roundToDecimals(res.phaseMs, 1);
-      setSlantPpm(roundedSlant);
-      setPhaseMs(roundedPhase);
+      const next = { ...from, slantPpm: roundedSlant, phaseMs: roundedPhase };
+      setGeometry(next);
       latestCommittedImageRef.current = res.image;
       renderPreviewRef.current(res.image);
-      onUpdateItem(item.frameId, res.image, roundedSlant, roundedPhase, verticalShiftRows);
+      onUpdateItem(item.frameId, res.image, next);
       onToast(
         formatMessage(t.decoder.toastAutoSlantDone, {
           slant: roundedSlant,
@@ -1186,15 +1209,23 @@ export function AdjustWorkspace({
     }
   };
 
+  const handleStraighten = (on: boolean) => {
+    if (on) {
+      const next = { ...geometry, straighten: true };
+      setGeometry(next);
+      void handleAutoSlant(next);
+      return;
+    }
+    changeGeometry({
+      straighten: false,
+      slantPpm: roundToDecimals(item.receivedSlantPpm ?? 0, 2),
+      phaseMs: getDefaultPhaseOffsetMs(item.mode),
+    });
+  };
+
   const handleResetAdjust = () => {
-    setSlantPpm(0);
-    setPhaseMs(0);
-    setHorizontalShiftPx(0);
-    setVerticalShiftRows(0);
-    setSplitPhase(null);
-    setColorLineShift(0);
     setPreviewPickMode('none');
-    scheduleRedraw(0, 0, 0, null, false, 0, 0);
+    changeGeometry(NEUTRAL_GEOMETRY);
   };
 
   const activeUpscaleKey = PROTOCOL_UPSCALE_KEYS[item.protocol];
@@ -1438,9 +1469,17 @@ export function AdjustWorkspace({
             </div>
           </div>
 
-          {isWefax && previewPickMode !== 'none' && (
-            <div className="mt-2 shrink-0 border border-[var(--accent-moss)] bg-[var(--bg-linen)] px-3 py-1.5 text-xs text-[var(--accent-moss-text)]">
-              {previewPickMode === 'tear' ? t.wefax.tearPickHint : t.wefax.tapAlignHint}
+          {previewPickMode !== 'none' && (
+            <div
+              ref={pickHintRef}
+              role="status"
+              className="mt-2 shrink-0 scroll-mt-[76px] border border-[var(--accent-moss)] bg-[var(--bg-linen)] px-3 py-1.5 text-xs text-[var(--accent-moss-text)]"
+            >
+              {previewPickMode === 'start'
+                ? t.adjust.tearPickStartHint
+                : previewPickMode === 'end'
+                  ? t.adjust.tearPickEndHint
+                  : t.wefax.tapAlignHint}
             </div>
           )}
 
@@ -1460,56 +1499,21 @@ export function AdjustWorkspace({
                 onClick={handlePreviewClick}
                 className={`block ${
                   previewZoomMode === 'fill' ? 'h-auto w-full' : 'h-full w-full'
-                } ${isWefax && previewPickMode !== 'none' ? 'cursor-crosshair' : ''}`}
+                } ${previewPickMode !== 'none' ? 'cursor-crosshair' : ''}`}
                 style={{
                   aspectRatio: `${previewLayout.totalWidth} / ${previewLayout.totalHeight}`,
                   imageRendering: previewScaling === 'pixel' ? 'pixelated' : 'auto',
                 }}
               />
-              {isWefax && splitPhase && item.image.height > 0 && previewLayout.totalHeight > 0 && (
-                rotationDeg === 0 || rotationDeg === 180 ? (
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 h-[1px] bg-[var(--accent-terracotta)]"
-                    style={{
-                      top: `${Math.min(
-                        100,
-                        Math.max(
-                          0,
-                          ((previewLayout.imageOffsetY +
-                            ((rotationDeg === 0
-                              ? splitPhase.startRow
-                              : item.image.height - splitPhase.startRow) /
-                              item.image.height) *
-                              previewLayout.imageHeight) /
-                            previewLayout.totalHeight) *
-                            100,
-                        ),
-                      )}%`,
-                    }}
-                  />
-                ) : (
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute w-[1px] bg-[var(--accent-terracotta)]"
-                    style={{
-                      top: `${(previewLayout.imageOffsetY / previewLayout.totalHeight) * 100}%`,
-                      height: `${(previewLayout.imageHeight / previewLayout.totalHeight) * 100}%`,
-                      left: `${Math.min(
-                        100,
-                        Math.max(
-                          0,
-                          ((rotationDeg === 90
-                            ? item.image.height - splitPhase.startRow
-                            : splitPhase.startRow) /
-                            item.image.height) *
-                            100,
-                        ),
-                      )}%`,
-                    }}
-                  />
-                )
-              )}
+              <RowShiftOverlay
+                shifts={rowShifts}
+                activeIndex={activeShift}
+                rowCount={item.image.height}
+                rotationDeg={rotationDeg}
+                pictureTop={previewLayout.imageOffsetY / Math.max(1, previewLayout.totalHeight)}
+                pictureHeight={previewLayout.imageHeight / Math.max(1, previewLayout.totalHeight)}
+                toShownRow={toShownRow}
+              />
             </div>
           </div>
         </div>
@@ -1613,7 +1617,6 @@ export function AdjustWorkspace({
                     {t.modal.autoSlantBtn}
                   </button>
                   {isWefax && (
-                    <>
                       <button
                         type="button"
                         aria-pressed={previewPickMode === 'align'}
@@ -1630,25 +1633,6 @@ export function AdjustWorkspace({
                         <Crosshair size={13} strokeWidth={1.5} />
                         {t.wefax.tapAlignBtn}
                       </button>
-                      <button
-                        type="button"
-                        aria-pressed={previewPickMode === 'tear' || Boolean(splitPhase)}
-                        disabled={isAutoSlanting}
-                        onClick={() =>
-                          setPreviewPickMode((m) => (m === 'tear' ? 'none' : 'tear'))
-                        }
-                        className={`touch-target flex items-center gap-1.5 rounded-[2px] border px-2.5 text-xs disabled:opacity-50 ${
-                          previewPickMode === 'tear'
-                            ? 'border-[var(--accent-terracotta)] bg-[var(--accent-terracotta)] text-[var(--accent-on-solid)]'
-                            : splitPhase
-                              ? 'border-[var(--accent-terracotta)] bg-[var(--bg-paper)] text-[var(--accent-terracotta-text)]'
-                              : 'border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]'
-                        }`}
-                      >
-                        <Scissors size={13} strokeWidth={1.5} />
-                        {t.wefax.tearRescueBtn}
-                      </button>
-                    </>
                   )}
                   <button
                     type="button"
@@ -1680,16 +1664,7 @@ export function AdjustWorkspace({
                       maxDecimals={2}
                       disabled={isAutoSlanting}
                       onCommit={(next) => {
-                        setSlantPpm(next);
-                        scheduleRedraw(
-                          next,
-                          phaseMs,
-                          verticalShiftRows,
-                          splitPhase,
-                          false,
-                          colorLineShift,
-                          horizontalShiftPx,
-                        );
+                        changeGeometry({ slantPpm: next });
                       }}
                     />
                   </div>
@@ -1700,16 +1675,7 @@ export function AdjustWorkspace({
                       onClick={() => {
                         const step = isWefax ? 0.2 : 1;
                         const next = roundToDecimals(Math.max(-5000, slantPpm - step), 2);
-                        setSlantPpm(next);
-                        scheduleRedraw(
-                          next,
-                          phaseMs,
-                          verticalShiftRows,
-                          splitPhase,
-                          false,
-                          colorLineShift,
-                          horizontalShiftPx,
-                        );
+                        changeGeometry({ slantPpm: next });
                       }}
                       className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
                     >
@@ -1725,16 +1691,7 @@ export function AdjustWorkspace({
                       value={slantPpm}
                       onChange={(e) => {
                         const next = roundToDecimals(Number(e.target.value), 2);
-                        setSlantPpm(next);
-                        scheduleRedraw(
-                          next,
-                          phaseMs,
-                          verticalShiftRows,
-                          splitPhase,
-                          true,
-                          colorLineShift,
-                          horizontalShiftPx,
-                        );
+                        changeGeometry({ slantPpm: next }, true);
                       }}
                       onPointerUp={handleSliderRelease}
                       onTouchEnd={handleSliderRelease}
@@ -1747,16 +1704,7 @@ export function AdjustWorkspace({
                       onClick={() => {
                         const step = isWefax ? 0.2 : 1;
                         const next = roundToDecimals(Math.min(5000, slantPpm + step), 2);
-                        setSlantPpm(next);
-                        scheduleRedraw(
-                          next,
-                          phaseMs,
-                          verticalShiftRows,
-                          splitPhase,
-                          false,
-                          colorLineShift,
-                          horizontalShiftPx,
-                        );
+                        changeGeometry({ slantPpm: next });
                       }}
                       className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
                     >
@@ -1783,8 +1731,7 @@ export function AdjustWorkspace({
                         maxDecimals={2}
                         disabled={isAutoSlanting}
                         onCommit={(next) => {
-                          setHorizontalShiftPx(next);
-                          scheduleRedraw(slantPpm, 0, verticalShiftRows, null, false, 0, next);
+                          changeGeometry({ horizontalShiftPx: next });
                         }}
                       />
                     </div>
@@ -1797,8 +1744,7 @@ export function AdjustWorkspace({
                             Math.max(-horizontalRollHalfPx, horizontalShiftPx - 1),
                             2,
                           );
-                          setHorizontalShiftPx(next);
-                          scheduleRedraw(slantPpm, 0, verticalShiftRows, null, false, 0, next);
+                          changeGeometry({ horizontalShiftPx: next });
                         }}
                         className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
                       >
@@ -1814,8 +1760,7 @@ export function AdjustWorkspace({
                         value={horizontalShiftPx}
                         onChange={(e) => {
                           const next = roundToDecimals(Number(e.target.value), 2);
-                          setHorizontalShiftPx(next);
-                          scheduleRedraw(slantPpm, 0, verticalShiftRows, null, true, 0, next);
+                          changeGeometry({ horizontalShiftPx: next }, true);
                         }}
                         onPointerUp={handleSliderRelease}
                         onTouchEnd={handleSliderRelease}
@@ -1830,8 +1775,7 @@ export function AdjustWorkspace({
                             Math.min(horizontalRollHalfPx, horizontalShiftPx + 1),
                             2,
                           );
-                          setHorizontalShiftPx(next);
-                          scheduleRedraw(slantPpm, 0, verticalShiftRows, null, false, 0, next);
+                          changeGeometry({ horizontalShiftPx: next });
                         }}
                         className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
                       >
@@ -1856,8 +1800,7 @@ export function AdjustWorkspace({
                         maxDecimals={2}
                         disabled={isAutoSlanting}
                         onCommit={(next) => {
-                          setPhaseMs(next);
-                          scheduleRedraw(slantPpm, next, verticalShiftRows, splitPhase, false);
+                          changeGeometry({ phaseMs: next });
                         }}
                       />
                     </div>
@@ -1867,8 +1810,7 @@ export function AdjustWorkspace({
                         aria-label={t.decoder.phaseLeftAria}
                         onClick={() => {
                           const next = roundToDecimals(Math.max(-phaseLimitMs, phaseMs - 0.1), 2);
-                          setPhaseMs(next);
-                          scheduleRedraw(slantPpm, next, verticalShiftRows, splitPhase, false);
+                          changeGeometry({ phaseMs: next });
                         }}
                         className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
                       >
@@ -1884,8 +1826,7 @@ export function AdjustWorkspace({
                         value={phaseMs}
                         onChange={(e) => {
                           const next = roundToDecimals(Number(e.target.value), 2);
-                          setPhaseMs(next);
-                          scheduleRedraw(slantPpm, next, verticalShiftRows, splitPhase, true);
+                          changeGeometry({ phaseMs: next }, true);
                         }}
                         onPointerUp={handleSliderRelease}
                         onTouchEnd={handleSliderRelease}
@@ -1897,8 +1838,7 @@ export function AdjustWorkspace({
                         aria-label={t.decoder.phaseRightAria}
                         onClick={() => {
                           const next = roundToDecimals(Math.min(phaseLimitMs, phaseMs + 0.1), 2);
-                          setPhaseMs(next);
-                          scheduleRedraw(slantPpm, next, verticalShiftRows, splitPhase, false);
+                          changeGeometry({ phaseMs: next });
                         }}
                         className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
                       >
@@ -1928,8 +1868,7 @@ export function AdjustWorkspace({
                         type="button"
                         aria-pressed={colorLineShift === opt.shift}
                         onClick={() => {
-                          setColorLineShift(opt.shift);
-                          scheduleRedraw(slantPpm, phaseMs, 0, splitPhase, false, opt.shift);
+                          changeGeometry({ colorLineShift: opt.shift });
                         }}
                         className={`touch-target px-2.5 ${
                           colorLineShift === opt.shift
@@ -1940,116 +1879,6 @@ export function AdjustWorkspace({
                         {opt.label}
                       </button>
                     ))}
-                  </div>
-                </div>
-              )}
-
-              {isWefax && splitPhase && (
-                <div className="space-y-1.5 border-t border-[var(--border-hairline)] pt-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
-                    <label
-                      htmlFor="rescue-tear-phase-input"
-                      className="text-[var(--accent-terracotta-text)]"
-                    >
-                      {formatMessage(t.wefax.lowerPhaseLabel, { row: splitPhase.startRow })}
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <NumericAdjustInput
-                        id="rescue-tear-phase-input"
-                        ariaLabel={formatMessage(t.wefax.lowerPhaseLabel, {
-                          row: splitPhase.startRow,
-                        })}
-                        value={splitPhase.deltaPhaseMs}
-                        min={-phaseLimitMs}
-                        max={phaseLimitMs}
-                        unit="ms"
-                        minDecimals={1}
-                        maxDecimals={2}
-                        disabled={isAutoSlanting}
-                        onCommit={(nextDelta) => {
-                          const nextSplit: WefaxSplitPhase = {
-                            startRow: splitPhase.startRow,
-                            deltaPhaseMs: nextDelta,
-                          };
-                          setSplitPhase(nextSplit);
-                          scheduleRedraw(slantPpm, phaseMs, 0, nextSplit, false);
-                        }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSplitPhase(null);
-                          scheduleRedraw(slantPpm, phaseMs, 0, null, false);
-                        }}
-                        className="text-[11px] text-[var(--ink-secondary)] underline hover:text-[var(--ink-primary)]"
-                      >
-                        {t.wefax.clearTearBtn}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      aria-label={t.decoder.phaseLeftAria}
-                      onClick={() => {
-                        const nextDelta = roundToDecimals(
-                          Math.max(-phaseLimitMs, splitPhase.deltaPhaseMs - 0.2),
-                          2,
-                        );
-                        const nextSplit: WefaxSplitPhase = {
-                          startRow: splitPhase.startRow,
-                          deltaPhaseMs: nextDelta,
-                        };
-                        setSplitPhase(nextSplit);
-                        scheduleRedraw(slantPpm, phaseMs, 0, nextSplit, false);
-                      }}
-                      className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
-                    >
-                      <ChevronLeft size={16} strokeWidth={1.5} />
-                    </button>
-                    <input
-                      id="rescue-tear-phase"
-                      aria-label={formatMessage(t.wefax.lowerPhaseLabel, {
-                        row: splitPhase.startRow,
-                      })}
-                      type="range"
-                      min={-phaseLimitMs}
-                      max={phaseLimitMs}
-                      step={0.01}
-                      value={splitPhase.deltaPhaseMs}
-                      onChange={(e) => {
-                        const nextDelta = roundToDecimals(Number(e.target.value), 2);
-                        const nextSplit: WefaxSplitPhase = {
-                          startRow: splitPhase.startRow,
-                          deltaPhaseMs: nextDelta,
-                        };
-                        setSplitPhase(nextSplit);
-                        scheduleRedraw(slantPpm, phaseMs, 0, nextSplit, true);
-                      }}
-                      onPointerUp={handleSliderRelease}
-                      onTouchEnd={handleSliderRelease}
-                      onKeyUp={handleSliderRelease}
-                      className="min-w-0 flex-1"
-                    />
-                    <button
-                      type="button"
-                      aria-label={t.decoder.phaseRightAria}
-                      onClick={() => {
-                        const nextDelta = roundToDecimals(
-                          Math.min(phaseLimitMs, splitPhase.deltaPhaseMs + 0.2),
-                          2,
-                        );
-                        const nextSplit: WefaxSplitPhase = {
-                          startRow: splitPhase.startRow,
-                          deltaPhaseMs: nextDelta,
-                        };
-                        setSplitPhase(nextSplit);
-                        scheduleRedraw(slantPpm, phaseMs, 0, nextSplit, false);
-                      }}
-                      className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
-                    >
-                      <ChevronRight size={16} strokeWidth={1.5} />
-                    </button>
                   </div>
                 </div>
               )}
@@ -2072,16 +1901,7 @@ export function AdjustWorkspace({
                         aria-label={t.decoder.verticalRollDownAria}
                         onClick={() => {
                           const next = wrapVerticalRoll(verticalShiftRows - 1, item.image.height);
-                          setVerticalShiftRows(next);
-                          scheduleRedraw(
-                            slantPpm,
-                            phaseMs,
-                            next,
-                            null,
-                            false,
-                            0,
-                            horizontalShiftPx,
-                          );
+                          changeGeometry({ verticalShiftRows: next });
                         }}
                         className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
                       >
@@ -2097,16 +1917,7 @@ export function AdjustWorkspace({
                         value={verticalShiftRows}
                         onChange={(e) => {
                           const next = Number(e.target.value);
-                          setVerticalShiftRows(next);
-                          scheduleRedraw(
-                            slantPpm,
-                            phaseMs,
-                            next,
-                            null,
-                            true,
-                            0,
-                            horizontalShiftPx,
-                          );
+                          changeGeometry({ verticalShiftRows: next }, true);
                         }}
                         onPointerUp={handleSliderRelease}
                         onTouchEnd={handleSliderRelease}
@@ -2118,16 +1929,7 @@ export function AdjustWorkspace({
                         aria-label={t.decoder.verticalRollUpAria}
                         onClick={() => {
                           const next = wrapVerticalRoll(verticalShiftRows + 1, item.image.height);
-                          setVerticalShiftRows(next);
-                          scheduleRedraw(
-                            slantPpm,
-                            phaseMs,
-                            next,
-                            null,
-                            false,
-                            0,
-                            horizontalShiftPx,
-                          );
+                          changeGeometry({ verticalShiftRows: next });
                         }}
                         className="touch-target flex shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
                       >
@@ -2146,6 +1948,36 @@ export function AdjustWorkspace({
                     {t.modal.forceAspect43}
                   </label>
                 </>
+              )}
+
+              {!isPixelDomain && (
+                <TearRepairPanel
+                  shifts={rowShifts}
+                  activeIndex={activeShift}
+                  pickingIndex={isPickingRows ? activeShift : null}
+                  rowCount={item.image.height}
+                  offsetLimitMs={Math.ceil(item.mode.frameMs * 0.5)}
+                  offsetStepMs={isWefax ? 0.2 : 0.1}
+                  disabled={isAutoSlanting}
+                  straighten={
+                    isWefax
+                      ? undefined
+                      : { checked: straighten, disabled: !item.visDetected && item.syncQuality === 0 }
+                  }
+                  toShownRow={toShownRow}
+                  onStraightenChange={handleStraighten}
+                  onAdd={handleAddShift}
+                  onRemove={handleRemoveShift}
+                  onActivate={(index) => {
+                    if (!isPickingRows) setActiveShift(index);
+                  }}
+                  onTogglePick={handleTogglePick}
+                  onRowsChange={changeShownRows}
+                  onOffsetChange={(index, offsetMs, interactive) =>
+                    changeShift(index, { offsetMs }, interactive)
+                  }
+                  onSliderRelease={handleSliderRelease}
+                />
               )}
             </div>
             )}

@@ -346,6 +346,19 @@ export interface Messages {
     readonly rotateCwAria: string;
     readonly toastImageImported: string;
     readonly toastImageImportFailed: string;
+    readonly tearTitle: string;
+    readonly tearAddBtn: string;
+    readonly straightenLabel: string;
+    readonly straightenHint: string;
+    readonly tearRangeLabel: string;
+    readonly tearOffsetLabel: string;
+    readonly tearFirstRowAria: string;
+    readonly tearLastRowAria: string;
+    readonly tearPickAria: string;
+    readonly tearRemoveAria: string;
+    readonly tearPickStartHint: string;
+    readonly tearPickEndHint: string;
+    readonly toastRangeAligned: string;
     readonly toastNewFrameInQueue: string;
   };
   readonly wefax: {
@@ -382,12 +395,6 @@ export interface Messages {
     readonly toastAutoHeightApplied: string;
     readonly toastNoWefaxSignal: string;
     readonly toastLeftEdgeAligned: string;
-    readonly tearRescueBtn: string;
-    readonly tearPickHint: string;
-    readonly lowerPhaseLabel: string;
-    readonly clearTearBtn: string;
-    readonly toastTearRowPicked: string;
-    readonly toastLowerPhaseAligned: string;
     readonly toastAutoSlantDone: string;
     readonly toastAutoSlantNoChange: string;
     readonly toastAudioDropout: string;

@@ -40,12 +40,12 @@ import type {
   AvoxaDecoderStatus,
   DecoderStatus,
   ImageBuffer,
+  RowShift,
   WefaxColorLineShift,
   WefaxDecoderStatus,
   WefaxIoc,
   WefaxLpm,
   WefaxModeId,
-  WefaxSplitPhase,
 } from '../../dsp';
 import { groupModesByFamily } from '../composer/types';
 import {
@@ -55,7 +55,11 @@ import {
   imageBufferToThumbnailUrl,
   triggerImageDownload,
 } from '../../hooks/useSstvSession';
-import type { AvoxaRestoreProgress, CapturedGalleryItem } from '../../hooks/useSstvSession';
+import type {
+  AvoxaRestoreProgress,
+  CapturedGalleryItem,
+  PictureGeometry,
+} from '../../hooks/useSstvSession';
 import { formatMessage, useI18n } from '../../i18n';
 import {
   ensureWatermarkFontLoaded,
@@ -114,11 +118,7 @@ interface DecoderWorkspaceProps {
   readonly onUpdateGalleryItem: (
     frameId: string,
     image: CapturedGalleryItem['image'],
-    slantPpm: number,
-    phaseMs: number,
-    verticalShiftRows: number,
-    splitPhase?: WefaxSplitPhase | null,
-    colorLineShift?: WefaxColorLineShift,
+    geometry: Partial<PictureGeometry>,
   ) => void;
   readonly onDiscardGalleryItem: (frameId: string) => void;
   readonly onManualCapture: (canvas: HTMLCanvasElement | null) => void;
@@ -138,7 +138,8 @@ interface InlineRedrawParams {
   readonly slantPpm: number;
   readonly phaseMs: number;
   readonly verticalShiftRows: number;
-  readonly splitPhase: WefaxSplitPhase | null;
+  readonly rowShifts?: readonly RowShift[];
+  readonly straighten?: boolean;
   readonly colorLineShift: WefaxColorLineShift;
 }
 
@@ -467,19 +468,11 @@ export function DecoderWorkspace({
         const redrawn = await engine.redrawWefaxFrame(latestWefax.frameId, {
           slantPpm: latestWefax.slantPpm,
           phaseMs: nextPhase,
-          splitPhase: latestWefax.splitPhase ?? null,
+          rowShifts: latestWefax.rowShifts,
           colorLineShift: latestWefax.colorLineShift ?? 0,
         });
         setInlinePhase(nextPhase);
-        onUpdateGalleryItem(
-          latestWefax.frameId,
-          redrawn,
-          latestWefax.slantPpm,
-          nextPhase,
-          0,
-          latestWefax.splitPhase ?? null,
-          latestWefax.colorLineShift ?? 0,
-        );
+        onUpdateGalleryItem(latestWefax.frameId, redrawn, { phaseMs: nextPhase });
         wefaxCanvasRef.current?.paintImage(redrawn);
         onToast(
           formatMessage(t.wefax.toastLeftEdgeAligned, {
@@ -763,7 +756,7 @@ export function DecoderWorkspace({
           return inlineCallbacksRef.current.engine.redrawWefaxFrame(params.frameId, {
             slantPpm: params.slantPpm,
             phaseMs: params.phaseMs,
-            splitPhase: params.splitPhase,
+            rowShifts: params.rowShifts,
             colorLineShift: params.colorLineShift,
             previewScale: isPreview ? 2 : 1,
           });
@@ -772,6 +765,8 @@ export function DecoderWorkspace({
           slantPpm: params.slantPpm,
           phaseMs: params.phaseMs,
           verticalShiftRows: params.verticalShiftRows,
+          rowShifts: params.rowShifts,
+          straighten: params.straighten,
         });
       },
       onPreviewResult: (result, params) => {
@@ -781,15 +776,11 @@ export function DecoderWorkspace({
       onFullResult: (result, params) => {
         if (params.frameId !== activeInlineFrameIdRef.current) return;
         inlineCallbacksRef.current.paintImageToLiveCanvas(result, params.isWefax);
-        inlineCallbacksRef.current.onUpdateGalleryItem(
-          params.frameId,
-          result,
-          params.slantPpm,
-          params.phaseMs,
-          params.isWefax ? 0 : params.verticalShiftRows,
-          params.isWefax ? params.splitPhase : null,
-          params.isWefax ? params.colorLineShift : undefined,
-        );
+        inlineCallbacksRef.current.onUpdateGalleryItem(params.frameId, result, {
+          slantPpm: params.slantPpm,
+          phaseMs: params.phaseMs,
+          verticalShiftRows: params.isWefax ? 0 : params.verticalShiftRows,
+        });
       },
       onError: () => {
         inlineCallbacksRef.current.onToast(inlineCallbacksRef.current.notInCacheMsg);
@@ -848,7 +839,8 @@ export function DecoderWorkspace({
         slantPpm: nextSlant,
         phaseMs: nextPhase,
         verticalShiftRows: nextVerticalShift,
-        splitPhase: latestCaptured.splitPhase ?? null,
+        rowShifts: latestCaptured.rowShifts,
+        straighten: latestCaptured.straighten,
         colorLineShift: latestCaptured.colorLineShift ?? 0,
       },
       { interactivePreview: interactive && isLargeWefax },
@@ -865,24 +857,17 @@ export function DecoderWorkspace({
     setInlineRedrawing(true);
     try {
       if (latestCaptured.protocol === 'wefax') {
-        const keepShift = latestCaptured.colorLineShift ?? 0;
-        const res = await engine.autoSlantWefaxFrame(
-          latestCaptured.frameId,
-          inlinePhase,
-          latestCaptured.splitPhase ?? null,
-          keepShift,
-        );
+        const res = await engine.autoSlantWefaxFrame(latestCaptured.frameId, {
+          phaseMs: inlinePhase,
+          rowShifts: latestCaptured.rowShifts,
+          colorLineShift: latestCaptured.colorLineShift ?? 0,
+        });
         const roundedSlant = Math.round(res.slantPpm);
         setInlineSlant(roundedSlant);
-        onUpdateGalleryItem(
-          latestCaptured.frameId,
-          res.image,
-          roundedSlant,
-          inlinePhase,
-          0,
-          latestCaptured.splitPhase ?? null,
-          keepShift,
-        );
+        onUpdateGalleryItem(latestCaptured.frameId, res.image, {
+          slantPpm: roundedSlant,
+          phaseMs: inlinePhase,
+        });
         paintImageToLiveCanvas(res.image, true);
         onToast(
           res.applied
@@ -895,18 +880,20 @@ export function DecoderWorkspace({
       }
 
       const keepVerticalShift = inlineVerticalShift;
-      const res = await engine.autoSlantFrame(latestCaptured.frameId, keepVerticalShift);
+      const res = await engine.autoSlantFrame(latestCaptured.frameId, {
+        verticalShiftRows: keepVerticalShift,
+        rowShifts: latestCaptured.rowShifts,
+        straighten: latestCaptured.straighten,
+      });
       const roundedSlant = Math.round(res.slantPpm);
       const roundedPhase = Number(res.phaseMs.toFixed(1));
       setInlineSlant(roundedSlant);
       setInlinePhase(roundedPhase);
-      onUpdateGalleryItem(
-        latestCaptured.frameId,
-        res.image,
-        roundedSlant,
-        roundedPhase,
-        keepVerticalShift,
-      );
+      onUpdateGalleryItem(latestCaptured.frameId, res.image, {
+        slantPpm: roundedSlant,
+        phaseMs: roundedPhase,
+        verticalShiftRows: keepVerticalShift,
+      });
       paintImageToLiveCanvas(res.image, false);
       onToast(
         formatMessage(t.decoder.toastAutoSlantDone, {

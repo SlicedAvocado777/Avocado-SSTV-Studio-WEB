@@ -1,5 +1,6 @@
 export * from './types';
 export * from './modes';
+export * from './rowShift';
 export * from './color';
 export * from './resample';
 export * from './sharpen';

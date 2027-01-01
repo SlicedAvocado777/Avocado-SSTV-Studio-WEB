@@ -110,12 +110,12 @@ Correct slant, phase, or vertical roll after reception, enlarge, add a watermark
 **Receiving**
 - Automatic VIS detection, sync that survives weak signals and interference, and automatic slant correction
 - Manual mode and capture for transmissions whose start was missed
-- Lossless redraw after reception: slant, phase and vertical position can be corrected without a new recording
+- Lossless redraw after reception: slant, phase and vertical position can be corrected and tears repaired without a new recording
 - The microphone is used without echo cancellation, noise suppression or automatic gain
 
 **Weather fax**
 - Automatic start, phasing and stop; charts of up to 2400 lines
-- Tap to align the left edge, repair a single tear, fix the RGB line order, and correct slant with one click
+- Tap to align the left edge, repair tears, fix the RGB line order, and correct slant with one click
 - Own composer format with adjustable height, chart contrast enhancement and inversion
 
 **Composing**

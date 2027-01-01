@@ -1,3 +1,4 @@
+import type { RowShift } from '../rowShift';
 import type { ImageBuffer, ResampleMethod } from '../types';
 
 export type WefaxIoc = 576 | 288;
@@ -141,20 +142,13 @@ export interface WefaxDecoderStatus {
   readonly stopDetected: boolean;
 }
 
-export interface WefaxSplitPhase {
-  /** First row index (0..height-1) where the lower-half phase correction begins. */
-  readonly startRow: number;
-  /** Additional horizontal phase shift (ms) applied to rows `y >= startRow`. */
-  readonly deltaPhaseMs: number;
-}
-
 export interface WefaxRedrawAdjustments {
   /** Clock slant correction in ppm relative to nominal LPM rate. */
   readonly slantPpm: number;
   /** Horizontal phase offset in milliseconds relative to locked anchor. */
   readonly phaseMs: number;
-  /** Optional single-tear lower-half phase rescue applied only to rows `y >= startRow`. */
-  readonly splitPhase?: WefaxSplitPhase | null;
+  /** Ranges of rows shifted sideways by hand. */
+  readonly rowShifts?: readonly RowShift[];
   /**
    * Optional physical scanline offset (`0 | 1 | 2`) for Color WEFAX RGB channel alignment
    * (rescues manual mid-stream reception that began on a Green or Blue line).
@@ -166,6 +160,9 @@ export interface WefaxRedrawAdjustments {
    */
   readonly previewScale?: 1 | 2;
 }
+
+/** What the user keeps when slant is measured automatically. */
+export type WefaxKeptAdjustments = Omit<WefaxRedrawAdjustments, 'slantPpm' | 'previewScale'>;
 
 export interface WefaxAutoSlantResult {
   /** Recommended target slantPpm (already includes `frame.slantPpm` baseline). */
