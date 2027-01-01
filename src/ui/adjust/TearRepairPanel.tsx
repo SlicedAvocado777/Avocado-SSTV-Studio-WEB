@@ -180,7 +180,7 @@ export function TearRepairPanel({
                 onCommit={changeOffset}
               />
             </div>
-            <div className="flex items-center gap-1.5">
+            <div data-shift-offset={index} className="flex items-center gap-1.5">
               <button
                 type="button"
                 aria-label={t.decoder.phaseLeftAria}

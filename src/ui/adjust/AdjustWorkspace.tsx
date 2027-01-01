@@ -47,6 +47,7 @@ import { formatMessage, useI18n } from '../../i18n';
 import { useTheme } from '../../theme';
 import { AvoxaAdjustPanel, DEFAULT_AVOXA_ADJUSTMENTS } from './AvoxaAdjustPanel';
 import { RowShiftOverlay, TearRepairPanel } from './TearRepairPanel';
+import { useFloatingPreview } from './useFloatingPreview';
 import { WatermarkFontSizePicker } from '../WatermarkOptions';
 import { Win95CloseIcon } from '../win95/Win95Icons';
 import { Win95ScrollArea } from '../win95/Win95ScrollArea';
@@ -282,6 +283,10 @@ export function AdjustWorkspace({
     totalWidth: item?.image.width ?? 320,
     totalHeight: item?.image.height ?? 240,
   });
+
+  const previewAspect = previewLayout.totalWidth / Math.max(1, previewLayout.totalHeight);
+  const floatingPreview = useFloatingPreview(previewBoxRef, previewAspect);
+  const controlsRef = useRef<HTMLDivElement | null>(null);
 
   const shareSupported = canShareFiles();
   const isWefax = item?.protocol === 'wefax';
@@ -540,6 +545,7 @@ export function AdjustWorkspace({
     if (!el || typeof ResizeObserver === 'undefined') return;
     const measure = () => {
       const style = window.getComputedStyle(el);
+      if (style.position === 'fixed') return; // lifted over the page for a moment
       const padX =
         (Number.parseFloat(style.paddingLeft) || 0) +
         (Number.parseFloat(style.paddingRight) || 0);
@@ -994,6 +1000,7 @@ export function AdjustWorkspace({
       },
       { interactivePreview: interactive && isLargeImage },
     );
+    if (previewPickMode === 'none') floatingPreview.show();
   };
 
   const changeShift = (index: number, changes: Partial<RowShift>, interactive = false) =>
@@ -1027,6 +1034,7 @@ export function AdjustWorkspace({
     });
     setActiveShift(rowShifts.length);
     setPreviewPickMode('start');
+    floatingPreview.hide(); // the rows are picked on the preview in its place
   };
   const handleRemoveShift = (index: number) => {
     changeGeometry({ rowShifts: rowShifts.filter((_, i) => i !== index) });
@@ -1059,8 +1067,21 @@ export function AdjustWorkspace({
     return flushed ?? latestCommittedImageRef.current ?? item.image;
   };
 
+  /** On phones the offset of a range lies far below the preview its rows are picked on. */
+  const scrollToOffset = (index: number) => {
+    const offset = controlsRef.current?.querySelector(`[data-shift-offset="${index}"]`);
+    if (!offset) return;
+    const { top, bottom } = offset.getBoundingClientRect();
+    if (top < 0 || bottom > window.innerHeight - 48) {
+      offset.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  };
+
   const handlePreviewClick = (e: MouseEvent<HTMLCanvasElement>) => {
-    if (previewPickMode === 'none') return;
+    if (previewPickMode === 'none') {
+      floatingPreview.hide();
+      return;
+    }
     const rect = e.currentTarget.getBoundingClientRect();
     const mappedFull = mapClientPointToImageCoords(
       e.clientX,
@@ -1107,6 +1128,7 @@ export function AdjustWorkspace({
       const first = toShownRow(rowShifts[activeShift].startRow);
       changeShownRows(activeShift, Math.min(first, row), Math.max(first, row));
       setPreviewPickMode('none');
+      scrollToOffset(activeShift);
       return;
     }
 
@@ -1209,6 +1231,7 @@ export function AdjustWorkspace({
       onToast(t.decoder.toastAutoSlantFailed);
     } finally {
       setIsAutoSlanting(false);
+      floatingPreview.show();
     }
   };
 
@@ -1366,7 +1389,6 @@ export function AdjustWorkspace({
     onSendToComposer({ ...item, image: fullImage, rotationDeg });
   };
 
-  const previewAspect = previewLayout.totalWidth / Math.max(1, previewLayout.totalHeight);
   const exportImageWidth = effectiveUpscalePreview
     ? effectiveUpscalePreview.width
     : baseExportImageW;
@@ -1499,14 +1521,25 @@ export function AdjustWorkspace({
             </div>
           )}
 
+          {floatingPreview.floating && (
+            <div
+              ref={floatingPreview.slotRef}
+              aria-hidden="true"
+              className="mt-2 shrink-0"
+              style={{ height: floatingPreview.floating.slotHeight }}
+            />
+          )}
           <div
             ref={previewBoxRef}
             data-w95-canvas-frame="true"
-            className={`mt-2 flex border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)] p-2 sm:p-2.5 desk:min-h-0 desk:flex-1 ${previewBoxOverflowClass}`}
+            style={floatingPreview.floating?.box}
+            className={`mt-2 flex border border-[var(--border-hairline)] bg-[var(--ink-deep-canvas)] p-2 sm:p-2.5 desk:min-h-0 desk:flex-1 ${previewBoxOverflowClass} ${
+              floatingPreview.floating ? 'shadow-[0_2px_12px_rgba(0,0,0,0.35)]' : ''
+            }`}
           >
             <div
               className="relative m-auto"
-              style={previewCanvasWrapperStyle}
+              style={floatingPreview.floating?.picture ?? previewCanvasWrapperStyle}
             >
               <canvas
                 ref={previewCanvasRef}
@@ -1595,6 +1628,8 @@ export function AdjustWorkspace({
 
         {/* Right Column (Desktop Resizable, default 360px): Independent Scroll Container */}
         <div
+          ref={controlsRef}
+          {...floatingPreview.controlEvents}
           data-w95-modal-body="true"
           className="min-w-0 desk:h-full desk:w-[var(--adjust-right-w)] desk:min-h-0 desk:shrink-0 desk:overflow-y-auto desk:overscroll-contain"
         >
