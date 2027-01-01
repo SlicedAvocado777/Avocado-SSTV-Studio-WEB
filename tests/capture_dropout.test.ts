@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CaptureDropoutMonitor, chooseLatencyHint } from '../src/audio/captureTiming';
 import { decodeAvoxaOffline, decodeSstvOffline, encodeAvoxa, encodeSstv, getModeById } from '../src/dsp';
+import { minPictureSnrDb } from '../src/dsp/avoxa/codec';
 import { SeededRng, simulateImpairedChannel } from '../src/dsp/avoxa/channelSim';
 import { compareImages, generateTestPattern } from './helpers';
 
@@ -91,6 +92,13 @@ describe('Capture buffering and dropout detection', () => {
 });
 
 describe('AVOXA with long stretches of plain noise', () => {
+  it('leaves out blocks of an outage, but keeps every block of an evenly weak transmission', () => {
+    const outage = minPictureSnrDb([12, 11, -10, -9, 13, 12, 3, -10]);
+    expect(outage).toBe(0);
+    const weak = [-0.5, -1, 0.5, -2, -3, -1.5, 0, -2.5];
+    expect(Math.min(...weak)).toBeGreaterThan(minPictureSnrDb(weak));
+  });
+
   it('does not take the noise for lost audio', () => {
     const picture = generateTestPattern(320, 240);
     const { samples } = encodeAvoxa(picture, { sampleRate: RATE, mode: 'avoxa_uq13', aspectCode: 0 });

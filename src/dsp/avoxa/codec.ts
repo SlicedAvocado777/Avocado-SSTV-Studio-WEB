@@ -175,6 +175,19 @@ export function decodeAvoxaOffline(audioSamples: Float32Array, sampleRate: numbe
   return decodeReceivedAvoxa(receiveAvoxaBaseband(re, im, getAvoxaStreamMeta));
 }
 
+/** Blocks this far below the good ones of the same transmission hold next to nothing but noise. */
+const MAX_SNR_BELOW_GOOD_DB = 9;
+
+/**
+ * Lowest SNR of a block that goes into the picture. During an outage the equalizer amplifies plain noise, which
+ * is visible despite its low weight. The limit follows the better blocks (upper quartile), because in an evenly
+ * weak transmission every block is needed.
+ */
+export function minPictureSnrDb(blockSnrsDb: readonly number[]): number {
+  const sorted = [...blockSnrsDb].sort((a, b) => a - b);
+  return Math.min(0, sorted[Math.floor(sorted.length * 0.75)] - MAX_SNR_BELOW_GOOD_DB);
+}
+
 /** Turns the blocks received so far into a picture: works for partial transmissions too. */
 export function decodeReceivedAvoxa(rx: AvoxaModemRxResult | null): AvoxaDecodedFrame | null {
   if (!rx || rx.frames.length === 0) return null;
@@ -185,6 +198,7 @@ export function decodeReceivedAvoxa(rx: AvoxaModemRxResult | null): AvoxaDecoded
 
   const pictureBlocks = new Array<DemodulatedFrameBlock | undefined>(mode.pictureFrames).fill(undefined);
   const sideInfoLlrs = new Float32Array(AVOXA_SIDE_INFO_SYMS * 2);
+  const minSnrDb = minPictureSnrDb(rx.frames.map((blk) => blk.frameSnrDb));
   let receivedPictureFrames = 0;
   let usableFrames = 0;
   let sentFrames = 0;
@@ -196,7 +210,7 @@ export function decodeReceivedAvoxa(rx: AvoxaModemRxResult | null): AvoxaDecoded
     if (isAvoxaBeaconFrame(f)) {
       accumulateSideInfo(sideInfoLlrs, blk.dataRe, blk.dataIm, BEACON_SIDE_INFO_AT, blk.symbolSnr);
     } else {
-      pictureBlocks[f - countAvoxaBeacons(f)] = blk;
+      if (blk.frameSnrDb >= minSnrDb) pictureBlocks[f - countAvoxaBeacons(f)] = blk;
       receivedPictureFrames++;
     }
   }

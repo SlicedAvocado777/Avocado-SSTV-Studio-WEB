@@ -532,7 +532,7 @@ The receiver keeps the whole transmission as baseband (about 38 kB per second) a
 - Updates follow at most every 0.8 seconds and take no more than about a quarter of the time. Slow devices update less often.
 - A new preamble ends the current picture and starts the next one.
 - If a transmission is cut off, the picture is kept if at least 10 frames arrived.
-- A frame counts as **received** if its SNR is at least 3 dB, otherwise as **lost**. Lost frames are still used with their low weight.
+- A frame counts as **received** if its SNR is at least 3 dB, otherwise as **lost**. Lost frames are still used with their low weight, except picture frames below 0 dB that are also more than 9 dB below the upper quartile of all frames: those hold only noise and are left out.
 
 ## 13. Known limits
 
