@@ -345,7 +345,7 @@ export const es: Messages = {
     goToDecodeBtn: 'Ir a Decodificar',
     emptyTitle: 'Sin imagen seleccionada para ajustar',
     emptyHint:
-      'Las imágenes SSTV / WEFAX / AVOXA decodificadas aparecerán aquí automáticamente, o importa cualquier PNG / JPG para corregir inclinación, desplazamiento horizontal/vertical, escalado entero y marca de agua.',
+      'Las imágenes SSTV / WEFAX / AVOXA decodificadas aparecerán aquí automáticamente, o importa cualquier PNG / JPG o archivo AvoRAW para corregir inclinación, desplazamiento horizontal/vertical, escalado entero y marca de agua.',
     importedBadge: 'IMPORTED IMAGE · PIXEL RESCUE',
     importedFallbackName: 'Imagen importada',
     pixelModeTag: 'Corrección por píxeles',

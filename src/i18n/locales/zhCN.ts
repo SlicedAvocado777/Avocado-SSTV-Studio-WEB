@@ -339,7 +339,7 @@ export const zhCN: Messages = {
     goToDecodeBtn: '前往解码',
     emptyTitle: '暂无待调整图像',
     emptyHint:
-      '解码完成的 SSTV / WEFAX / AVOXA 图像会自动出现在此；也可以直接导入本地 PNG / JPG 图片进行倾斜校正、水平/垂直滚动、整数放大与补加水印。',
+      '解码完成的 SSTV / WEFAX / AVOXA 图像会自动出现在此；也可以直接导入本地 PNG / JPG 图片或 AvoRAW 文件进行倾斜校正、水平/垂直滚动、整数放大与补加水印。',
     importedBadge: 'IMPORTED IMAGE · PIXEL RESCUE',
     importedFallbackName: '导入图片',
     pixelModeTag: '像素级校正',

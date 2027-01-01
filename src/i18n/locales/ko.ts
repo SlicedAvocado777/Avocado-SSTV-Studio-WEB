@@ -345,7 +345,7 @@ export const ko: Messages = {
     goToDecodeBtn: '디코더로 이동',
     emptyTitle: '보정할 이미지가 없습니다',
     emptyHint:
-      '디코딩 완료된 SSTV / WEFAX / AVOXA 이미지가 여기에 표시되며, 로컬 PNG / JPG 이미지를 가져와 기울기(Slant), 수평·수직 롤, 정수 확대, 워터마크 추가를 할 수 있습니다.',
+      '디코딩 완료된 SSTV / WEFAX / AVOXA 이미지가 여기에 표시되며, 로컬 PNG / JPG 이미지나 AvoRAW 파일을 가져와 기울기(Slant), 수평·수직 롤, 정수 확대, 워터마크 추가를 할 수 있습니다.',
     importedBadge: 'IMPORTED IMAGE · PIXEL RESCUE',
     importedFallbackName: '가져온 이미지',
     pixelModeTag: '픽셀 보정 모드',

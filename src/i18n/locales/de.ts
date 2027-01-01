@@ -345,7 +345,7 @@ export const de: Messages = {
     goToDecodeBtn: 'Zum Decoder',
     emptyTitle: 'Kein Bild zur Korrektur ausgewählt',
     emptyHint:
-      'Dekodierte SSTV- / WEFAX- / AVOXA-Bilder erscheinen hier automatisch, oder importieren Sie eine PNG- / JPG-Datei für Slant, Horizontal-/Vertikal-Roll, Ganzzahl-Skalierung und Wasserzeichen.',
+      'Dekodierte SSTV- / WEFAX- / AVOXA-Bilder erscheinen hier automatisch, oder importieren Sie eine PNG- / JPG- / AvoRAW-Datei für Slant, Horizontal-/Vertikal-Roll, Ganzzahl-Skalierung und Wasserzeichen.',
     importedBadge: 'IMPORTED IMAGE · PIXEL RESCUE',
     importedFallbackName: 'Importiertes Bild',
     pixelModeTag: 'Pixel-Korrekturmodus',

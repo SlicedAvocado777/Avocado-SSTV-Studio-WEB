@@ -345,7 +345,7 @@ export const en: Messages = {
     goToDecodeBtn: 'Go to Decode',
     emptyTitle: 'No Image Selected for Adjustment',
     emptyHint:
-      'Decoded SSTV / WEFAX / AVOXA frames will appear here automatically, or import any PNG / JPG image to adjust Slant, Horizontal/Vertical Roll, integer upscale, and RX-SSTV watermarks.',
+      'Decoded SSTV / WEFAX / AVOXA frames will appear here automatically, or import any PNG / JPG image or AvoRAW file to adjust Slant, Horizontal/Vertical Roll, integer upscale, and RX-SSTV watermarks.',
     importedBadge: 'IMPORTED IMAGE · PIXEL RESCUE',
     importedFallbackName: 'Imported Image',
     pixelModeTag: 'Pixel-domain rescue',

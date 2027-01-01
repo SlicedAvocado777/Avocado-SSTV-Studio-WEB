@@ -345,7 +345,7 @@ export const fr: Messages = {
     goToDecodeBtn: 'Aller au décodeur',
     emptyTitle: 'Aucune image sélectionnée',
     emptyHint:
-      'Les images SSTV / WEFAX / AVOXA décodées apparaissent ici automatiquement, ou importez n’importe quel PNG / JPG pour ajuster le Slant, le décalage horizontal/vertical, l’agrandissement entier et le filigrane.',
+      'Les images SSTV / WEFAX / AVOXA décodées apparaissent ici automatiquement, ou importez n’importe quel PNG / JPG ou fichier AvoRAW pour ajuster le Slant, le décalage horizontal/vertical, l’agrandissement entier et le filigrane.',
     importedBadge: 'IMPORTED IMAGE · PIXEL RESCUE',
     importedFallbackName: 'Image importée',
     pixelModeTag: 'Correction par pixels',

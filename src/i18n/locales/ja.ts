@@ -344,7 +344,7 @@ export const ja: Messages = {
     goToDecodeBtn: 'デコードへ',
     emptyTitle: '補正対象の画像がありません',
     emptyHint:
-      'デコード完了した SSTV / WEFAX / AVOXA 画像がここに表示されます。手元の PNG / JPG 画像を読み込んで傾斜補正、水平・垂直ロール、整数拡大、ウォーターマーク追加も可能です。',
+      'デコード完了した SSTV / WEFAX / AVOXA 画像がここに表示されます。手元の PNG / JPG 画像や AvoRAW ファイルを読み込んで傾斜補正、水平・垂直ロール、整数拡大、ウォーターマーク追加も可能です。',
     importedBadge: 'IMPORTED IMAGE · PIXEL RESCUE',
     importedFallbackName: '読み込み画像',
     pixelModeTag: 'ピクセル補正モード',
