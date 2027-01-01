@@ -352,12 +352,3 @@ export function freqToLevel(freqHz: number): number {
   if (val >= 255) return 255;
   return Math.round(val);
 }
-
-/**
- * Default horizontal phase offset (ms) to push the right-edge sync/porch green border
- * cleanly outside the decoded frame (~1.8% of frame duration), while allowing users
- * to dial phase back to 0.0 ms to inspect the raw boundary.
- */
-export function getDefaultPhaseOffsetMs(mode: SstvModeSpec): number {
-  return Number((mode.frameMs * 0.018).toFixed(1));
-}

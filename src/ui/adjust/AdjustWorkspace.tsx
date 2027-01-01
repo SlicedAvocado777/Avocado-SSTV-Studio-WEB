@@ -25,7 +25,6 @@ import { PICTURE_FILE_ACCEPT, RAW_FILE_EXTENSION } from '../../audio';
 import type { SstvAudioEngine } from '../../audio';
 import {
   estimatePixelAutoSlant,
-  getDefaultPhaseOffsetMs,
   getRowShiftStep,
   isRowInShift,
   transformImagePixelDomain,
@@ -1223,7 +1222,7 @@ export function AdjustWorkspace({
     changeGeometry({
       straighten: false,
       slantPpm: roundToDecimals(item.receivedSlantPpm ?? 0, 2),
-      phaseMs: getDefaultPhaseOffsetMs(item.mode),
+      phaseMs: 0,
     });
   };
 

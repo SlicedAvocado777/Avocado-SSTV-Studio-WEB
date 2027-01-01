@@ -5,7 +5,6 @@ import {
   encodeSstv,
   estimateAutoSlant,
   estimateStraightSlant,
-  getDefaultPhaseOffsetMs,
   getModeById,
   getRowShiftMs,
   redrawDecodedFrame,
@@ -290,25 +289,20 @@ describe('Real-Time Auto Sync, Dynamic Slant, Flywheel & Lossless Redraw', () =>
     expect(completed.length).toBe(1);
     expect(completed[0].mode.id).toBe('martin1');
     expect(completed[0].visDetected).toBe(true);
-
-    // Verify default phase offset helper (~1.8% of frame duration)
-    expect(getDefaultPhaseOffsetMs(r36)).toBeCloseTo(2.7, 1);
-    expect(getDefaultPhaseOffsetMs(m1)).toBeCloseTo(8.0, 1);
   });
 
-  it('preserves straight live alignment on finalization (+2.7ms default phase redraw) even across mid-frame audio buffer drops', () => {
+  it('preserves straight live alignment on finalization even across mid-frame audio buffer drops', () => {
     const sampleRate = 48000;
     const mode = getModeById('robot36')!;
     const refImg = generateTestPattern(mode.width, mode.height);
     const tx = encodeSstv(refImg, mode, { sampleRate, includeVis: true });
 
-    // Clean reference decoded & redrawn with default +2.7ms phase offset
+    // Clean reference decoded & redrawn
     const cleanFrame = decodeSstvOffline(tx.samples, sampleRate, { chunkSize: 2048 });
     expect(cleanFrame).not.toBeNull();
-    const defaultPhaseMs = getDefaultPhaseOffsetMs(mode);
     const cleanDefaultRedraw = redrawDecodedFrame(cleanFrame!, {
       slantPpm: cleanFrame!.slantPpm,
-      phaseMs: defaultPhaseMs,
+      phaseMs: 0,
     });
 
     // Inject multiple realistic OS audio buffer glitches mid-frame:
@@ -346,10 +340,10 @@ describe('Real-Time Auto Sync, Dynamic Slant, Flywheel & Lossless Redraw', () =>
     expect(liveTop.mae).toBeLessThanOrEqual(15);
     expect(liveBottom.mae).toBeLessThanOrEqual(15);
 
-    // 2. Finalization default +2.7ms phase redraw must NEVER tear or corrupt colors
+    // 2. Finalization redraw must NEVER tear or corrupt colors
     const finalizedDefault = redrawDecodedFrame(frame!, {
       slantPpm: frame!.slantPpm,
-      phaseMs: defaultPhaseMs,
+      phaseMs: 0,
     });
     const topVsClean = compareImages(cleanDefaultRedraw, finalizedDefault, {
       startRow: 5,
@@ -493,16 +487,15 @@ describe('Real-Time Auto Sync, Dynamic Slant, Flywheel & Lossless Redraw', () =>
     // Verify segmented slant wasn't poisoned by the +32 ms re-lock jump right near midpoint
     expect(Math.abs(frame!.slantPpm)).toBeLessThan(150);
 
-    // Verify post-decode redraw with default phase also preserves post-recovery alignment
+    // Verify post-decode redraw also preserves post-recovery alignment
     const cleanFrame = decodeSstvOffline(tx.samples, sampleRate, { chunkSize: 2048 })!;
-    const defaultPhaseMs = getDefaultPhaseOffsetMs(mode);
     const cleanDefault = redrawDecodedFrame(cleanFrame, {
       slantPpm: cleanFrame.slantPpm,
-      phaseMs: defaultPhaseMs,
+      phaseMs: 0,
     });
     const recoveredDefault = redrawDecodedFrame(frame!, {
       slantPpm: frame!.slantPpm,
-      phaseMs: defaultPhaseMs,
+      phaseMs: 0,
     });
     const postRedrawMetrics = compareImages(cleanDefault, recoveredDefault, {
       startRow: 118,

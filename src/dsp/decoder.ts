@@ -2486,7 +2486,7 @@ export function rollImageRowsCircular(
  * Lossless post-decode redraw from retained raw frequency buffer with custom
  * Slant (ppm), Horizontal Phase (ms), and optional Vertical Roll (circular row shift).
  * Anchors to `frame.lineSyncEnds` and `frame.lineChronOrder` when present so applying
- * default/manual phase & slant offsets preserves live-synced per-line alignment and
+ * manual phase & slant offsets preserves live-synced per-line alignment and
  * straightens wrapped Free-run manual captures cleanly.
  */
 export function redrawDecodedFrame(

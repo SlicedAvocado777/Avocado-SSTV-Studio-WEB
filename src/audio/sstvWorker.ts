@@ -16,7 +16,6 @@ import {
   estimateAutoSlant,
   estimateStraightSlant,
   estimateWefaxAutoSlant,
-  getDefaultPhaseOffsetMs,
   getModeById,
   getWefaxWidth,
   redrawDecodedFrame,
@@ -434,29 +433,25 @@ function cacheAndSummarizeFrame(frame: DecodedFrame): { summary: SerializedFrame
     }
   }
 
-  // Apply default Horizontal Phase offset (~1.8% of frame duration) for synced frames to push
-  // the right-edge green sync/porch artifact outside the crop, while keeping unsynced Free-run
-  // manual captures at 0.0 ms so they match the live screen until the user adjusts Phase/Slant.
+  // Drawn like every later correction, so that the first one does not change anything else
   const isSyncedFrame = frame.visDetected || frame.syncQuality > 0;
-  const defaultPhaseMs = isSyncedFrame ? getDefaultPhaseOffsetMs(frame.mode) : 0;
-  const adjustedImage =
-    defaultPhaseMs !== 0
-      ? redrawDecodedFrame(frame, { slantPpm: frame.slantPpm, phaseMs: defaultPhaseMs })
-      : frame.image;
+  const image = isSyncedFrame
+    ? redrawDecodedFrame(frame, { slantPpm: frame.slantPpm, phaseMs: 0 })
+    : frame.image;
 
-  const rgbaCopy = new Uint8ClampedArray(adjustedImage.data);
+  const rgbaCopy = new Uint8ClampedArray(image.data);
   const summary: SerializedFrameSummary = {
     frameId,
     mode: frame.mode,
     image: {
-      width: adjustedImage.width,
-      height: adjustedImage.height,
+      width: image.width,
+      height: image.height,
       data: rgbaCopy,
     },
     visDetected: frame.visDetected,
     visParityOk: frame.visParityOk,
     slantPpm: frame.slantPpm,
-    phaseMs: defaultPhaseMs,
+    phaseMs: 0,
     frequencyOffsetHz: frame.frequencyOffsetHz,
     syncQuality: frame.syncQuality,
     decodedLines: frame.decodedLines,
