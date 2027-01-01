@@ -485,6 +485,9 @@ export function useSstvSession() {
   activeAdjustItemIdRef.current = activeAdjustItemId;
   const toastNewFrameMsgRef = useRef(t.adjust.toastNewFrameInQueue);
   toastNewFrameMsgRef.current = t.adjust.toastNewFrameInQueue;
+  // The audio engine is created once, so its callbacks read the current language from here
+  const messagesRef = useRef(t);
+  messagesRef.current = t;
 
   // Subscriber refs for zero-React-overhead 60fps canvas updates
   const spectrumListenersRef = useRef(new Set<(frame: SpectrumFrame) => void>());
@@ -748,9 +751,11 @@ export function useSstvSession() {
       onAvoxaFrameComplete: (ev) => handleCompletedAvoxaCapture(ev),
       onAvoxaRestoreProgress: (frameId, progress) => setAvoxaRestoreProgress({ frameId, progress }),
       onAvoxaRestored: (frameId, image) => handleAvoxaRestored(frameId, image),
-      onAvoxaUnsupported: () => showToast(t.avoxa.toastUnsupported),
+      onAvoxaUnsupported: () => showToast(messagesRef.current.avoxa.toastUnsupported),
       onAudioDropout: (gapMs) =>
-        showToast(formatMessage(t.wefax.toastAudioDropout, { ms: Math.round(gapMs) })),
+        showToast(
+          formatMessage(messagesRef.current.wefax.toastAudioDropout, { ms: Math.round(gapMs) }),
+        ),
       onError: (msg) => showToast(msg),
     });
     engineRef.current.setAvoxaAutoRestore(avoxaAutoRestore);

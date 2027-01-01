@@ -39,6 +39,7 @@ import type {
 } from '../dsp';
 import rxWorkletUrl from './rxWorklet.ts?worker&url';
 import type { SpectrumFrame } from './spectrum';
+import { CaptureDropoutMonitor, chooseLatencyHint } from './captureTiming';
 import {
   evaluateAudioRecoveryAction,
   planWorkspaceTransition,
@@ -194,9 +195,6 @@ export class SstvAudioEngine {
   private txGainNode: GainNode | null = null;
   private txVolume = 0.5;
 
-  // Delta-interval RX dropout monitor (immune to long-term crystal ppm drift)
-  private rxTimingHistory: Array<{ wallMs: number; sampleCount: number }> = [];
-  private rxLastDropoutAlertMs = 0;
   private txPlaying = false;
   private txAudioStarted = false;
   private txStartedAtCtxTime = 0;
@@ -302,7 +300,7 @@ export class SstvAudioEngine {
     this.workletLoadedCtx = null;
     this.primedCtx = null;
     const Ctor = getAudioContextConstructor();
-    const fresh = new Ctor({ latencyHint: 'interactive' });
+    const fresh = new Ctor({ latencyHint: chooseLatencyHint(navigator.userAgent ?? '') });
     fresh.onstatechange = () => {
       void this.handleVisibilityOrStateChange();
     };
@@ -699,32 +697,15 @@ export class SstvAudioEngine {
       const silentSink = ctx.createGain();
       silentSink.gain.value = 0;
 
-      this.rxTimingHistory = [];
-      this.rxLastDropoutAlertMs = 0;
+      const dropoutMonitor = new CaptureDropoutMonitor();
 
       workletNode.port.onmessage = (
         ev: MessageEvent<{ type: string; samples: Float32Array; sampleCount?: number }>,
       ) => {
         if (ev.data?.type === 'audio' && this.micActive) {
-          // Sliding 4-chunk (~170 ms) delta check: detects sudden >= 22 ms OS audio dropouts
-          // while remaining 100% immune to normal crystal drift over 15-minute WEFAX receptions.
-          if (typeof ev.data.sampleCount === 'number' && ctx.sampleRate > 0) {
-            const nowWall = performance.now();
-            this.rxTimingHistory.push({ wallMs: nowWall, sampleCount: ev.data.sampleCount });
-            if (this.rxTimingHistory.length > 5) {
-              this.rxTimingHistory.shift();
-            }
-            if (this.rxTimingHistory.length === 5 && ev.data.sampleCount > ctx.sampleRate * 0.5) {
-              const oldest = this.rxTimingHistory[0];
-              const deltaWallMs = nowWall - oldest.wallMs;
-              const deltaSamples = ev.data.sampleCount - oldest.sampleCount;
-              const expectedMs = (deltaSamples / ctx.sampleRate) * 1000;
-              const gapMs = Math.abs(deltaWallMs - expectedMs);
-              if (gapMs >= 22 && nowWall - this.rxLastDropoutAlertMs > 5000) {
-                this.rxLastDropoutAlertMs = nowWall;
-                this.callbacks.onAudioDropout?.(gapMs);
-              }
-            }
+          if (typeof ev.data.sampleCount === 'number') {
+            const lostMs = dropoutMonitor.push(performance.now(), ev.data.sampleCount, ctx.sampleRate);
+            if (lostMs !== null) this.callbacks.onAudioDropout?.(lostMs);
           }
           this.pushRx(ev.data.samples);
         }
