@@ -2122,6 +2122,21 @@ export function estimateWefaxAutoSlant(frame: WefaxDecodedFrame): WefaxAutoSlant
   };
 }
 
+/** Adds the pixels of the picture as it was received, drawn again from the signal. */
+export function withRedrawnPixels(
+  signal: Omit<WefaxDecodedFrame, 'grayscale' | 'rgb'>,
+): WefaxDecodedFrame {
+  const frame: WefaxDecodedFrame = { ...signal, grayscale: new Uint8Array() };
+  const settings = { slantPpm: frame.slantPpm, phaseMs: 0 };
+  if (!frame.color) return { ...frame, grayscale: redrawWefaxGrayscale(frame, settings) };
+  const { rgb } = redrawWefaxRgbWithDims(frame, settings);
+  const grayscale = new Uint8Array(frame.width * frame.height);
+  for (let i = 0; i < grayscale.length; i++) {
+    grayscale[i] = (77 * rgb[i * 3] + 150 * rgb[i * 3 + 1] + 29 * rgb[i * 3 + 2]) >> 8;
+  }
+  return { ...frame, grayscale, rgb };
+}
+
 /**
  * Lossless post-decode WEFAX RGBA redraw returning a standard `ImageBuffer`
  * suitable for Canvas rendering, PNG/JPG export, or test metrics comparison.

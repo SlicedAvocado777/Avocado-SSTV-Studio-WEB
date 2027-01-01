@@ -6,11 +6,13 @@ import type {
   AvoxaEncodeJobResult,
   AvoxaLivePicture,
   AvoxaOfflineResult,
+  AvoxaRawImportResult,
   AvoxaWorkerRequest,
   AvoxaWorkerResponse,
   SerializedAvoxaFrameSummary,
 } from './avoxaWorker';
 import AvoxaWorkerCtor from './avoxaWorker?worker';
+import type { RawAvoxaInfo, RawPictureSettings } from './rawFile';
 
 /** A received picture; `restoring` announces a call of `onRestored`. */
 export type AvoxaReceivedFrame = SerializedAvoxaFrameSummary & { readonly restoring: boolean };
@@ -25,6 +27,7 @@ export interface AvoxaWorkerHandlers {
   readonly onRestoreProgress: (frameId: string, progress: number) => void;
   /** The restored version of a received picture; `null` if the restoration was cancelled or failed. */
   readonly onRestored: (frameId: string, image: ImageBuffer | null) => void;
+  readonly onFramesDropped: (frameIds: readonly string[]) => void;
   readonly onError: (message: string) => void;
 }
 
@@ -78,6 +81,24 @@ export class AvoxaWorkerClient {
     this.restorations.cancel((job) => job.interactive || job.frameId === frameId);
   }
 
+  /** The picture with its received data as the bytes of a RAW file. */
+  exportRaw(frameId: string, info: RawAvoxaInfo, settings: RawPictureSettings): Promise<Uint8Array> {
+    return this.request((requestId) => ({ type: 'exportRaw', requestId, frameId, info, settings }));
+  }
+
+  /** Restores the picture again if it was saved that way. */
+  async importRaw(
+    bytes: Uint8Array,
+  ): Promise<AvoxaRawImportResult & { readonly frame: AvoxaReceivedFrame }> {
+    const result = await this.request<AvoxaRawImportResult>((requestId) => ({
+      type: 'importRaw',
+      requestId,
+      bytes,
+    }));
+    const { frame, settings } = result;
+    return { ...result, frame: this.startAutoRestore(frame, settings.restore, settings) };
+  }
+
   evict(frameId: string): void {
     this.restorations.cancel((job) => job.frameId === frameId);
     if (this.worker) this.post({ type: 'evict', frameId });
@@ -122,11 +143,14 @@ export class AvoxaWorkerClient {
     return this.restorations.restore(frameId, () => this.getBase(frameId), { ...options, onProgress });
   }
 
-  private startAutoRestore(frame: SerializedAvoxaFrameSummary): AvoxaReceivedFrame {
-    const restoring = this.autoRestore;
+  private startAutoRestore(
+    frame: SerializedAvoxaFrameSummary,
+    restoring = this.autoRestore,
+    { denoiseStrength }: AvoxaRedrawAdjustments = {},
+  ): AvoxaReceivedFrame {
     if (restoring) {
       const { frameId } = frame;
-      this.queueRestore(frameId)
+      this.queueRestore(frameId, { adjustments: { denoiseStrength }, interactive: false })
         .catch(() => null) // the picture as received stays valid
         .then((image) => this.handlers.onRestored(frameId, image));
     }
@@ -189,6 +213,9 @@ export class AvoxaWorkerClient {
         break;
       case 'picture':
         this.handlers.onPicture(msg.picture);
+        break;
+      case 'framesDropped':
+        this.handlers.onFramesDropped(msg.frameIds);
         break;
       case 'unsupported':
         this.handlers.onUnsupported();

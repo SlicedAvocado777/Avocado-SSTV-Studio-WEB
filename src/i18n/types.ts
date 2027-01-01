@@ -300,6 +300,9 @@ export interface Messages {
     readonly shareOrSave: string;
     readonly downloadPng: string;
     readonly downloadJpg: string;
+    readonly downloadRaw: string;
+    readonly downloadRawHint: string;
+    readonly rawUnavailableHint: string;
     readonly copy: string;
     readonly sendToComposer: string;
     readonly discard: string;
@@ -309,6 +312,7 @@ export interface Messages {
     readonly toastCopyFailed: string;
     readonly toastPngDownloaded: string;
     readonly toastJpgDownloaded: string;
+    readonly toastRawDownloaded: string;
     readonly toastDiscarded: string;
     readonly addWatermark: string;
     readonly watermarkSettingsBtn: string;
@@ -346,6 +350,7 @@ export interface Messages {
     readonly rotateCwAria: string;
     readonly toastImageImported: string;
     readonly toastImageImportFailed: string;
+    readonly toastRawImportFailed: string;
     readonly tearTitle: string;
     readonly tearAddBtn: string;
     readonly straightenLabel: string;

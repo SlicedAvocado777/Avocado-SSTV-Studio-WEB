@@ -45,6 +45,8 @@ import { SstvSpectrumAnalyzer } from './spectrum';
 import type { SpectrumFrame } from './spectrum';
 import { PROTOCOL_SPECTRUM_RANGE, unhandledProtocol } from './protocol';
 import type { RadioProtocol } from './protocol';
+import { packSstvFrame, packWefaxFrame, unpackSstvFrame, unpackWefaxFrame } from './rawFile';
+import type { RawPictureSettings } from './rawFile';
 
 // ---- Worker Request Messages ----
 export type WorkerRequest =
@@ -116,6 +118,18 @@ export type WorkerRequest =
   | {
       readonly type: 'evictFrame';
       readonly frameId: string;
+    }
+  | {
+      readonly type: 'exportRaw';
+      readonly requestId: number;
+      readonly frameId: string;
+      readonly settings: RawPictureSettings;
+    }
+  | {
+      readonly type: 'importRaw';
+      readonly requestId: number;
+      readonly protocol: 'sstv' | 'wefax';
+      readonly bytes: Uint8Array;
     }
   // ---- WEFAX Protocol Messages ----
   | {
@@ -243,7 +257,23 @@ export interface SerializedWefaxFrameSummary {
   readonly phaseMs: number;
 }
 
+export type RawImportResult =
+  | {
+      readonly protocol: 'sstv';
+      readonly frame: SerializedFrameSummary;
+      readonly settings: RawPictureSettings;
+    }
+  | {
+      readonly protocol: 'wefax';
+      readonly frame: SerializedWefaxFrameSummary;
+      readonly settings: RawPictureSettings;
+    };
+
 export type WorkerResponse =
+  | { readonly type: 'rawExported'; readonly requestId: number; readonly bytes: Uint8Array }
+  | { readonly type: 'rawImported'; readonly requestId: number; readonly result: RawImportResult }
+  /** The received signal of these pictures had to make room: they can no longer be redrawn. */
+  | { readonly type: 'framesDropped'; readonly frameIds: readonly string[] }
   | {
       readonly type: 'encodeResult';
       readonly requestId: number;
@@ -398,7 +428,10 @@ function cacheAndSummarizeFrame(frame: DecodedFrame): { summary: SerializedFrame
   frameCache.set(frameId, frame);
   if (frameCache.size > MAX_CACHED_FRAMES) {
     const oldestKey = frameCache.keys().next().value;
-    if (oldestKey !== undefined) frameCache.delete(oldestKey);
+    if (oldestKey !== undefined) {
+      frameCache.delete(oldestKey);
+      postMsg({ type: 'framesDropped', frameIds: [oldestKey] });
+    }
   }
 
   // Apply default Horizontal Phase offset (~1.8% of frame duration) for synced frames to push
@@ -436,7 +469,10 @@ function cacheAndSummarizeWefaxFrame(frame: WefaxDecodedFrame): { summary: Seria
   wefaxFrameCache.set(frameId, frame);
   if (wefaxFrameCache.size > MAX_CACHED_WEFAX_FRAMES) {
     const oldestKey = wefaxFrameCache.keys().next().value;
-    if (oldestKey !== undefined) wefaxFrameCache.delete(oldestKey);
+    if (oldestKey !== undefined) {
+      wefaxFrameCache.delete(oldestKey);
+      postMsg({ type: 'framesDropped', frameIds: [oldestKey] });
+    }
   }
 
   const rgbaImg = wefaxFrameToImageBuffer(frame);
@@ -638,10 +674,62 @@ function flushDirtyScanPatch(): void {
   );
 }
 
+async function exportRaw(frameId: string, settings: RawPictureSettings): Promise<Uint8Array> {
+  const frame = frameCache.get(frameId);
+  if (frame) return packSstvFrame(frame, settings);
+  const wefaxFrame = wefaxFrameCache.get(frameId);
+  if (wefaxFrame) return packWefaxFrame(wefaxFrame, settings);
+  throw new Error(`Frame not found in cache: ${frameId}`);
+}
+
+async function importRaw(
+  protocol: 'sstv' | 'wefax',
+  bytes: Uint8Array,
+): Promise<{ readonly result: RawImportResult; readonly transfer: Transferable[] }> {
+  if (protocol === 'sstv') {
+    const { frame, settings } = await unpackSstvFrame(bytes);
+    // The summary shows the picture as received, the file keeps it as adjusted
+    const { summary } = cacheAndSummarizeFrame(frame);
+    const image = { ...frame.image, data: frame.image.data.slice() };
+    return {
+      result: { protocol, frame: { ...summary, image }, settings },
+      transfer: [image.data.buffer],
+    };
+  }
+  const { frame, settings } = await unpackWefaxFrame(bytes);
+  const { summary } = cacheAndSummarizeWefaxFrame(frame);
+  const image = redrawWefaxFrame(frame, settings);
+  return {
+    result: { protocol, frame: { ...summary, image }, settings },
+    transfer: [image.data.buffer],
+  };
+}
+
+function postFailure(requestId: number | undefined, err: unknown): void {
+  const message = err instanceof Error ? err.message : String(err);
+  postMsg({ type: 'error', requestId, message });
+}
+
 workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const msg = event.data;
   try {
     switch (msg.type) {
+      case 'exportRaw': {
+        const { requestId } = msg;
+        exportRaw(msg.frameId, msg.settings).then(
+          (bytes) => postMsg({ type: 'rawExported', requestId, bytes }, [bytes.buffer]),
+          (err: unknown) => postFailure(requestId, err),
+        );
+        break;
+      }
+      case 'importRaw': {
+        const { requestId } = msg;
+        importRaw(msg.protocol, msg.bytes).then(
+          ({ result, transfer }) => postMsg({ type: 'rawImported', requestId, result }, transfer),
+          (err: unknown) => postFailure(requestId, err),
+        );
+        break;
+      }
       case 'encode': {
         const mode = getModeById(msg.modeId);
         if (!mode) {
@@ -973,6 +1061,7 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
       }
 
       case 'rxSetProtocol': {
+        const { protocol } = msg;
         activeRxProtocol = msg.protocol;
         if (msg.sampleRate) currentSampleRate = msg.sampleRate;
         if (msg.wefaxIoc) currentWefaxIoc = msg.wefaxIoc;
@@ -980,7 +1069,7 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
         if (msg.wefaxColor !== undefined) currentWefaxColor = msg.wefaxColor;
         if (msg.wefaxAutoApt !== undefined) currentWefaxAutoApt = msg.wefaxAutoApt;
         ensureSpectrum();
-        switch (msg.protocol) {
+        switch (protocol) {
           case 'avoxa':
             break;
           case 'sstv':
@@ -1008,7 +1097,7 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
             }
             break;
           default:
-            unhandledProtocol(msg.protocol);
+            unhandledProtocol(protocol);
         }
         break;
       }
@@ -1247,11 +1336,6 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
       }
     }
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    postMsg({
-      type: 'error',
-      requestId: 'requestId' in msg ? msg.requestId : undefined,
-      message,
-    });
+    postFailure('requestId' in msg ? msg.requestId : undefined, err);
   }
 };

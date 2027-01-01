@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
+import { PICTURE_FILE_ACCEPT } from '../../audio';
 import type { AudioLifecycleState, RadioProtocol, WorkspaceMode } from '../../audio';
 import { LOCALE_OPTIONS, formatMessage, useI18n } from '../../i18n';
 import { useWatermarkSettings } from '../../settings';
@@ -744,7 +745,7 @@ export function Win95Shell({
           <input
             ref={adjustFileInputRef}
             type="file"
-            accept="image/*"
+            accept={PICTURE_FILE_ACCEPT}
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];

@@ -21,6 +21,8 @@ import type {
   ResampleMethod,
 } from '../dsp';
 import { AvoxaFrameCache } from './avoxaFrameCache';
+import { packAvoxaFrame, unpackAvoxaFrame } from './rawFile';
+import type { RawAvoxaInfo, RawPictureSettings } from './rawFile';
 
 export interface AvoxaEncodeJob {
   readonly image: ImageBuffer;
@@ -76,6 +78,14 @@ export type AvoxaWorkerRequest =
   /** Copies the received data of a frame for its restoration in another worker. */
   | { readonly type: 'getBase'; readonly requestId: number; readonly frameId: string }
   | { readonly type: 'evict'; readonly frameId: string }
+  | {
+      readonly type: 'exportRaw';
+      readonly requestId: number;
+      readonly frameId: string;
+      readonly info: RawAvoxaInfo;
+      readonly settings: RawPictureSettings;
+    }
+  | { readonly type: 'importRaw'; readonly requestId: number; readonly bytes: Uint8Array }
   /** Starts listening from scratch at the given rate. */
   | { readonly type: 'rxInit'; readonly sampleRate: number }
   | { readonly type: 'rxPush'; readonly samples: Float32Array }
@@ -91,7 +101,15 @@ export type AvoxaWorkerResponse =
   | { readonly type: 'lock'; readonly status: AvoxaDecoderStatus }
   | { readonly type: 'picture'; readonly picture: AvoxaLivePicture }
   | { readonly type: 'unsupported' }
+  /** The received data of these pictures had to make room: they can no longer be redrawn. */
+  | { readonly type: 'framesDropped'; readonly frameIds: readonly string[] }
   | { readonly type: 'frameComplete'; readonly frame: SerializedAvoxaFrameSummary };
+
+export interface AvoxaRawImportResult {
+  readonly protocol: 'avoxa';
+  readonly frame: SerializedAvoxaFrameSummary;
+  readonly settings: RawPictureSettings;
+}
 
 export interface AvoxaOfflineResult {
   readonly frames: SerializedAvoxaFrameSummary[];
@@ -127,9 +145,27 @@ function cachedState(frameId: string): BaseLayerState {
   return state;
 }
 
-function summarize(frame: AvoxaDecodedFrame): SerializedAvoxaFrameSummary {
+function cacheState(state: BaseLayerState): string {
   const frameId = `avoxa-${Date.now()}-${++frameSeq}`;
-  frameCache.add(frameId, frame.retainedState);
+  const frameIds = frameCache.add(frameId, state);
+  if (frameIds.length > 0) post({ type: 'framesDropped', frameIds });
+  return frameId;
+}
+
+async function importRaw(bytes: Uint8Array): Promise<AvoxaRawImportResult> {
+  const { state, mode, info, settings } = await unpackAvoxaFrame(bytes);
+  const { width: _width, height: _height, ...reception } = info;
+  const image = reconstructAvoxaImage(state, settings);
+  const frame = { ...reception, modeId: mode.id, image, frameId: cacheState(state) };
+  return { protocol: 'avoxa', frame, settings };
+}
+
+function postFailure(requestId: number | undefined, err: unknown): void {
+  post({ type: 'error', requestId, message: err instanceof Error ? err.message : String(err) });
+}
+
+function summarize(frame: AvoxaDecodedFrame): SerializedAvoxaFrameSummary {
+  const frameId = cacheState(frame.retainedState);
   return {
     frameId,
     modeId: frame.mode.id,
@@ -210,6 +246,22 @@ function handle(msg: AvoxaWorkerRequest): void {
       post({ type: 'result', requestId: msg.requestId, value }, [value.data.buffer]);
       break;
     }
+    case 'exportRaw': {
+      const { requestId } = msg;
+      packAvoxaFrame(cachedState(msg.frameId), msg.info, msg.settings).then(
+        (value) => post({ type: 'result', requestId, value }, [value.buffer]),
+        (err: unknown) => postFailure(requestId, err),
+      );
+      break;
+    }
+    case 'importRaw': {
+      const { requestId } = msg;
+      importRaw(msg.bytes).then(
+        (value) => post({ type: 'result', requestId, value }, [value.frame.image.data.buffer]),
+        (err: unknown) => postFailure(requestId, err),
+      );
+      break;
+    }
     case 'evict':
       frameCache.delete(msg.frameId);
       break;
@@ -240,10 +292,6 @@ workerScope.onmessage = (event: MessageEvent<AvoxaWorkerRequest>) => {
   try {
     handle(msg);
   } catch (err) {
-    post({
-      type: 'error',
-      requestId: 'requestId' in msg ? msg.requestId : undefined,
-      message: err instanceof Error ? err.message : String(err),
-    });
+    postFailure('requestId' in msg ? msg.requestId : undefined, err);
   }
 };

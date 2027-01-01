@@ -14,7 +14,9 @@ import type {
 } from '../dsp';
 import type { SpectrumFrame } from './spectrum';
 import type { RadioProtocol } from './protocol';
+import type { RawPictureSettings } from './rawFile';
 import type {
+  RawImportResult,
   ScanLinePatch,
   SerializedFrameSummary,
   SerializedWefaxFrameSummary,
@@ -83,6 +85,7 @@ export interface WorkerEventHandlers {
   onWefaxStatus?: (status: WefaxDecoderStatus) => void;
   onWefaxScanPatch?: (patch: WefaxScanLinePatch) => void;
   onWefaxFrameComplete?: (frame: SerializedWefaxFrameSummary) => void;
+  onFramesDropped?: (frameIds: readonly string[]) => void;
   onError?: (message: string) => void;
 }
 
@@ -169,6 +172,16 @@ export class SstvWorkerClient {
           this.pending.delete(msg.requestId);
           req.resolve(msg.frame);
         }
+        break;
+      }
+      case 'framesDropped':
+        this.handlers.onFramesDropped?.(msg.frameIds);
+        break;
+      case 'rawExported':
+      case 'rawImported': {
+        const req = this.pending.get(msg.requestId);
+        this.pending.delete(msg.requestId);
+        req?.resolve(msg.type === 'rawExported' ? msg.bytes : msg.result);
         break;
       }
       case 'redrawResult': {
@@ -381,6 +394,23 @@ export class SstvWorkerClient {
         reject,
       });
       this.post({ type: 'autoSlant', requestId, frameId, adjustments });
+    });
+  }
+
+  /** The picture with its received signal as the bytes of a RAW file. */
+  exportRaw(frameId: string, settings: RawPictureSettings): Promise<Uint8Array> {
+    const requestId = this.nextRequestId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(requestId, { resolve: resolve as (v: unknown) => void, reject });
+      this.post({ type: 'exportRaw', requestId, frameId, settings });
+    });
+  }
+
+  importRaw(protocol: 'sstv' | 'wefax', bytes: Uint8Array): Promise<RawImportResult> {
+    const requestId = this.nextRequestId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(requestId, { resolve: resolve as (v: unknown) => void, reject });
+      this.post({ type: 'importRaw', requestId, protocol, bytes });
     });
   }
 

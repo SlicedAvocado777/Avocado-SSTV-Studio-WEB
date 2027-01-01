@@ -22,14 +22,18 @@ export class AvoxaFrameCache {
     return this.frames.get(frameId)?.state;
   }
 
-  add(frameId: string, state: BaseLayerState): void {
+  /** Returns the pictures that had to go. */
+  add(frameId: string, state: BaseLayerState): string[] {
+    const dropped: string[] = [];
     const bytes = byteSize(state);
     this.frames.set(frameId, { state, bytes });
     this.bytes += bytes;
     for (const oldest of this.frames.keys()) {
       if (oldest === frameId || (this.frames.size <= this.maxFrames && this.bytes <= this.maxBytes)) break;
       this.delete(oldest);
+      dropped.push(oldest);
     }
+    return dropped;
   }
 
   delete(frameId: string): void {

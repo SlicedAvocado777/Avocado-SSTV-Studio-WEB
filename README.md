@@ -101,7 +101,7 @@ Correct slant, phase, or vertical roll after reception, enlarge, add a watermark
 
 - **Receive:** open **Decode**, choose SSTV, WEFAX or AVOXA, and press **Start Live RX**. Hold the device to the speaker, or choose a virtual audio device. Recordings can be opened with **Load Audio File**.
 - **Send:** open **Encode**, add a picture, choose a mode, and press **Transmit Audio** or **Export WAV**.
-- **Finish:** received pictures open in **Adjust**, where you can correct, enlarge, watermark, save or answer them.
+- **Finish:** received pictures open in **Adjust**, where you can correct, enlarge, watermark, save or answer them. **RAW** saves the received signal as well, so the picture can be imported and corrected again later.
 
 ---
 

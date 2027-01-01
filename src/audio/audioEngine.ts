@@ -56,7 +56,10 @@ import type {
   AvoxaLivePicture,
 } from './avoxaWorker';
 import type { RadioProtocol } from './protocol';
+import { getRawFileProtocol } from './rawFile';
+import type { RawAvoxaInfo, RawPictureSettings } from './rawFile';
 import type {
+  RawImportResult,
   ScanLinePatch,
   SerializedFrameSummary,
   SerializedWefaxFrameSummary,
@@ -138,6 +141,8 @@ export interface AudioEngineCallbacks {
   onAvoxaRestored?: (frameId: string, image: ImageBuffer | null) => void;
   /** Signal of an AVOXA format that this version cannot decode. */
   onAvoxaUnsupported?: () => void;
+  /** These pictures can no longer be redrawn: their signal made room for newer ones. */
+  onFramesDropped?: (frameIds: readonly string[]) => void;
   onAudioDropout?: (gapMs: number) => void;
   onError?: (message: string) => void;
 }
@@ -236,6 +241,7 @@ export class SstvAudioEngine {
       onWefaxScanPatch: (patch) => this.callbacks.onWefaxScanPatch?.(patch),
       onWefaxFrameComplete: (frame) =>
         this.callbacks.onWefaxFrameComplete?.({ frame, timestamp: Date.now() }),
+      onFramesDropped: (frameIds) => this.callbacks.onFramesDropped?.(frameIds),
       onError: (msg) => {
         this.lastError = msg;
         this.emitLifecycle();
@@ -252,6 +258,7 @@ export class SstvAudioEngine {
       onRestored: (frameId, image) => this.callbacks.onAvoxaRestored?.(frameId, image),
       onFrameComplete: (frame) =>
         this.callbacks.onAvoxaFrameComplete?.({ frame, timestamp: Date.now() }),
+      onFramesDropped: (frameIds) => this.callbacks.onFramesDropped?.(frameIds),
       onError: (msg) => {
         this.lastError = msg;
         this.emitLifecycle();
@@ -1473,6 +1480,27 @@ export class SstvAudioEngine {
 
   evictAvoxaFrame(frameId: string): void {
     this.avoxa.evict(frameId);
+  }
+
+  // ---- RAW files ----
+  /** `avoxaInfo` is needed for AVOXA pictures only. */
+  exportRaw(
+    frameId: string,
+    settings: RawPictureSettings,
+    avoxaInfo?: RawAvoxaInfo,
+  ): Promise<Uint8Array> {
+    return avoxaInfo
+      ? this.avoxa.exportRaw(frameId, avoxaInfo, settings)
+      : this.worker.exportRaw(frameId, settings);
+  }
+
+  async importRaw(
+    bytes: Uint8Array,
+  ): Promise<RawImportResult | Awaited<ReturnType<AvoxaWorkerClient['importRaw']>>> {
+    const protocol = getRawFileProtocol(bytes);
+    return protocol === 'avoxa'
+      ? this.avoxa.importRaw(bytes)
+      : this.worker.importRaw(protocol, bytes);
   }
 
   dispose(): void {

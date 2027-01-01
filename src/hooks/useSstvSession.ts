@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { SstvAudioEngine } from '../audio';
+import { RAW_FILE_EXTENSION, SstvAudioEngine, isRawFile } from '../audio';
 import type {
   AvoxaLivePicture,
   AvoxaReceivedFrame,
@@ -10,6 +10,8 @@ import type {
   CompletedWefaxCaptureEvent,
   RadioProtocol,
   ScanLinePatch,
+  SerializedFrameSummary,
+  SerializedWefaxFrameSummary,
   SpectrumFrame,
   TxPlaybackState,
   WefaxScanLinePatch,
@@ -82,7 +84,7 @@ export type CapturedSourceKind = 'decoded' | 'imported';
 
 export interface CapturedGalleryItem {
   readonly frameId: string;
-  readonly sourceKind?: CapturedSourceKind;
+  readonly sourceKind: CapturedSourceKind;
   readonly protocol: RadioProtocol;
   readonly mode: SstvModeSpec;
   readonly wefaxMeta?: WefaxCaptureMeta;
@@ -106,6 +108,8 @@ export interface CapturedGalleryItem {
   readonly rowShifts?: readonly RowShift[];
   readonly straighten?: boolean;
   readonly colorLineShift?: WefaxColorLineShift;
+  /** The received signal is no longer in memory. */
+  readonly signalDropped?: boolean;
   readonly frequencyOffsetHz: number;
   readonly visDetected: boolean;
   readonly visParityOk: boolean | null;
@@ -234,6 +238,143 @@ export function buildAvoxaDisplayMode(
     shortName: mode.shortName,
     colorEncoding: mode.color ? 'rgb' : 'bw',
   };
+}
+
+export function buildSstvGalleryItem(
+  frame: SerializedFrameSummary,
+  timestamp: number,
+): CapturedGalleryItem {
+  return {
+    frameId: frame.frameId,
+    sourceKind: 'decoded',
+    protocol: 'sstv',
+    mode: frame.mode,
+    image: frame.image,
+    previewUrl: imageBufferToThumbnailUrl(frame.image),
+    timestamp,
+    syncQuality: frame.syncQuality,
+    slantPpm: frame.slantPpm,
+    receivedSlantPpm: frame.slantPpm,
+    phaseMs: frame.phaseMs,
+    verticalShiftRows: 0,
+    frequencyOffsetHz: frame.frequencyOffsetHz,
+    visDetected: frame.visDetected,
+    visParityOk: frame.visParityOk,
+  };
+}
+
+export function buildWefaxGalleryItem(
+  frame: SerializedWefaxFrameSummary,
+  timestamp: number,
+): CapturedGalleryItem {
+  return {
+    frameId: frame.frameId,
+    sourceKind: 'decoded',
+    protocol: 'wefax',
+    mode: buildWefaxDisplayMode(frame.ioc, frame.lpm, frame.image.height, frame.color),
+    wefaxMeta: {
+      ioc: frame.ioc,
+      lpm: frame.lpm,
+      color: frame.color,
+      aptStartDetected: frame.aptStartDetected,
+      aptStopDetected: frame.aptStopDetected,
+      phasingLocked: frame.phasingLocked,
+      phasingInverted: frame.phasingInverted,
+    },
+    image: frame.image,
+    previewUrl: imageBufferToThumbnailUrl(frame.image),
+    timestamp,
+    syncQuality: frame.phasingLocked ? 1 : 0,
+    slantPpm: frame.slantPpm,
+    phaseMs: frame.phaseMs,
+    verticalShiftRows: 0,
+    colorLineShift: 0,
+    frequencyOffsetHz: 0,
+    visDetected: frame.aptStartDetected,
+    visParityOk: frame.aptStartDetected ? true : null,
+  };
+}
+
+/** Picture from a RAW file, with the settings it was saved with. */
+function buildRawGalleryItem(
+  result: Awaited<ReturnType<SstvAudioEngine['importRaw']>>,
+): CapturedGalleryItem {
+  const { settings } = result;
+  const { timestamp, rotationDeg } = settings;
+  const withRotation = (item: CapturedGalleryItem): CapturedGalleryItem => ({
+    ...item,
+    rotationDeg,
+    previewUrl:
+      rotationDeg === 0
+        ? item.previewUrl
+        : imageBufferToThumbnailUrl(rotateImageBuffer(item.image, rotationDeg)),
+  });
+  if (result.protocol === 'avoxa') {
+    const { denoiseStrength, restore } = settings;
+    const item = buildAvoxaGalleryItem(result.frame, timestamp);
+    // While it is being restored, the picture counts as not restored yet
+    return withRotation({ ...item, avoxaAdjustments: { denoiseStrength, ...(!restore && { restore }) } });
+  }
+  const { slantPpm, phaseMs, verticalShiftRows, rowShifts, straighten, colorLineShift } = settings;
+  return withRotation({
+    ...(result.protocol === 'sstv'
+      ? buildSstvGalleryItem(result.frame, timestamp)
+      : buildWefaxGalleryItem(result.frame, timestamp)),
+    slantPpm,
+    phaseMs,
+    verticalShiftRows,
+    rowShifts,
+    straighten,
+    colorLineShift,
+  });
+}
+
+/** Whether the received signal of the picture is still there to be saved. */
+export function canExportRaw(item: CapturedGalleryItem): boolean {
+  return (
+    item.sourceKind === 'decoded' && !item.signalDropped && !item.frameId.startsWith('manual-')
+  );
+}
+
+/** Downloads the received signal of a picture with the settings given in `item`. */
+export async function downloadRawFile(
+  engine: SstvAudioEngine,
+  item: CapturedGalleryItem,
+  filenameOrder: WatermarkSettings['filenameOrder'],
+): Promise<void> {
+  const { avoxaMeta, avoxaAdjustments } = item;
+  const bytes = await engine.exportRaw(
+    item.frameId,
+    {
+      timestamp: item.timestamp,
+      rotationDeg: normalizeRotationDeg(item.rotationDeg),
+      slantPpm: item.slantPpm,
+      phaseMs: item.phaseMs,
+      verticalShiftRows: item.verticalShiftRows,
+      rowShifts: item.rowShifts ?? [],
+      straighten: item.straighten ?? false,
+      colorLineShift: item.colorLineShift ?? 0,
+      denoiseStrength: avoxaAdjustments?.denoiseStrength,
+      restore: avoxaAdjustments?.restore ?? false,
+    },
+    avoxaMeta && { ...avoxaMeta, width: item.image.width, height: item.image.height },
+  );
+  const url = URL.createObjectURL(
+    new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }),
+  );
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = buildExportFilename({
+    prefix: item.protocol,
+    modeTag: item.mode.shortName,
+    timestamp: item.timestamp,
+    ext: RAW_FILE_EXTENSION,
+    order: filenameOrder,
+  });
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export function buildAvoxaGalleryItem(
@@ -606,65 +747,14 @@ export function useSstvSession() {
   );
 
   const handleCompletedCapture = useCallback(
-    (event: CompletedCaptureEvent) => {
-      const { frame, timestamp, isLoopback } = event;
-      const previewUrl = imageBufferToThumbnailUrl(frame.image);
-      const item: CapturedGalleryItem = {
-        frameId: frame.frameId,
-        sourceKind: 'decoded',
-        protocol: 'sstv',
-        mode: frame.mode,
-        image: frame.image,
-        previewUrl,
-        timestamp,
-        syncQuality: frame.syncQuality,
-        slantPpm: frame.slantPpm,
-        receivedSlantPpm: frame.slantPpm,
-        phaseMs: frame.phaseMs,
-        verticalShiftRows: 0,
-        frequencyOffsetHz: frame.frequencyOffsetHz,
-        visDetected: frame.visDetected,
-        visParityOk: frame.visParityOk,
-      };
-
-      storeCapture(item, { isLoopback });
-    },
+    ({ frame, timestamp, isLoopback }: CompletedCaptureEvent) =>
+      storeCapture(buildSstvGalleryItem(frame, timestamp), { isLoopback }),
     [storeCapture],
   );
 
   const handleCompletedWefaxCapture = useCallback(
-    (event: CompletedWefaxCaptureEvent) => {
-      const { frame, timestamp, isLoopback } = event;
-      const previewUrl = imageBufferToThumbnailUrl(frame.image);
-      const item: CapturedGalleryItem = {
-        frameId: frame.frameId,
-        sourceKind: 'decoded',
-        protocol: 'wefax',
-        mode: buildWefaxDisplayMode(frame.ioc, frame.lpm, frame.image.height, frame.color),
-        wefaxMeta: {
-          ioc: frame.ioc,
-          lpm: frame.lpm,
-          color: frame.color,
-          aptStartDetected: frame.aptStartDetected,
-          aptStopDetected: frame.aptStopDetected,
-          phasingLocked: frame.phasingLocked,
-          phasingInverted: frame.phasingInverted,
-        },
-        image: frame.image,
-        previewUrl,
-        timestamp,
-        syncQuality: frame.phasingLocked ? 1 : 0,
-        slantPpm: frame.slantPpm,
-        phaseMs: frame.phaseMs,
-        verticalShiftRows: 0,
-        colorLineShift: 0,
-        frequencyOffsetHz: 0,
-        visDetected: frame.aptStartDetected,
-        visParityOk: frame.aptStartDetected ? true : null,
-      };
-
-      storeCapture(item, { isLoopback });
-    },
+    ({ frame, timestamp, isLoopback }: CompletedWefaxCaptureEvent) =>
+      storeCapture(buildWefaxGalleryItem(frame, timestamp), { isLoopback }),
     [storeCapture],
   );
 
@@ -680,9 +770,13 @@ export function useSstvSession() {
   );
 
   const replaceCapturedImage = useCallback(
-    (frameId: string, image: ImageBuffer, patch: Partial<CapturedGalleryItem>) => {
+    (
+      frameId: string,
+      image: ImageBuffer,
+      patch: (item: CapturedGalleryItem) => Partial<CapturedGalleryItem>,
+    ) => {
       setGallery((prev) =>
-        prev.map((item) => (item.frameId === frameId ? { ...item, ...patch, image } : item)),
+        prev.map((item) => (item.frameId === frameId ? { ...item, ...patch(item), image } : item)),
       );
 
       const prevTimer = thumbTimersRef.current.get(frameId);
@@ -717,10 +811,10 @@ export function useSstvSession() {
         );
         return;
       }
-      replaceCapturedImage(frameId, restored, {
+      replaceCapturedImage(frameId, restored, ({ avoxaAdjustments }) => ({
         avoxaRestoring: false,
-        avoxaAdjustments: { restore: true },
-      });
+        avoxaAdjustments: { ...avoxaAdjustments, restore: true },
+      }));
       const shown = avoxaPictureRef.current;
       if (shown?.frameId === frameId) publishAvoxaPicture({ ...shown, image: restored });
     },
@@ -768,6 +862,12 @@ export function useSstvSession() {
       onAvoxaRestoreProgress: (frameId, progress) => setAvoxaRestoreProgress({ frameId, progress }),
       onAvoxaRestored: (frameId, image) => handleAvoxaRestored(frameId, image),
       onAvoxaUnsupported: () => showToast(messagesRef.current.avoxa.toastUnsupported),
+      onFramesDropped: (frameIds) =>
+        setGallery((prev) =>
+          prev.map((item) =>
+            frameIds.includes(item.frameId) ? { ...item, signalDropped: true } : item,
+          ),
+        ),
       onAudioDropout: (gapMs) =>
         showToast(
           formatMessage(messagesRef.current.wefax.toastAudioDropout, { ms: Math.round(gapMs) }),
@@ -963,7 +1063,7 @@ export function useSstvSession() {
 
   const updateCapturedItemImage = useCallback(
     (frameId: string, image: ImageBuffer, geometry: Partial<PictureGeometry>) =>
-      replaceCapturedImage(frameId, image, geometry),
+      replaceCapturedImage(frameId, image, () => geometry),
     [replaceCapturedImage],
   );
 
@@ -979,7 +1079,7 @@ export function useSstvSession() {
 
   const updateAvoxaItemImage = useCallback(
     (frameId: string, image: ImageBuffer, avoxaAdjustments: AvoxaPictureAdjustments) =>
-      replaceCapturedImage(frameId, image, { avoxaAdjustments }),
+      replaceCapturedImage(frameId, image, () => ({ avoxaAdjustments })),
     [replaceCapturedImage],
   );
 
@@ -1021,8 +1121,30 @@ export function useSstvSession() {
     setHasUnreadAdjust(false);
   }, []);
 
+  /** Takes pictures and RAW files. */
   const importExternalImage = useCallback(
     async (file: File): Promise<CapturedGalleryItem | null> => {
+      const open = (item: CapturedGalleryItem, name: string): CapturedGalleryItem => {
+        setGallery((prev) => [item, ...prev].slice(0, 24));
+        setActiveAdjustItemId(item.frameId);
+        setHasUnreadAdjust(false);
+        setWorkspaceMode('adjust');
+        showToast(formatMessage(t.adjust.toastImageImported, { name }));
+        return item;
+      };
+      if (
+        file.name.toLowerCase().endsWith(`.${RAW_FILE_EXTENSION}`) ||
+        isRawFile(new Uint8Array(await file.slice(0, 16).arrayBuffer()))
+      ) {
+        try {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const item = buildRawGalleryItem(await engineRef.current!.importRaw(bytes));
+          return open(item, item.mode.name);
+        } catch {
+          showToast(t.adjust.toastRawImportFailed);
+          return null;
+        }
+      }
       try {
         const decoded = await decodeImageFileToBuffer(file);
         const originalImage: ImageBuffer = {
@@ -1050,12 +1172,7 @@ export function useSstvSession() {
           visDetected: false,
           visParityOk: null,
         };
-        setGallery((prev) => [item, ...prev].slice(0, 24));
-        setActiveAdjustItemId(item.frameId);
-        setHasUnreadAdjust(false);
-        setWorkspaceMode('adjust');
-        showToast(formatMessage(t.adjust.toastImageImported, { name: label }));
-        return item;
+        return open(item, label);
       } catch {
         showToast(t.adjust.toastImageImportFailed);
         return null;
@@ -1067,6 +1184,7 @@ export function useSstvSession() {
       t.adjust.importedFallbackName,
       t.adjust.toastImageImportFailed,
       t.adjust.toastImageImported,
+      t.adjust.toastRawImportFailed,
     ],
   );
 

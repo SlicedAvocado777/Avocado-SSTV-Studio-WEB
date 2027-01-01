@@ -50,9 +50,9 @@ import type {
 import { groupModesByFamily } from '../composer/types';
 import {
   buildAvoxaGalleryItem,
-  buildWefaxDisplayMode,
+  buildSstvGalleryItem,
+  buildWefaxGalleryItem,
   getAvoxaRestoreProgress,
-  imageBufferToThumbnailUrl,
   triggerImageDownload,
 } from '../../hooks/useSstvSession';
 import type {
@@ -540,31 +540,7 @@ export function DecoderWorkspace({
             return;
           }
           wefaxCanvasRef.current?.paintImage(frame.image);
-          const item: CapturedGalleryItem = {
-            frameId: frame.frameId,
-            protocol: 'wefax',
-            mode: buildWefaxDisplayMode(frame.ioc, frame.lpm, frame.image.height, frame.color),
-            wefaxMeta: {
-              ioc: frame.ioc,
-              lpm: frame.lpm,
-              color: frame.color,
-              aptStartDetected: frame.aptStartDetected,
-              aptStopDetected: frame.aptStopDetected,
-              phasingLocked: frame.phasingLocked,
-              phasingInverted: frame.phasingInverted,
-            },
-            image: frame.image,
-            previewUrl: imageBufferToThumbnailUrl(frame.image),
-            timestamp: Date.now(),
-            syncQuality: frame.phasingLocked ? 1 : 0,
-            slantPpm: frame.slantPpm,
-            phaseMs: frame.phaseMs,
-            verticalShiftRows: 0,
-            colorLineShift: 0,
-            frequencyOffsetHz: 0,
-            visDetected: frame.aptStartDetected,
-            visParityOk: frame.aptStartDetected ? true : null,
-          };
+          const item = buildWefaxGalleryItem(frame, Date.now());
           onOpenGalleryItem(item, { respectAutoSwitch: true });
         } else {
           wefaxCanvasRef.current?.resetCanvas(getWefaxWidth(wefaxIoc));
@@ -614,21 +590,7 @@ export function DecoderWorkspace({
           }
         }
 
-        const item: CapturedGalleryItem = {
-          frameId: frame.frameId,
-          protocol: 'sstv',
-          mode: frame.mode,
-          image: frame.image,
-          previewUrl: imageBufferToThumbnailUrl(frame.image),
-          timestamp: Date.now(),
-          syncQuality: frame.syncQuality,
-          slantPpm: frame.slantPpm,
-          phaseMs: frame.phaseMs,
-          verticalShiftRows: 0,
-          frequencyOffsetHz: frame.frequencyOffsetHz,
-          visDetected: frame.visDetected,
-          visParityOk: frame.visParityOk,
-        };
+        const item = buildSstvGalleryItem(frame, Date.now());
         onOpenGalleryItem(item, { respectAutoSwitch: true });
       } else {
         engine.startRealtimeStreamDecode(samples, sampleRate, {

@@ -21,6 +21,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { PICTURE_FILE_ACCEPT, RAW_FILE_EXTENSION } from '../../audio';
 import type { SstvAudioEngine } from '../../audio';
 import {
   estimatePixelAutoSlant,
@@ -32,6 +33,8 @@ import {
 } from '../../dsp';
 import type { ImageBuffer, RowShift } from '../../dsp';
 import {
+  canExportRaw,
+  downloadRawFile,
   getAvoxaRestoreProgress,
   resolveProtocolUpscaleFactor,
   triggerImageDownload,
@@ -234,6 +237,7 @@ export function AdjustWorkspace({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [isSavingRaw, setIsSavingRaw] = useState(false);
 
   const [geometry, setGeometry] = useState(item ? savedGeometry(item) : NEUTRAL_GEOMETRY);
   const {
@@ -614,7 +618,7 @@ export function AdjustWorkspace({
     e.preventDefault();
     setIsDragOver(false);
     const file = e.dataTransfer.files?.[0];
-    if (file && file.type.startsWith('image/')) {
+    if (file && (file.type.startsWith('image/') || file.name.toLowerCase().endsWith(`.${RAW_FILE_EXTENSION}`))) {
       void handleFileImport(file);
     }
   };
@@ -881,7 +885,7 @@ export function AdjustWorkspace({
     <input
       ref={fileInputRef}
       type="file"
-      accept="image/*"
+      accept={PICTURE_FILE_ACCEPT}
       className="hidden"
       onChange={(e) => {
         const f = e.target.files?.[0];
@@ -1273,6 +1277,19 @@ export function AdjustWorkspace({
     }
   };
 
+  const handleDownloadRaw = async () => {
+    setIsSavingRaw(true);
+    try {
+      const adjusted = { ...item, ...geometry, rotationDeg, avoxaAdjustments };
+      await downloadRawFile(engine, adjusted, watermarkSettings.filenameOrder);
+      onToast(t.modal.toastRawDownloaded);
+    } catch {
+      onToast(t.decoder.toastNotInRedrawCache);
+    } finally {
+      setIsSavingRaw(false);
+    }
+  };
+
   const handleWebShare = async () => {
     try {
       if (watermarkSettings.enabled) await ensureWatermarkFontLoaded(watermarkSettings);
@@ -1462,7 +1479,7 @@ export function AdjustWorkspace({
                 )}
               </span>
             </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
               {renderRotateButtons()}
               {renderZoomSwitch()}
               {renderScalingSwitch()}
@@ -2100,11 +2117,11 @@ export function AdjustWorkspace({
                 </button>
               )}
 
-              <div className="grid grid-cols-[7fr_3fr] gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => void handleDownload('png')}
-                  className={`touch-target flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border px-3 text-xs tracking-wider ${
+                  className={`touch-target flex flex-[5_1_auto] items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border px-3 text-xs tracking-wider ${
                     shareSupported
                       ? 'border-[var(--border-hairline)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-linen)] md:border-[var(--accent-moss)] md:bg-[var(--accent-moss)] md:text-[var(--accent-on-solid)] md:hover:opacity-90'
                       : 'border-[var(--accent-moss)] bg-[var(--accent-moss)] text-[var(--accent-on-solid)] hover:opacity-90'
@@ -2114,14 +2131,27 @@ export function AdjustWorkspace({
                   <span>{t.modal.downloadPng}</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => void handleDownload('jpg')}
-                  className="touch-target flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
-                >
-                  <Download size={14} strokeWidth={1.5} className="shrink-0" />
-                  <span>{t.modal.downloadJpg}</span>
-                </button>
+                <div className="flex flex-auto gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleDownload('jpg')}
+                    className="touch-target flex flex-auto items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)]"
+                  >
+                    <Download size={14} strokeWidth={1.5} className="shrink-0" />
+                    <span>{t.modal.downloadJpg}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isSavingRaw || !canExportRaw(item)}
+                    title={canExportRaw(item) ? t.modal.downloadRawHint : t.modal.rawUnavailableHint}
+                    onClick={() => void handleDownloadRaw()}
+                    className="touch-target flex flex-auto items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-paper)] px-2.5 text-xs tracking-wider text-[var(--ink-primary)] hover:bg-[var(--bg-linen)] disabled:opacity-50"
+                  >
+                    <Download size={14} strokeWidth={1.5} className="shrink-0" />
+                    <span>{t.modal.downloadRaw}</span>
+                  </button>
+                </div>
               </div>
 
               <div className="flex flex-wrap gap-2">
