@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CaptureDropoutMonitor, chooseLatencyHint } from '../src/audio/captureTiming';
-import { decodeSstvOffline, encodeSstv, getModeById } from '../src/dsp';
-import { simulateImpairedChannel } from '../src/dsp/avoxa/channelSim';
+import { decodeAvoxaOffline, decodeSstvOffline, encodeAvoxa, encodeSstv, getModeById } from '../src/dsp';
+import { SeededRng, simulateImpairedChannel } from '../src/dsp/avoxa/channelSim';
 import { compareImages, generateTestPattern } from './helpers';
 
 const RATE = 48000;
@@ -87,5 +87,26 @@ describe('Capture buffering and dropout detection', () => {
     const reports = listen((ms) => (ms > 8000 ? 40 : 0));
     expect(reports).toHaveLength(1);
     expect(reports[0]).toBeCloseTo(40, 0);
+  });
+});
+
+describe('AVOXA with long stretches of plain noise', () => {
+  it('does not take the noise for lost audio', () => {
+    const picture = generateTestPattern(320, 240);
+    const { samples } = encodeAvoxa(picture, { sampleRate: RATE, mode: 'avoxa_uq13', aspectCode: 0 });
+    const errors: number[] = [];
+    for (let seed = 1; seed <= 8; seed++) {
+      const audio = simulateImpairedChannel(samples, RATE, { seed, snrDb3kHz: 20 });
+      const rng = new SeededRng(seed);
+      let level = 1;
+      // The middle third holds only noise, which changes its strength every 0.1 s
+      const heard = audio.map((v, i) => {
+        if (i % 4800 === 0) level = 0.3 * 10 ** (0.5 * rng.gaussian());
+        return Math.floor((i / audio.length) * 3) === 1 ? level * rng.gaussian() : v;
+      });
+      errors.push(compareImages(picture, decodeAvoxaOffline(heard, RATE)!.image).mae);
+    }
+    console.info(`[AVOXA noise gap] MAE ${errors.map((e) => e.toFixed(1)).join(' ')}`);
+    expect(Math.max(...errors)).toBeLessThan(45);
   });
 });

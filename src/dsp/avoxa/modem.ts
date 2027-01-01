@@ -1164,6 +1164,8 @@ const MAX_JUMP = 360;
 /** Peak moves below this (`2.5 ms`) are multipath, not a capture gap. */
 const MIN_JUMP = 12;
 const JUMP_WINDOW = 10;
+/** A jump needs UW power this far above the average around it. Noise stays below 4, a signal at 0 dB reaches 18. */
+const MIN_JUMP_PEAK = 5;
 /** Slow clock wander followed around the block-timing line: largest deviation and its change per block, in samples. */
 const WANDER_REACH = 80;
 const WANDER_MAX_RATE = 4;
@@ -1244,11 +1246,20 @@ function estimateBlockTiming(
     return prof[i] * (1 - f) + prof[i + 1] * f;
   };
 
-  const lineProfile = (perBlock: number, from: number, to: number, offset: number, half: number): Float64Array => {
+  /** Sum of the profiles along a line, optionally relative to a `level` per block. */
+  const lineProfile = (
+    perBlock: number,
+    from: number,
+    to: number,
+    offset: number,
+    half: number,
+    level?: readonly number[],
+  ): Float64Array => {
     const acc = new Float64Array(2 * half + 1);
     for (let k = from; k <= to; k++) {
       const c = offset + k * perBlock;
-      for (let d = -half; d <= half; d++) acc[d + half] += at(k, c + d);
+      const scale = level ? 1 / level[k] : 1;
+      for (let d = -half; d <= half; d++) acc[d + half] += scale * at(k, c + d);
     }
     return acc;
   };
@@ -1290,7 +1301,18 @@ function estimateBlockTiming(
   const profile = lineProfile(bestSlope, 0, count, 0, PROFILE_HALF);
   const offset = parabolicPeak(Float32Array.from(profile), peakOf(profile)) - PROFILE_HALF;
 
-  // Capture gaps: the profile of the next blocks peaks far away from the line and barely on it
+  // Capture gaps: the profile of the next blocks peaks far away from the line and barely on it. Every block
+  // counts relative to its own average, so neither loud noise nor a stretch without signal looks like a jump
+  const averageOf = (prof: Float32Array): number => {
+    let sum = 0;
+    let measured = 0;
+    for (const v of prof) {
+      sum += v;
+      if (v > 0) measured++;
+    }
+    return measured > 0 ? sum / measured : 1;
+  };
+  const average = profiles.map(averageOf);
   const shift = new Float64Array(count + 1);
   const segmentStarts = [0];
   let jump = 0;
@@ -1300,14 +1322,17 @@ function estimateBlockTiming(
       // Several gaps add up and can leave the range measured at first
       for (let j = k; j <= last; j++) {
         const half = Math.ceil(Math.abs(offset + j * bestSlope + jump)) + MAX_JUMP + 2;
-        if (2 * half + 1 > profiles[j].length) profiles[j] = measure(j, half + MAX_JUMP);
+        if (2 * half + 1 > profiles[j].length) {
+          profiles[j] = measure(j, half + MAX_JUMP);
+          average[j] = averageOf(profiles[j]);
+        }
       }
-      const local = lineProfile(bestSlope, k, last, offset + jump, MAX_JUMP);
+      const local = lineProfile(bestSlope, k, last, offset + jump, MAX_JUMP, average);
       let near = 0;
       for (let d = -MIN_JUMP; d <= MIN_JUMP; d++) near = Math.max(near, local[d + MAX_JUMP]);
       const pk = peakOf(local);
       const move = pk - MAX_JUMP;
-      if (Math.abs(move) > MIN_JUMP && local[pk] > 2.5 * near) {
+      if (Math.abs(move) > MIN_JUMP && local[pk] > 2.5 * near && local[pk] > MIN_JUMP_PEAK * (last - k + 1)) {
         const moved = jump + parabolicPeak(Float32Array.from(local), pk) - MAX_JUMP;
         // The window sees the jump a few blocks ahead: the old timing holds up to where its UWs end
         let sum = 0;
@@ -1315,7 +1340,7 @@ function estimateBlockTiming(
         let begin = k;
         for (let j = k; j < last; j++) {
           const c = offset + j * bestSlope;
-          sum += at(j, c + jump) - at(j, c + moved);
+          sum += (at(j, c + jump) - at(j, c + moved)) / average[j];
           if (sum > best) {
             best = sum;
             begin = j + 1;
