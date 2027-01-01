@@ -320,7 +320,7 @@ export const de: Messages = {
     toastCopyFailed: 'Bildkopie wird vom Browser nicht unterstützt; nutzen Sie Download',
     toastPngDownloaded: 'PNG-Bild heruntergeladen',
     toastJpgDownloaded: 'JPG-Bild heruntergeladen',
-    toastRawDownloaded: 'RAW-Datei gespeichert. Mit „Bild importieren“ wieder öffnen',
+    toastRawDownloaded: 'RAW-Datei gespeichert. Mit „Bild oder AvoRAW importieren“ wieder öffnen',
     toastDiscarded: 'Bild verworfen',
     addWatermark: 'Wasserzeichen hinzufügen',
     watermarkSettingsBtn: 'Wasserzeichen-Einstellungen',
@@ -341,7 +341,7 @@ export const de: Messages = {
     title: 'Bildkorrektur & Export',
     selectDecodedBtn: 'Dekodierte Bilder',
     selectDecodedEmpty: 'Noch keine dekodierten Bilder in der Liste.',
-    importImageBtn: 'Bild importieren',
+    importImageBtn: 'Bild oder AvoRAW importieren',
     goToDecodeBtn: 'Zum Decoder',
     emptyTitle: 'Kein Bild zur Korrektur ausgewählt',
     emptyHint:

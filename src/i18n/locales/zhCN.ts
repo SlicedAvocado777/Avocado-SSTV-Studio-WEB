@@ -314,7 +314,7 @@ export const zhCN: Messages = {
     toastCopyFailed: '浏览器不支持直接复制图片，请使用下载',
     toastPngDownloaded: '已下载 PNG 图片',
     toastJpgDownloaded: '已下载 JPG 图片',
-    toastRawDownloaded: '已保存 RAW 文件，之后可用“导入图片”重新打开',
+    toastRawDownloaded: '已保存 RAW 文件，之后可用“导入图片或AvoRAW文件”重新打开',
     toastDiscarded: '已丢弃此帧',
     addWatermark: '增加水印',
     watermarkSettingsBtn: '水印设置',
@@ -335,7 +335,7 @@ export const zhCN: Messages = {
     title: '图像校正与导出',
     selectDecodedBtn: '选择已解码图片',
     selectDecodedEmpty: '当前队列中暂无已解码图片。',
-    importImageBtn: '导入图片',
+    importImageBtn: '导入图片或AvoRAW文件',
     goToDecodeBtn: '前往解码',
     emptyTitle: '暂无待调整图像',
     emptyHint:

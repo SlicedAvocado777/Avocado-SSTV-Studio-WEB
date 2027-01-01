@@ -319,7 +319,7 @@ export const ja: Messages = {
     toastCopyFailed: 'このブラウザは画像コピー非対応です。ダウンロードをご利用ください',
     toastPngDownloaded: 'PNG 画像を保存しました',
     toastJpgDownloaded: 'JPG 画像を保存しました',
-    toastRawDownloaded: 'RAW ファイルを保存しました。「画像を読み込む」で再び開けます',
+    toastRawDownloaded: 'RAW ファイルを保存しました。「画像・AvoRAW を読み込む」で再び開けます',
     toastDiscarded: 'フレームを破棄しました',
     addWatermark: '透かしを追加',
     watermarkSettingsBtn: '透かし設定',
@@ -340,7 +340,7 @@ export const ja: Messages = {
     title: '画像補正と書き出し',
     selectDecodedBtn: 'デコード画像を選択',
     selectDecodedEmpty: 'デコード済み画像がまだありません。',
-    importImageBtn: '画像を読み込む',
+    importImageBtn: '画像・AvoRAW を読み込む',
     goToDecodeBtn: 'デコードへ',
     emptyTitle: '補正対象の画像がありません',
     emptyHint:

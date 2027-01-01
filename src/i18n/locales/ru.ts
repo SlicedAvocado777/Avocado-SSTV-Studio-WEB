@@ -320,7 +320,7 @@ export const ru: Messages = {
     toastCopyFailed: 'Этот браузер не умеет копировать изображения; скачайте файл',
     toastPngDownloaded: 'Изображение PNG скачано',
     toastJpgDownloaded: 'Изображение JPG скачано',
-    toastRawDownloaded: 'Файл RAW сохранён. Открыть его снова: «Импорт»',
+    toastRawDownloaded: 'Файл RAW сохранён. Открыть его снова: «Импорт фото или AvoRAW»',
     toastDiscarded: 'Кадр удалён',
     addWatermark: 'Добавить водяной знак',
     watermarkSettingsBtn: 'Настройки водяного знака',
@@ -342,7 +342,7 @@ export const ru: Messages = {
     title: 'Правка и экспорт',
     selectDecodedBtn: 'Принятые',
     selectDecodedEmpty: 'В очереди пока нет принятых изображений.',
-    importImageBtn: 'Импорт',
+    importImageBtn: 'Импорт фото или AvoRAW',
     goToDecodeBtn: 'Перейти к приёму',
     emptyTitle: 'Изображение для правки не выбрано',
     emptyHint:

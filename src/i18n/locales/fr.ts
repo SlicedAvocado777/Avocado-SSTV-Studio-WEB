@@ -320,7 +320,7 @@ export const fr: Messages = {
     toastCopyFailed: 'Copie d’image non prise en charge ; utilisez Télécharger',
     toastPngDownloaded: 'Image PNG téléchargée',
     toastJpgDownloaded: 'Image JPG téléchargée',
-    toastRawDownloaded: 'Fichier RAW enregistré. Rouvrez-le avec « Importer une image »',
+    toastRawDownloaded: 'Fichier RAW enregistré. Rouvrez-le avec « Importer image ou AvoRAW »',
     toastDiscarded: 'Image supprimée',
     addWatermark: 'Ajouter un filigrane',
     watermarkSettingsBtn: 'Paramètres du filigrane',
@@ -341,7 +341,7 @@ export const fr: Messages = {
     title: 'Ajustement & Export',
     selectDecodedBtn: 'Images décodées',
     selectDecodedEmpty: 'Aucune image décodée pour le moment.',
-    importImageBtn: 'Importer une image',
+    importImageBtn: 'Importer image ou AvoRAW',
     goToDecodeBtn: 'Aller au décodeur',
     emptyTitle: 'Aucune image sélectionnée',
     emptyHint:

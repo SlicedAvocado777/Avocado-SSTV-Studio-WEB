@@ -320,7 +320,7 @@ export const en: Messages = {
     toastCopyFailed: 'Clipboard image copy is unsupported in this browser; use Download',
     toastPngDownloaded: 'PNG image downloaded',
     toastJpgDownloaded: 'JPG image downloaded',
-    toastRawDownloaded: 'RAW file saved. Open it again with "Import Image"',
+    toastRawDownloaded: 'RAW file saved. Open it again with "Import Image or AvoRAW File"',
     toastDiscarded: 'Frame discarded',
     addWatermark: 'Add Watermark',
     watermarkSettingsBtn: 'Watermark Settings',
@@ -341,7 +341,7 @@ export const en: Messages = {
     title: 'Image Adjust & Export',
     selectDecodedBtn: 'Decoded Images',
     selectDecodedEmpty: 'No decoded images in queue yet.',
-    importImageBtn: 'Import Image',
+    importImageBtn: 'Import Image or AvoRAW File',
     goToDecodeBtn: 'Go to Decode',
     emptyTitle: 'No Image Selected for Adjustment',
     emptyHint:

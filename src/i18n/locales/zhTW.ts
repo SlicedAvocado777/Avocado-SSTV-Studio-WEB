@@ -314,7 +314,7 @@ export const zhTW: Messages = {
     toastCopyFailed: '瀏覽器不支援直接複製圖片，請使用下載',
     toastPngDownloaded: '已下載 PNG 圖片',
     toastJpgDownloaded: '已下載 JPG 圖片',
-    toastRawDownloaded: '已儲存 RAW 檔，之後可用「匯入圖片」重新開啟',
+    toastRawDownloaded: '已儲存 RAW 檔，之後可用「匯入圖片或AvoRAW檔」重新開啟',
     toastDiscarded: '已捨棄此影格',
     addWatermark: '增加浮水印',
     watermarkSettingsBtn: '浮水印設定',
@@ -335,7 +335,7 @@ export const zhTW: Messages = {
     title: '影像校正與匯出',
     selectDecodedBtn: '選擇已解碼圖片',
     selectDecodedEmpty: '目前佇列中尚無已解碼圖片。',
-    importImageBtn: '匯入圖片',
+    importImageBtn: '匯入圖片或AvoRAW檔',
     goToDecodeBtn: '前往解碼',
     emptyTitle: '尚無待調整的影像',
     emptyHint:

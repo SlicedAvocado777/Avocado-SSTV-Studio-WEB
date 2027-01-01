@@ -320,7 +320,7 @@ export const ko: Messages = {
     toastCopyFailed: '이 브라우저는 이미지 복사를 지원하지 않습니다. 다운로드를 사용해 주세요',
     toastPngDownloaded: 'PNG 이미지를 저장했습니다',
     toastJpgDownloaded: 'JPG 이미지를 저장했습니다',
-    toastRawDownloaded: 'RAW 파일을 저장했습니다. “이미지 가져오기”로 다시 열 수 있습니다',
+    toastRawDownloaded: 'RAW 파일을 저장했습니다. “이미지·AvoRAW 가져오기”로 다시 열 수 있습니다',
     toastDiscarded: '프레임을 삭제했습니다',
     addWatermark: '워터마크 추가',
     watermarkSettingsBtn: '워터마크 설정',
@@ -341,7 +341,7 @@ export const ko: Messages = {
     title: '이미지 보정 및 내보내기',
     selectDecodedBtn: '디코딩 이미지 선택',
     selectDecodedEmpty: '아직 디코딩된 이미지가 없습니다.',
-    importImageBtn: '이미지 가져오기',
+    importImageBtn: '이미지·AvoRAW 가져오기',
     goToDecodeBtn: '디코더로 이동',
     emptyTitle: '보정할 이미지가 없습니다',
     emptyHint:

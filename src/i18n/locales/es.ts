@@ -320,7 +320,7 @@ export const es: Messages = {
     toastCopyFailed: 'Este navegador no admite copiar imágenes; utilice Descargar',
     toastPngDownloaded: 'Imagen PNG descargada',
     toastJpgDownloaded: 'Imagen JPG descargada',
-    toastRawDownloaded: 'Archivo RAW guardado. Ábrelo de nuevo con «Importar imagen»',
+    toastRawDownloaded: 'Archivo RAW guardado. Ábrelo de nuevo con «Importar imagen o AvoRAW»',
     toastDiscarded: 'Cuadro descartado',
     addWatermark: 'Añadir marca de agua',
     watermarkSettingsBtn: 'Ajustes de marca de agua',
@@ -341,7 +341,7 @@ export const es: Messages = {
     title: 'Ajuste y Exportación',
     selectDecodedBtn: 'Imágenes decodificadas',
     selectDecodedEmpty: 'Aún no hay imágenes decodificadas.',
-    importImageBtn: 'Importar imagen',
+    importImageBtn: 'Importar imagen o AvoRAW',
     goToDecodeBtn: 'Ir a Decodificar',
     emptyTitle: 'Sin imagen seleccionada para ajustar',
     emptyHint:
