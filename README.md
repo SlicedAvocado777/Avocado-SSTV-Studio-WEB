@@ -47,6 +47,10 @@ The same test card, received from a clean WAV file and in a simulation with nois
 
 ![PD160 and AVOXA UQ144S: clean, 10 dB and 0 dB](./docs/avoxa/uq144s-pd160.webp)
 
+The same test card with half of the signal missing: in the top row the whole first half is lost, in the bottom row the loss is spread over 8 even gaps. Where there is signal, the SNR is 15 dB on average:
+
+![PD50, UQ47S, PD160 and UQ144S: first half lost in the top row, half lost in even gaps in the bottom row](./docs/avoxa/half-lost.webp)
+
 *The noise in these examples is not evenly distributed.*
 
 **Pros**
@@ -54,6 +58,7 @@ The same test card, received from a clean WAV file and in a simulation with nois
 - No slant or position to correct
 - The whole picture is visible early and becomes sharper; you can also join mid-transmission
 - With a strong signal, text edges are clearly sharper
+- With half of the signal lost, you can still roughly make out the whole picture, at lower quality
 
 **Cons**
 - Both sides need this app
@@ -86,7 +91,7 @@ Combine pictures and text in layers, then play the sound or export a WAV file.
 ![Composer](./docs/screenshots/en-desktop-composer.webp)
 
 ### Adjust
-Correct slant, phase, or vertical roll after reception, enlarge, add a watermark, and export.
+Correct slant, phase, or vertical roll after reception, enlarge, add a watermark, and export. Simple tears can be repaired in the app as well. A picture can also be saved as an AvoRAW file, which keeps the original data, and imported later to adjust it again.
 
 ![Adjust page](./docs/screenshots/en-desktop-adjust.webp)
 
